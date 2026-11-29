@@ -1,9 +1,11 @@
 # Unified device architecture specification
 
-Status: Task 100 design specification with Task 101A foundations implemented.
-Stable registry metadata and coordinated prepared publication now exist; this
-is not yet a migrated processing lifecycle, public ABI, or claim of external
-plug-in support.
+Status: Task 100 design specification with Tasks 101A/101B foundations
+implemented. Stable registry metadata, coordinated prepared publication, an
+internal source factory, prepared graph lifecycle, bounded block/event boundary,
+and versioned state envelope now exist. Generic proof devices traverse ordinary
+engine audio; production DSP implementations are not yet migrated. This is not
+a public ABI or claim of external plug-in support.
 
 ## Current source inventory
 
@@ -80,6 +82,13 @@ devices, load code, serialize, access files, log or destroy resources. Variable
 block sizes up to the admitted maximum are required. Immutable prepared device
 graphs use the existing publication/acknowledgement/retirement pattern; active
 voices retain old sample/resource versions until non-audio reclamation.
+
+Task 101B realizes this provisionally as `DeviceProcessor`,
+`PreparedDeviceGraph`, `DeviceProcessContext`, and `DeviceEvent`. A graph is
+bounded to one source/instrument followed by ordered stereo effects, sixteen
+instances, and 256 staged events. Four graph slots are admitted through the
+coordinated transaction. These are explicit runtime admission bounds, not a
+frozen SDK ABI.
 
 Third-party code cannot be assumed to honor native real-time guarantees.
 Adapters must report risk and may require process isolation in a later task;

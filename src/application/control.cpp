@@ -1607,6 +1607,7 @@ ApplicationService::ApplicationService(AudioEngine &engine,
     if (capacity_ == 0)
         throw std::invalid_argument(
             "application command capacity must be positive");
+    engine_.set_project_generation(project_generation_);
     std::string error;
     parameters_.register_parameter({"transport.tempo",
                                     "Tempo",
@@ -2237,12 +2238,104 @@ bool ApplicationService::finalize_live_event_recording_locked(
 }
 
 void ApplicationService::clear_performance_checkpoint(std::string status) const noexcept {
-    if (checkpoint_transaction_)
-        (void)engine_.cancel_prepared_transaction(*checkpoint_transaction_);
-    checkpoint_transaction_.reset();
+    if (checkpoint_transaction_) {
+        if (engine_.abandon_prepared_transaction(*checkpoint_transaction_)) {
+            checkpoint_transaction_.reset();
+            if (pending_checkpoint_adoption_) {
+                try { reject_pending_checkpoint_locked(); } catch (...) {}
+            }
+        } else {
+            // The callback already owns activation.  Its acknowledgement must
+            // still be adopted; clearing only removes the reusable capture.
+            checkpoint_clear_after_activation_ = true;
+            status = "clear-pending";
+        }
+    }
     performance_checkpoint_.reset();
     state_.performance_checkpoint = {};
     state_.performance_checkpoint.status = std::move(status);
+}
+
+void ApplicationService::reject_pending_checkpoint_locked() const {
+    if (!pending_checkpoint_adoption_) return;
+    auto transaction = timeline_.edit();
+    transaction.timeline() = pending_checkpoint_adoption_->previous_timeline;
+    std::string ignored;
+    const auto no_publication = [](const Timeline &, std::string &) {
+        return true;
+    };
+    (void)timeline_.commit_transient_with(
+        std::move(transaction), TimelineCommitPolicy::next_audio_callback,
+        no_publication, ignored);
+    pending_checkpoint_adoption_.reset();
+}
+
+void ApplicationService::adopt_pending_checkpoint_locked() const {
+    if (!pending_checkpoint_adoption_) return;
+    // Timeline is intentionally large and synchronize_locked is already a
+    // deep sanitizer frame. Keep adoption storage off the control stack.
+    auto pending = std::move(pending_checkpoint_adoption_);
+    mixer_configuration_ = pending->mixer;
+    performance_macros_ = PerformanceMacroService(std::move(pending->macros));
+    project_.performance_macros = performance_macros_.project();
+    solo_tracks_.clear();
+    for (const auto &captured : pending->checkpoint.tracks)
+        if (captured.solo) solo_tracks_.insert(captured.id);
+    state_.selected_performance_scene = pending->checkpoint.selected_scene;
+    const auto restored_timeline = timeline_.snapshot().timeline;
+    timeline_.rebase_transient_performance(restored_timeline);
+    const auto rebase_timeline = [&](std::optional<Timeline> &target) {
+        if (!target) return;
+        for (auto &track : target->tracks) {
+            const auto found = std::find_if(
+                restored_timeline.tracks.begin(), restored_timeline.tracks.end(),
+                [&](const auto &candidate) { return candidate.id == track.id; });
+            if (found != restored_timeline.tracks.end()) track.muted = found->muted;
+        }
+        const auto exists = [&](PatternId id) {
+            return id == 0 || std::any_of(
+                target->arrangement.patterns.begin(),
+                target->arrangement.patterns.end(),
+                [=](const auto &pattern) { return pattern.id == id; });
+        };
+        if (exists(restored_timeline.arrangement.active_pattern) &&
+            exists(restored_timeline.arrangement.queued_pattern)) {
+            target->arrangement.playback_mode =
+                restored_timeline.arrangement.playback_mode;
+            target->arrangement.active_pattern =
+                restored_timeline.arrangement.active_pattern;
+            target->arrangement.queued_pattern =
+                restored_timeline.arrangement.queued_pattern;
+        }
+    };
+    const auto rebase_authoring = [&](std::optional<AuthoringHistoryState> &target) {
+        if (!target) return;
+        for (std::size_t index = 0; index < target->mixer.track_count; ++index) {
+            const auto captured = std::find_if(
+                pending->checkpoint.tracks.begin(), pending->checkpoint.tracks.end(),
+                [&](const auto &track) {
+                    return track.id == target->mixer.tracks[index].track;
+                });
+            if (captured != pending->checkpoint.tracks.end())
+                target->mixer.tracks[index].solo = captured->solo;
+        }
+        for (auto &macro : target->macros.macros) {
+            const auto captured = std::find_if(
+                pending->checkpoint.macros.begin(), pending->checkpoint.macros.end(),
+                [&](const auto &candidate) { return candidate.id == macro.id; });
+            if (captured != pending->checkpoint.macros.end())
+                macro.value = captured->value;
+        }
+    };
+    for (auto *history : {&history_undo_, &history_redo_})
+        for (auto &entry : *history) {
+            rebase_timeline(entry.timeline_before);
+            rebase_timeline(entry.timeline_after);
+            rebase_authoring(entry.authoring_before);
+            rebase_authoring(entry.authoring_after);
+        }
+    state_.project_dirty = state_.project_dirty || pending->project_value_changed;
+    checkpoint_dirty_override_ = state_.project_dirty;
 }
 
 bool ApplicationService::capture_performance_checkpoint(std::string &error) {
@@ -2513,73 +2606,15 @@ bool ApplicationService::restore_performance_checkpoint(std::string &error) {
         queued_launch_frame_.reset();
     }
 
-    mixer_configuration_ = next_mixer;
-    performance_macros_ = std::move(prepared_macros);
-    project_.performance_macros = performance_macros_.project();
-    solo_tracks_.clear();
-    for (const auto &captured : checkpoint.tracks)
-        if (captured.solo) solo_tracks_.insert(captured.id);
-    state_.selected_performance_scene = checkpoint.selected_scene;
-    const auto restored_timeline = timeline_.snapshot().timeline;
-    timeline_.rebase_transient_performance(restored_timeline);
-    const auto rebase_timeline = [&](std::optional<Timeline> &target) {
-        if (!target) return;
-        for (auto &track : target->tracks) {
-            const auto found = std::find_if(
-                restored_timeline.tracks.begin(), restored_timeline.tracks.end(),
-                [&](const auto &candidate) { return candidate.id == track.id; });
-            if (found != restored_timeline.tracks.end()) track.muted = found->muted;
-        }
-        const auto historical_pattern_exists = [&](PatternId id) {
-            return id == 0 || std::any_of(
-                target->arrangement.patterns.begin(),
-                target->arrangement.patterns.end(),
-                [=](const auto &pattern) { return pattern.id == id; });
-        };
-        // Transient performance rebasing must never inject a pattern identity
-        // into a historical authoring snapshot that predates that pattern.
-        if (historical_pattern_exists(
-                restored_timeline.arrangement.active_pattern) &&
-            historical_pattern_exists(
-                restored_timeline.arrangement.queued_pattern)) {
-            target->arrangement.playback_mode =
-                restored_timeline.arrangement.playback_mode;
-            target->arrangement.active_pattern =
-                restored_timeline.arrangement.active_pattern;
-            target->arrangement.queued_pattern =
-                restored_timeline.arrangement.queued_pattern;
-        }
-    };
-    const auto rebase_authoring = [&](std::optional<AuthoringHistoryState> &target) {
-        if (!target) return;
-        for (std::size_t index = 0; index < target->mixer.track_count; ++index) {
-            const auto captured = std::find_if(
-                checkpoint.tracks.begin(), checkpoint.tracks.end(),
-                [&](const auto &track) {
-                    return track.id == target->mixer.tracks[index].track;
-                });
-            if (captured != checkpoint.tracks.end())
-                target->mixer.tracks[index].solo = captured->solo;
-        }
-        for (auto &macro : target->macros.macros) {
-            const auto captured = std::find_if(
-                checkpoint.macros.begin(), checkpoint.macros.end(),
-                [&](const auto &candidate) { return candidate.id == macro.id; });
-            if (captured != checkpoint.macros.end()) macro.value = captured->value;
-        }
-    };
-    for (auto *history : {&history_undo_, &history_redo_})
-        for (auto &entry : *history) {
-            rebase_timeline(entry.timeline_before);
-            rebase_timeline(entry.timeline_after);
-            rebase_authoring(entry.authoring_before);
-            rebase_authoring(entry.authoring_after);
-        }
-    state_.project_dirty = state_.project_dirty || project_value_changed;
+    pending_checkpoint_adoption_ = std::make_unique<PendingCheckpointAdoption>(
+        PendingCheckpointAdoption{current, next_mixer, std::move(next_macros),
+                                  checkpoint, project_value_changed});
+    // TimelineService now exposes the desired transient timeline while the
+    // callback still owns the previously active state.  Preserve the current
+    // dirty bit until acknowledgement adopts the project-owned values.
     checkpoint_dirty_override_ = state_.project_dirty;
-    state_.performance_checkpoint.status =
-        quantized_launch ? "restore-pending" : "restored";
-    state_.performance_checkpoint.pending = quantized_launch;
+    state_.performance_checkpoint.status = "restore-pending";
+    state_.performance_checkpoint.pending = true;
     state_.performance_checkpoint.error.clear();
     error.clear();
     return true;
@@ -2920,7 +2955,8 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
     };
     if (command.action_id.rfind("performance.checkpoint-", 0) == 0) {
         if (state_.performance_checkpoint.pending &&
-            command.action_id != "performance.checkpoint-restore.v1") {
+            command.action_id != "performance.checkpoint-restore.v1" &&
+            command.action_id != "performance.checkpoint-clear.v1") {
             error = "performance checkpoint restoration is pending";
         } else if (command.action_id == "performance.checkpoint-capture.v1")
             (void)capture_performance_checkpoint(error);
@@ -5694,6 +5730,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 state_.clipboard = {};
                 clear_performance_checkpoint("invalidated");
                 ++project_generation_;
+                engine_.set_project_generation(project_generation_);
                 engine_.end_live_event_capture();
                 live_event_recording_.reset();
                 recording_mode_ = "audio";
@@ -8534,7 +8571,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 if (command.action_id == "pattern.launch.v1") {
                     if (state_.performance_checkpoint.pending) {
                         if (checkpoint_transaction_)
-                            (void)engine_.cancel_prepared_transaction(
+                            (void)engine_.abandon_prepared_transaction(
                                 *checkpoint_transaction_);
                         checkpoint_transaction_.reset();
                         state_.performance_checkpoint.pending = false;
@@ -11768,12 +11805,13 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
     }
     return {error.empty(), sequence, snapshot().revision, std::move(error)};
 }
-void ApplicationService::synchronize_locked() const {
+void ApplicationService::synchronize_checkpoint_locked() const {
     if (checkpoint_transaction_) {
         const auto publication = engine_.prepared_transaction_status(
             *checkpoint_transaction_);
         if (publication.state ==
             AudioEngine::PreparedPublicationStatus::State::cancelled) {
+            reject_pending_checkpoint_locked();
             state_.performance_checkpoint.pending = false;
             state_.performance_checkpoint.status = "restore-cancelled";
             state_.performance_checkpoint.error =
@@ -11785,7 +11823,12 @@ void ApplicationService::synchronize_locked() const {
                    AudioEngine::PreparedPublicationStatus::State::activated) {
             (void)engine_.finalize_prepared_transaction(
                 *checkpoint_transaction_);
-            if (!queued_launch_frame_) {
+            adopt_pending_checkpoint_locked();
+            if (checkpoint_clear_after_activation_) {
+                checkpoint_clear_after_activation_ = false;
+                state_.performance_checkpoint = {};
+                state_.performance_checkpoint.status = "empty";
+            } else if (!queued_launch_frame_) {
                 state_.performance_checkpoint.pending = false;
                 state_.performance_checkpoint.status = "restored";
             }
@@ -11793,6 +11836,10 @@ void ApplicationService::synchronize_locked() const {
             ++state_.revision;
         }
     }
+}
+
+void ApplicationService::synchronize_locked() const {
+    synchronize_checkpoint_locked();
     const auto previous_live_loops = state_.live_loops;
     live_loops_.update();
     state_.live_loops = live_loops_.sessions();
@@ -11836,6 +11883,7 @@ void ApplicationService::synchronize_locked() const {
             project_ = std::move(pending->project);
             clear_performance_checkpoint("invalidated");
             ++project_generation_;
+            engine_.set_project_generation(project_generation_);
             solo_tracks_.clear();
             armed_tracks_.clear();
             recording_owner_track_.reset();

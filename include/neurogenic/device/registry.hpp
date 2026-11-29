@@ -4,12 +4,15 @@
 #include <cstddef>
 #include <compare>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace neurogenic {
+class DeviceProcessor;
+using DeviceFactory = std::unique_ptr<DeviceProcessor> (*)();
 
 struct DeviceTypeId {
     std::string value;
@@ -39,6 +42,10 @@ struct DeviceStateFormatVersion {
     std::uint32_t value{1};
     auto operator<=>(const DeviceStateFormatVersion &) const = default;
 };
+struct DeviceInstanceState;
+using DeviceStateMigration = bool (*)(DeviceInstanceState &,
+                                      DeviceStateFormatVersion,
+                                      std::string &);
 
 enum class DeviceCategory : std::uint8_t {
     instrument,
@@ -96,6 +103,8 @@ struct DeviceDescriptor {
     std::vector<std::string> asset_requirements;
     std::uint32_t declared_latency_frames{};
     bool variable_latency{}, finite_tail{}, state_supported{};
+    DeviceFactory source_factory{};
+    DeviceStateMigration state_migration{};
 };
 
 struct DeviceRegistrySnapshot {

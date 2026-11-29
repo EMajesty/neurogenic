@@ -93,11 +93,14 @@ application thread. Audio callbacks receive only existing bounded immutable
 publications; they allocate no checkpoint storage, lock no application mutex,
 and perform no discovery or file I/O.
 
-Task 101A replaces the former separate-queue compensation path with one bounded
-prepared timeline/mixer/modulation transaction. Validation and preparation
-complete before its single admission; rejected candidates leave audible state
-unchanged. Future device-graph state still requires this coordinated
-publication contract.
+Task 101A replaced the former separate-queue compensation path with one bounded
+prepared timeline/mixer/modulation transaction. Task 101B separates desired and
+audio-active restoration: mixer, macro, solo, Scene identity, history rebasing,
+and dirty-state adoption wait for callback acknowledgement. Cancellation
+restores the prior desired timeline without an unchecked engine compensation.
+Clearing after callback activation adopts the audible result and then leaves
+the reusable checkpoint empty. The same transaction can now own future prepared
+device-graph state.
 
 The initial slot intentionally excludes routing-scene contents, FX state,
 arbitrary instrument parameters, Performance-bank definitions, arrangement

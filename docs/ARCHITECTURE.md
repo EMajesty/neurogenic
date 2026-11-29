@@ -136,6 +136,16 @@ The callback activates the immediate domains together and may retain the
 timeline for its declared musical boundary. See `DEVICE_REGISTRY.md` and
 `PREPARED_PUBLICATION_TRANSACTIONS.md`.
 
+Task 101B hardens transaction ownership with sequence-tagged admission,
+callback-consumed cancellation, explicitly retained acknowledgements and
+project-generation checks. The transaction may also own one prepared device
+graph. `DeviceProcessor` and `PreparedDeviceGraph` provide a provisional native
+factory lifecycle and one-block audio/event dispatch; allocation and destruction
+stay on the control thread. Internal proof instrument/effect types demonstrate
+ordinary master-path PCM without device-specific engine branches. Existing
+sampler, subtractive synth and native rack processing remain legacy-owned until
+their bounded migrations.
+
 ## Modulation authoring boundary
 
 `ApplicationService` owns the editable `ModulationConfiguration` and

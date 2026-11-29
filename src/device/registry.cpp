@@ -67,6 +67,11 @@ bool DeviceRegistry::register_device(DeviceDescriptor descriptor,
         error = "invalid device descriptor";
         return false;
     }
+    if ((descriptor.factory == DeviceFactoryBoundary::source_factory_reserved) !=
+        (descriptor.source_factory != nullptr)) {
+        error = "device factory boundary and callback disagree";
+        return false;
+    }
     if (has_capability(descriptor.capabilities, DeviceCapability::audio_input) !=
             (descriptor.ports.maximum_audio_inputs != 0) ||
         has_capability(descriptor.capabilities, DeviceCapability::audio_output) !=

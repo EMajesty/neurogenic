@@ -1,0 +1,30 @@
+# Versioned device state foundations
+
+`DeviceInstanceState` is the bounded value-owned foundation for project device
+state. It contains stable type and instance IDs, implementation and state-format
+versions, validated ports, host-visible parameter values, asset references,
+bypass state, and optional opaque bytes. It never contains pointers, runtime
+handles, voices, callback addresses, or controller ownership.
+
+Current bounds are 512 parameter values, 32 asset references, 64 KiB opaque
+state, two input channels, and two output channels. Type identity is bounded to
+255 bytes. Invalid floating-point values, zero instance/state-format IDs,
+invalid ports, malformed boolean values, truncation, trailing bytes, and
+capacity overflow are rejected locally.
+
+The binary fixture envelope is deterministic little-endian and begins with
+`NDS1` (`0x3153444e` as a little-endian integer), followed by length-prefixed
+type identity, instance ID, semantic implementation version, state-format
+version, IEEE-754 parameter bits, asset IDs, opaque state, ports, and bypass.
+Deserialization builds a candidate and adopts it only after complete validation.
+Known implementations must match their registered state-format version or
+provide an explicit deterministic migration callback. The proof devices migrate
+their format-1 fixture to format 2 and reject unrelated versions; missing
+implementations preserve their opaque version unchanged for later recovery.
+
+This envelope currently validates runtime round-trip and placeholder recovery;
+it is not yet the project-wide persistence migration or a frozen public ABI.
+Existing project formats and audible legacy-device behavior remain unchanged.
+Task 101C must define unified parameter metadata. Tasks 101D-101F must add
+backward-compatible native effect, synth, and sampler migrations before
+T100-002/T100-003 can close.

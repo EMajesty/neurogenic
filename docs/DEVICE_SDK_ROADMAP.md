@@ -69,8 +69,12 @@ consumers.
 
 - 101A: completed registry identities, metadata, capabilities, compatibility
   aliases and coordinated prepared-publication foundation.
-- 101B: prepared instance lifecycle, block audio/event boundary and state model.
-- 101C: common parameter descriptors plus generic Sound/FX/controller pages.
+- 101B: completed internal prepared instance lifecycle, block audio/event
+  boundary, graph transaction ownership, bounded state envelope, placeholders,
+  and generic ordinary-engine proof.
+- 101C: common parameter descriptors plus generic Sound/FX/controller pages;
+  connect existing automation, modulation, locks, macros and formatting without
+  creating a second parameter-value authority.
 - 101D: native effect migration with PCM/state regression fixtures.
 - 101E: subtractive synth migration.
 - 101F: sampler/asset/slice migration and legacy-path retirement gates.

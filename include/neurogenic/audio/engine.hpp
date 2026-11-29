@@ -8,6 +8,7 @@
 #include "neurogenic/dsp/purest_gain.hpp"
 #include "neurogenic/dsp/time_stretch.hpp"
 #include "neurogenic/dsp/voice_modulation.hpp"
+#include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/instrument/subtractive_synth.hpp"
 #include "neurogenic/midi/routing.hpp"
 #include "neurogenic/performance/monitor.hpp"
@@ -282,14 +283,28 @@ class AudioEngine {
         const ModulationConfiguration &, std::uint64_t project_generation,
         std::uint64_t activation_frame, VoiceTransitionPolicy,
         std::uint64_t &transaction, std::string &error,
-        std::span<const TrackId> affected_tracks = {});
+        std::span<const TrackId> affected_tracks = {},
+        std::uint8_t prepared_device_graph = 0xff);
+    [[nodiscard]] bool prepare_device_graph(
+        const DeviceGraphConfiguration &, const DeviceRegistry &,
+        std::uint64_t project_generation, std::uint8_t &slot,
+        std::string &error);
+    [[nodiscard]] bool queue_device_event(const DeviceEvent &) noexcept;
+    void reclaim_retired_device_graphs() noexcept;
+    [[nodiscard]] std::size_t active_device_instance_count() const noexcept;
     [[nodiscard]] PreparedPublicationStatus
     prepared_transaction_status(std::uint64_t transaction) const noexcept;
     [[nodiscard]] bool
     cancel_prepared_transaction(std::uint64_t transaction) noexcept;
     [[nodiscard]] bool
+    abandon_prepared_transaction(std::uint64_t transaction) noexcept;
+    [[nodiscard]] bool
     finalize_prepared_transaction(std::uint64_t transaction) noexcept;
     void reclaim_prepared_transactions() noexcept;
+    void set_project_generation(std::uint64_t generation) noexcept;
+    [[nodiscard]] std::uint64_t project_generation() const noexcept {
+        return active_project_generation_.load(std::memory_order_acquire);
+    }
     [[nodiscard]] bool publish_preset_activation(
         const PresetActivationRequest &, std::uint64_t &sequence,
         std::array<std::uint64_t, maximum_preset_samples> &sample_publications,
@@ -698,18 +713,37 @@ class AudioEngine {
     };
     enum class PreparedTransactionState : std::uint8_t {
         free,
+        preparing,
         queued,
+        cancellation_requested,
         activating,
-        cancelled,
-        activated
+        cancellation_consumed,
+        activated_acknowledgement
+    };
+    struct PreparedTransactionAdmission {
+        std::uint8_t slot{};
+        std::uint64_t sequence{};
     };
     struct PreparedTransaction {
         std::atomic<PreparedTransactionState> state{
             PreparedTransactionState::free};
+        std::atomic<bool> acknowledgement_abandoned{};
         std::uint64_t sequence{}, project_generation{};
         MixerConfiguration mixer;
         ModulationConfiguration modulation;
         TimelinePublication timeline;
+        std::uint8_t device_graph{0xff};
+    };
+    enum class DeviceGraphState : std::uint8_t {
+        free,
+        prepared,
+        active,
+        retired
+    };
+    struct DeviceGraphSlot {
+        std::atomic<DeviceGraphState> state{DeviceGraphState::free};
+        std::uint64_t project_generation{};
+        std::unique_ptr<PreparedDeviceGraph> graph;
     };
     enum class TransportCommand : std::uint8_t {
         play,
@@ -807,12 +841,21 @@ class AudioEngine {
     std::atomic<std::uint64_t> cancelled_preset_activation_{};
     std::uint64_t next_preset_activation_{};
     static constexpr std::size_t prepared_transaction_capacity = 4;
-    SpscQueue<std::uint8_t, prepared_transaction_capacity + 1>
+    SpscQueue<PreparedTransactionAdmission,
+              prepared_transaction_capacity + 1>
         prepared_transactions_;
     std::unique_ptr<PreparedTransaction[]> prepared_transaction_slots_;
     std::atomic<std::uint64_t> applied_prepared_transaction_{};
     std::atomic<std::uint64_t> cancelled_prepared_transaction_{};
     std::uint64_t next_prepared_transaction_{};
+    std::atomic<std::uint64_t> active_project_generation_{1};
+    static constexpr std::size_t device_graph_capacity = 4;
+    std::array<DeviceGraphSlot, device_graph_capacity> device_graph_slots_;
+    std::uint8_t active_device_graph_{0xff};
+    std::unique_ptr<SpscQueue<DeviceEvent, 257>> device_events_;
+    std::unique_ptr<DeviceEvent[]> pending_device_events_;
+    std::unique_ptr<DeviceEvent[]> ready_device_events_;
+    std::size_t pending_device_event_count_{};
     std::unique_ptr<SampleVersion[]> sample_versions_;
     std::size_t sample_version_capacity_{};
     struct GaplessHandoff {

@@ -1,8 +1,8 @@
 # Device registry foundations
 
-Task 101A implements a deterministic control-thread `DeviceRegistry`. It is a
-metadata and identity foundation, not a migrated processing graph, public ABI,
-dynamic loader, or claim that arbitrary registered devices can produce audio.
+Task 101A implemented a deterministic control-thread `DeviceRegistry`. Task
+101B adds a provisional internal source factory for prepared native devices.
+It remains neither a public ABI nor a dynamic loader.
 
 ## Identity domains
 
@@ -31,7 +31,11 @@ revisioned and sorted by stable type ID.
 Registration is explicit and control-thread-only, avoiding static initialization
 order and callback discovery. The provisional factory value distinguishes
 descriptor-only synthetic entries, adapters over current processing, and a
-reserved future source factory. No C++ shared-library ABI is frozen.
+source factory whose callback must be present consistently with the descriptor.
+Factories return independently owned `DeviceProcessor` instances and run only
+during graph preparation. A descriptor may expose an explicit state-format
+migration callback; preparation requires the candidate to reach the registered
+version and pass validation again. No C++ shared-library ABI is frozen.
 
 ## Native inventory
 
@@ -43,7 +47,9 @@ still resides in `AudioEngine`/`NativeEffectRack`. External MIDI/audio routes
 are not registered as generic device instances in 101A: their current routing
 authorities do not yet satisfy the instance lifecycle contract.
 
-Task 101B must add prepared instance lifecycle and graph ownership while
-preserving these IDs. Task 101C completes common parameter descriptors and the
+Task 101B proves prepared instance lifecycle and graph ownership with internal
+deterministic instrument/effect fixtures while preserving these IDs. Existing
+built-ins remain legacy adapters and are not processed through both paths.
+Task 101C completes common parameter descriptors and the
 generic UI/controller interface. The four-value effect persistence shape and
 enum dispatch remain open until their versioned state migration is complete.

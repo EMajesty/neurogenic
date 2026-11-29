@@ -1,0 +1,133 @@
+#pragma once
+
+#include "neurogenic/device/registry.hpp"
+#include "neurogenic/instrument/instrument.hpp"
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace neurogenic {
+
+enum class DeviceEventType : std::uint8_t {
+    note_off,
+    note_on,
+    parameter,
+    modulation,
+    transport
+};
+
+struct DeviceEvent {
+    DeviceEventType type{DeviceEventType::transport};
+    std::uint32_t frame_offset{};
+    std::uint32_t runtime_parameter{};
+    DeviceInstanceId target;
+    NoteIdentity note{};
+    float value{};
+    std::uint8_t pitch{};
+};
+
+struct DeviceTransportView {
+    std::uint64_t absolute_frame{};
+    std::uint64_t musical_tick{};
+    double tempo{120.0};
+    bool playing{};
+};
+
+struct DeviceProcessContext {
+    std::span<const float> input_left, input_right;
+    std::span<float> output_left, output_right;
+    std::span<const DeviceEvent> events;
+    DeviceTransportView transport;
+    DeviceInstanceId instance;
+    std::uint32_t sample_rate{};
+};
+
+struct DevicePrepareSpecification {
+    std::uint32_t sample_rate{48000};
+    std::uint32_t maximum_block_size{2048};
+    std::uint8_t audio_inputs{}, audio_outputs{2};
+    std::uint16_t maximum_events{256};
+};
+
+struct DeviceInstanceState {
+    static constexpr std::size_t maximum_parameters = 512;
+    static constexpr std::size_t maximum_assets = 32;
+    static constexpr std::size_t maximum_opaque_bytes = 64 * 1024;
+    DeviceTypeId type;
+    DeviceInstanceId instance;
+    DeviceVersion implementation_version;
+    DeviceStateFormatVersion state_format;
+    std::vector<float> parameters;
+    std::vector<DeviceAssetId> assets;
+    std::vector<std::uint8_t> opaque;
+    std::uint8_t audio_inputs{}, audio_outputs{2};
+    bool bypass{};
+};
+
+class DeviceProcessor {
+  public:
+    virtual ~DeviceProcessor() = default;
+    virtual bool prepare(const DevicePrepareSpecification &,
+                         const DeviceInstanceState &, std::string &) = 0;
+    virtual void activate() noexcept = 0;
+    virtual void process(DeviceProcessContext &) noexcept = 0;
+    virtual void reset() noexcept = 0;
+    virtual void deactivate() noexcept = 0;
+    virtual bool capture_state(DeviceInstanceState &, std::string &) const = 0;
+};
+
+struct DeviceInstanceConfiguration {
+    DeviceInstanceState state;
+    bool missing_allowed{true};
+    DeviceCategory category{DeviceCategory::instrument};
+};
+
+struct DeviceGraphConfiguration {
+    static constexpr std::size_t maximum_instances = 16;
+    std::vector<DeviceInstanceConfiguration> instances;
+};
+
+class PreparedDeviceGraph {
+  public:
+    static constexpr std::size_t maximum_events_per_block = 256;
+    PreparedDeviceGraph();
+    ~PreparedDeviceGraph();
+    PreparedDeviceGraph(const PreparedDeviceGraph &) = delete;
+    PreparedDeviceGraph &operator=(const PreparedDeviceGraph &) = delete;
+
+    bool prepare(const DeviceGraphConfiguration &, const DeviceRegistry &,
+                 const DevicePrepareSpecification &, std::string &);
+    void activate() noexcept;
+    void process(std::span<float>, std::span<float>,
+                 std::span<const DeviceEvent>, const DeviceTransportView &)
+        noexcept;
+    void reset() noexcept;
+    void deactivate() noexcept;
+    [[nodiscard]] std::size_t instance_count() const noexcept;
+    [[nodiscard]] bool capture_states(std::vector<DeviceInstanceState> &,
+                                      std::string &) const;
+
+  private:
+    struct Runtime;
+    std::unique_ptr<Runtime> runtime_;
+};
+
+[[nodiscard]] bool validate_device_state(const DeviceInstanceState &,
+                                         std::string &);
+[[nodiscard]] std::vector<std::uint8_t>
+serialize_device_state(const DeviceInstanceState &);
+[[nodiscard]] bool deserialize_device_state(std::span<const std::uint8_t>,
+                                            DeviceInstanceState &,
+                                            std::string &);
+
+void register_proof_device_factories(DeviceRegistry &, std::string &);
+
+inline constexpr std::string_view proof_instrument_type =
+    "org.neurogenic.proof.instrument.v1";
+inline constexpr std::string_view proof_effect_type =
+    "org.neurogenic.proof.effect.v1";
+
+} // namespace neurogenic

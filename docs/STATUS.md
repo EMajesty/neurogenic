@@ -1,6 +1,15 @@
 # Implementation status
 
-Task 101A adds bounded coordinated timeline/mixer/modulation publication,
+Task 101B hardens prepared transaction slot, cancellation, acknowledgement and
+project-generation ownership; checkpoint state is adopted only after callback
+acknowledgement. It adds an internal native factory lifecycle, bounded common
+audio/event boundary, prepared graph ownership, deterministic versioned state,
+missing-device placeholders, and ordinary-engine PCM proof devices. Existing
+sampler, synth and native effects remain on explicitly documented legacy paths;
+no public ABI or plugin loading exists. See `DEVICE_LIFECYCLE.md`,
+`DEVICE_PROCESSING_BOUNDARY.md`, and `DEVICE_STATE.md`.
+
+Task 101A added bounded coordinated timeline/mixer/modulation publication,
 migrates performance checkpoint restore off compensating queues, protects
 historical pattern identity, and implements the first deterministic native
 device descriptor registry. DSP paths are not migrated and no public device ABI

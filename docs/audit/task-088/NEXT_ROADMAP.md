@@ -246,9 +246,10 @@ follow-ups.
 
 ## After Task 100
 
-Task 101A establishes coordinated prepared publication and the stable device
-descriptor registry. Task 101B should add prepared instance/graph lifecycle and
-versioned state ownership without migrating every DSP at once. Task 101C then
-completes common parameter descriptors and generic Sound/FX/controller
+Task 101A established coordinated prepared publication and the stable device
+descriptor registry. Task 101B hardens transaction cancellation and
+acknowledgement lifetime, and adds the prepared instance/graph lifecycle,
+block/event boundary, versioned state foundation, placeholders, and generic
+engine proof. Task 101C next completes common parameter descriptors and generic Sound/FX/controller
 presentation. Native effects, synth and sampler migrate in later bounded gates;
 the source-level SDK and external plugin adapters remain post-migration work.

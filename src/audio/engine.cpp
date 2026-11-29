@@ -57,6 +57,11 @@ AudioEngine::AudioEngine(std::uint32_t rate, std::size_t voice_capacity,
       prepared_transaction_slots_(
           std::make_unique<PreparedTransaction[]>(
               prepared_transaction_capacity)),
+      device_events_(std::make_unique<SpscQueue<DeviceEvent, 257>>()),
+      pending_device_events_(std::make_unique<DeviceEvent[]>(
+          PreparedDeviceGraph::maximum_events_per_block)),
+      ready_device_events_(std::make_unique<DeviceEvent[]>(
+          PreparedDeviceGraph::maximum_events_per_block)),
       sample_versions_(
           std::make_unique<SampleVersion[]>(sample_version_capacity)),
       sample_version_capacity_(sample_version_capacity),
@@ -620,7 +625,8 @@ bool AudioEngine::publish_prepared_transaction(
     const ModulationConfiguration &modulation,
     std::uint64_t project_generation, std::uint64_t activation_frame,
     VoiceTransitionPolicy voice_policy, std::uint64_t &transaction,
-    std::string &error, std::span<const TrackId> affected_tracks) {
+    std::string &error, std::span<const TrackId> affected_tracks,
+    std::uint8_t prepared_device_graph) {
     transaction = 0;
     if (!project_generation) {
         error = "prepared transaction requires a project generation";
@@ -629,6 +635,15 @@ bool AudioEngine::publish_prepared_transaction(
     if (affected_tracks.size() >
         TimelinePublication::maximum_affected_tracks) {
         error = "timeline transition track capacity exceeded";
+        return false;
+    }
+    if (prepared_device_graph != 0xff &&
+        (prepared_device_graph >= device_graph_capacity ||
+         device_graph_slots_[prepared_device_graph].state.load(
+             std::memory_order_acquire) != DeviceGraphState::prepared ||
+         device_graph_slots_[prepared_device_graph].project_generation !=
+             project_generation)) {
+        error = "prepared device graph is unavailable or stale";
         return false;
     }
     auto prepared_mixer = mixer;
@@ -640,7 +655,6 @@ bool AudioEngine::publish_prepared_transaction(
                                             : diagnostics.message;
         return false;
     }
-    reclaim_prepared_transactions();
     reclaim_retired_plans();
     std::size_t plan_slot = timeline_plans_.size();
     for (std::size_t i = 0; i < timeline_plans_.size(); ++i)
@@ -670,6 +684,11 @@ bool AudioEngine::publish_prepared_transaction(
         error = "prepared transaction capacity is full";
         return false;
     }
+    if (project_generation !=
+        active_project_generation_.load(std::memory_order_acquire)) {
+        error = "prepared transaction project generation is stale";
+        return false;
+    }
     if (next_prepared_transaction_ ==
         std::numeric_limits<std::uint64_t>::max()) {
         error = "prepared transaction identity exhausted";
@@ -679,11 +698,21 @@ bool AudioEngine::publish_prepared_transaction(
     timeline_plans_[plan_slot].state.store(PlanState::queued,
                                            std::memory_order_release);
     auto &prepared = prepared_transaction_slots_[slot];
+    auto expected_free = PreparedTransactionState::free;
+    if (!prepared.state.compare_exchange_strong(
+            expected_free, PreparedTransactionState::preparing,
+            std::memory_order_acq_rel, std::memory_order_acquire)) {
+        error = "prepared transaction slot ownership changed";
+        return false;
+    }
     prepared.sequence = ++next_prepared_transaction_;
     prepared.project_generation = project_generation;
+    prepared.acknowledgement_abandoned.store(false,
+                                             std::memory_order_relaxed);
     prepared.mixer = prepared_mixer;
     prepared.modulation = prepared_modulation;
     prepared.timeline = {};
+    prepared.device_graph = prepared_device_graph;
     prepared.timeline.slot = static_cast<std::uint8_t>(plan_slot);
     prepared.timeline.activation_frame = activation_frame;
     prepared.timeline.voice_policy = voice_policy;
@@ -693,18 +722,73 @@ bool AudioEngine::publish_prepared_transaction(
               prepared.timeline.affected_tracks.begin());
     prepared.state.store(PreparedTransactionState::queued,
                          std::memory_order_release);
-    if (!prepared_transactions_.push(static_cast<std::uint8_t>(slot))) {
+    if (!prepared_transactions_.push(
+            {static_cast<std::uint8_t>(slot), prepared.sequence})) {
         prepared.state.store(PreparedTransactionState::free,
                              std::memory_order_release);
         timeline_plans_[plan_slot].state.store(PlanState::free,
                                                std::memory_order_release);
         timeline_plans_[plan_slot].plan.reset();
+        if (prepared_device_graph != 0xff)
+            device_graph_slots_[prepared_device_graph].state.store(
+                DeviceGraphState::retired, std::memory_order_release);
         error = "prepared transaction admission queue is full";
         return false;
     }
     transaction = prepared.sequence;
     error.clear();
     return true;
+}
+
+bool AudioEngine::prepare_device_graph(
+    const DeviceGraphConfiguration &configuration, const DeviceRegistry &registry,
+    std::uint64_t project_generation, std::uint8_t &slot,
+    std::string &error) {
+    slot = 0xff;
+    if (!project_generation || project_generation !=
+            active_project_generation_.load(std::memory_order_acquire)) {
+        error = "device graph project generation is stale";
+        return false;
+    }
+    reclaim_retired_device_graphs();
+    std::size_t available = device_graph_capacity;
+    for (std::size_t i = 0; i < device_graph_capacity; ++i)
+        if (device_graph_slots_[i].state.load(std::memory_order_acquire) ==
+            DeviceGraphState::free) { available = i; break; }
+    if (available == device_graph_capacity) {
+        error = "prepared device graph capacity is full"; return false;
+    }
+    auto graph = std::make_unique<PreparedDeviceGraph>();
+    DevicePrepareSpecification specification;
+    specification.sample_rate = sample_rate();
+    if (!graph->prepare(configuration, registry, specification, error)) return false;
+    auto &target = device_graph_slots_[available];
+    target.graph = std::move(graph);
+    target.project_generation = project_generation;
+    target.state.store(DeviceGraphState::prepared, std::memory_order_release);
+    slot = static_cast<std::uint8_t>(available);
+    error.clear(); return true;
+}
+
+bool AudioEngine::queue_device_event(const DeviceEvent &event) noexcept {
+    if (event.frame_offset >= 2048) return false;
+    return device_events_->push(event);
+}
+
+void AudioEngine::reclaim_retired_device_graphs() noexcept {
+    for (auto &slot : device_graph_slots_)
+        if (slot.state.load(std::memory_order_acquire) ==
+            DeviceGraphState::retired) {
+            slot.graph.reset();
+            slot.project_generation = 0;
+            slot.state.store(DeviceGraphState::free, std::memory_order_release);
+        }
+}
+
+std::size_t AudioEngine::active_device_instance_count() const noexcept {
+    if (active_device_graph_ == 0xff) return 0;
+    const auto &slot = device_graph_slots_[active_device_graph_];
+    return slot.graph ? slot.graph->instance_count() : 0;
 }
 
 AudioEngine::PreparedPublicationStatus
@@ -718,16 +802,16 @@ AudioEngine::prepared_transaction_status(std::uint64_t transaction) const
         result.project_generation = slot.project_generation;
         switch (slot.state.load(std::memory_order_acquire)) {
         case PreparedTransactionState::queued:
-            result.state = PreparedPublicationStatus::State::queued;
-            break;
-        case PreparedTransactionState::activated:
-            result.state = PreparedPublicationStatus::State::activated;
-            break;
-        case PreparedTransactionState::cancelled:
-            result.state = PreparedPublicationStatus::State::cancelled;
-            break;
+        case PreparedTransactionState::preparing:
+        case PreparedTransactionState::cancellation_requested:
         case PreparedTransactionState::activating:
             result.state = PreparedPublicationStatus::State::queued;
+            break;
+        case PreparedTransactionState::activated_acknowledgement:
+            result.state = PreparedPublicationStatus::State::activated;
+            break;
+        case PreparedTransactionState::cancellation_consumed:
+            result.state = PreparedPublicationStatus::State::cancelled;
             break;
         case PreparedTransactionState::free: break;
         }
@@ -743,8 +827,42 @@ bool AudioEngine::cancel_prepared_transaction(std::uint64_t transaction)
         if (slot.sequence != transaction) continue;
         auto expected = PreparedTransactionState::queued;
         return slot.state.compare_exchange_strong(
-            expected, PreparedTransactionState::cancelled,
+            expected, PreparedTransactionState::cancellation_requested,
             std::memory_order_acq_rel, std::memory_order_acquire);
+    }
+    return false;
+}
+
+bool AudioEngine::abandon_prepared_transaction(
+    std::uint64_t transaction) noexcept {
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        auto &slot = prepared_transaction_slots_[i];
+        if (slot.sequence != transaction) continue;
+        auto expected = PreparedTransactionState::queued;
+        if (slot.state.compare_exchange_strong(
+                expected, PreparedTransactionState::cancellation_requested,
+                std::memory_order_acq_rel, std::memory_order_acquire)) {
+            slot.acknowledgement_abandoned.store(true,
+                                                 std::memory_order_release);
+            return true;
+        }
+        if (expected == PreparedTransactionState::activated_acknowledgement) {
+            mixer_.set_control_configuration(slot.mixer);
+            slot.state.store(PreparedTransactionState::free,
+                             std::memory_order_release);
+            return true;
+        }
+        if (expected == PreparedTransactionState::cancellation_consumed) {
+            slot.state.store(PreparedTransactionState::free,
+                             std::memory_order_release);
+            return true;
+        }
+        if (expected == PreparedTransactionState::cancellation_requested) {
+            slot.acknowledgement_abandoned.store(true,
+                                                 std::memory_order_release);
+            return true;
+        }
+        return false;
     }
     return false;
 }
@@ -755,7 +873,7 @@ bool AudioEngine::finalize_prepared_transaction(
         auto &slot = prepared_transaction_slots_[i];
         if (slot.sequence != transaction ||
             slot.state.load(std::memory_order_acquire) !=
-                PreparedTransactionState::activated)
+                PreparedTransactionState::activated_acknowledgement)
             continue;
         mixer_.set_control_configuration(slot.mixer);
         slot.state.store(PreparedTransactionState::free,
@@ -769,10 +887,22 @@ void AudioEngine::reclaim_prepared_transactions() noexcept {
     for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
         auto &slot = prepared_transaction_slots_[i];
         const auto state = slot.state.load(std::memory_order_acquire);
-        if (state == PreparedTransactionState::activated ||
-            state == PreparedTransactionState::cancelled)
+        if (state == PreparedTransactionState::cancellation_consumed)
             slot.state.store(PreparedTransactionState::free,
                              std::memory_order_release);
+    }
+}
+
+void AudioEngine::set_project_generation(std::uint64_t generation) noexcept {
+    if (!generation) return;
+    active_project_generation_.store(generation, std::memory_order_release);
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        auto &slot = prepared_transaction_slots_[i];
+        if (slot.project_generation == generation) continue;
+        auto expected = PreparedTransactionState::queued;
+        (void)slot.state.compare_exchange_strong(
+            expected, PreparedTransactionState::cancellation_requested,
+            std::memory_order_acq_rel, std::memory_order_acquire);
     }
 }
 void AudioEngine::reclaim_preset_activations() noexcept {
@@ -1289,7 +1419,7 @@ void AudioEngine::panic() noexcept {
     for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
         auto expected = PreparedTransactionState::queued;
         (void)prepared_transaction_slots_[i].state.compare_exchange_strong(
-            expected, PreparedTransactionState::cancelled,
+            expected, PreparedTransactionState::cancellation_requested,
             std::memory_order_acq_rel, std::memory_order_acquire);
     }
 }
@@ -1695,6 +1825,15 @@ void AudioEngine::process(std::span<float> left,
     std::fill(left.begin(), left.end(), 0);
     std::fill(right.begin(), right.end(), 0);
     mixer_.apply_pending_publications();
+    if (active_device_graph_ != 0xff &&
+        device_graph_slots_[active_device_graph_].project_generation !=
+            active_project_generation_.load(std::memory_order_acquire)) {
+        auto &obsolete = device_graph_slots_[active_device_graph_];
+        obsolete.graph->deactivate();
+        obsolete.state.store(DeviceGraphState::retired,
+                             std::memory_order_release);
+        active_device_graph_ = 0xff;
+    }
     if (panic_requested_.exchange(false, std::memory_order_acq_rel)) {
         transport_playing_ = false;
         cleanup_timeline_voices(VoiceTransitionPolicy::stop_outgoing,
@@ -1711,6 +1850,12 @@ void AudioEngine::process(std::span<float> left,
         while (triggers_.pop(discarded)) {}
         pending_trigger_count_ = 0;
         for (auto &repeat : note_repeats_) repeat = {};
+        if (active_device_graph_ != 0xff &&
+            device_graph_slots_[active_device_graph_].graph)
+            device_graph_slots_[active_device_graph_].graph->reset();
+        DeviceEvent discarded_device_event;
+        while (device_events_->pop(discarded_device_event)) {}
+        pending_device_event_count_ = 0;
         NoteRepeatCommand discarded_repeat;
         while (note_repeat_commands_.pop(discarded_repeat)) {}
         published_note_repeat_count_.store(0, std::memory_order_release);
@@ -1731,15 +1876,32 @@ void AudioEngine::process(std::span<float> left,
                     static_cast<std::uint32_t>(instance + 1));
         }
     }
-    std::uint8_t prepared_transaction{};
-    while (prepared_transactions_.pop(prepared_transaction)) {
-        auto &prepared = prepared_transaction_slots_[prepared_transaction];
-        auto state = prepared.state.load(std::memory_order_acquire);
-        if (state == PreparedTransactionState::cancelled) {
+    PreparedTransactionAdmission prepared_admission{};
+    while (prepared_transactions_.pop(prepared_admission)) {
+        auto &prepared = prepared_transaction_slots_[prepared_admission.slot];
+        if (prepared.sequence != prepared_admission.sequence) continue;
+        const auto consume_cancellation = [&] {
             timeline_plans_[prepared.timeline.slot].state.store(
                 PlanState::retired, std::memory_order_release);
+            if (prepared.device_graph != 0xff)
+                device_graph_slots_[prepared.device_graph].state.store(
+                    DeviceGraphState::retired, std::memory_order_release);
+            const auto sequence = prepared.sequence;
             cancelled_prepared_transaction_.store(
-                prepared.sequence, std::memory_order_release);
+                sequence, std::memory_order_release);
+            prepared.state.store(
+                PreparedTransactionState::cancellation_consumed,
+                std::memory_order_release);
+            if (prepared.acknowledgement_abandoned.load(
+                    std::memory_order_acquire))
+                prepared.state.store(PreparedTransactionState::free,
+                                     std::memory_order_release);
+        };
+        auto state = prepared.state.load(std::memory_order_acquire);
+        if (state == PreparedTransactionState::cancellation_requested ||
+            prepared.project_generation !=
+                active_project_generation_.load(std::memory_order_acquire)) {
+            consume_cancellation();
             continue;
         }
         if (state != PreparedTransactionState::queued) continue;
@@ -1750,6 +1912,21 @@ void AudioEngine::process(std::span<float> left,
                 state, PreparedTransactionState::activating,
                 std::memory_order_acq_rel, std::memory_order_acquire))
             continue;
+        const bool stale_project =
+            prepared.project_generation !=
+            active_project_generation_.load(std::memory_order_acquire);
+        bool invalid_graph{};
+        if (prepared.device_graph != 0xff) {
+            const auto &graph = device_graph_slots_[prepared.device_graph];
+            invalid_graph =
+                graph.project_generation != prepared.project_generation ||
+                graph.state.load(std::memory_order_acquire) !=
+                    DeviceGraphState::prepared;
+        }
+        if (stale_project || invalid_graph) {
+            consume_cancellation();
+            continue;
+        }
         mixer_.activate_prepared(prepared.mixer);
         (void)modulation_.configure(prepared.modulation);
         mixer_.clear_modulation();
@@ -1757,15 +1934,31 @@ void AudioEngine::process(std::span<float> left,
             (void)synths_[instance]->configure_voice_modulation(
                 prepared.modulation,
                 static_cast<std::uint32_t>(instance + 1));
+        if (prepared.device_graph != 0xff) {
+            auto &next = device_graph_slots_[prepared.device_graph];
+            next.graph->activate();
+            if (active_device_graph_ != 0xff) {
+                auto &previous = device_graph_slots_[active_device_graph_];
+                previous.graph->deactivate();
+                previous.state.store(DeviceGraphState::retired,
+                                     std::memory_order_release);
+            }
+            active_device_graph_ = prepared.device_graph;
+            next.state.store(DeviceGraphState::active,
+                             std::memory_order_release);
+        }
         if (has_pending_timeline_)
             timeline_plans_[pending_timeline_.slot].state.store(
                 PlanState::retired, std::memory_order_release);
         pending_timeline_ = prepared.timeline;
         has_pending_timeline_ = true;
-        prepared.state.store(PreparedTransactionState::activated,
-                             std::memory_order_release);
-        applied_prepared_transaction_.store(prepared.sequence,
+        const auto sequence = prepared.sequence;
+        applied_prepared_transaction_.store(sequence,
                                             std::memory_order_release);
+        // Terminal acknowledgement is the final callback access to payload.
+        prepared.state.store(
+            PreparedTransactionState::activated_acknowledgement,
+            std::memory_order_release);
     }
     std::uint8_t preset_activation{};
     while (preset_activations_.pop(preset_activation))
@@ -3001,11 +3194,55 @@ void AudioEngine::process(std::span<float> left,
                            (static_cast<std::uint32_t>(morph.curve) << 5U);
         published_morph_flags_[i].store(flags, std::memory_order_release);
     }
+    DeviceEvent device_event;
+    while (pending_device_event_count_ <
+               PreparedDeviceGraph::maximum_events_per_block &&
+           device_events_->pop(device_event))
+        pending_device_events_[pending_device_event_count_++] = device_event;
+    std::size_t ready_count{};
+    std::size_t future_count{};
+    for (std::size_t i = 0; i < pending_device_event_count_; ++i) {
+        auto event = pending_device_events_[i];
+        if (event.frame_offset < frames)
+            ready_device_events_[ready_count++] = event;
+        else {
+            event.frame_offset -= static_cast<std::uint32_t>(frames);
+            pending_device_events_[future_count++] = event;
+        }
+    }
+    pending_device_event_count_ = future_count;
+    // The insertion sort is bounded by maximum_events_per_block and has no
+    // implementation-defined scratch allocation on the audio callback.
+    const auto event_less = [](const DeviceEvent &a, const DeviceEvent &b) {
+        if (a.frame_offset != b.frame_offset)
+            return a.frame_offset < b.frame_offset;
+        return a.type < b.type;
+    };
+    for (std::size_t i = 1; i < ready_count; ++i) {
+        const auto value = ready_device_events_[i];
+        auto position = i;
+        while (position != 0 &&
+               event_less(value, ready_device_events_[position - 1])) {
+            ready_device_events_[position] =
+                ready_device_events_[position - 1];
+            --position;
+        }
+        ready_device_events_[position] = value;
+    }
     mixer_.process(left.first(frames), right.first(frames),
                    physical_output_ ? std::span<float>{physical_output_,
                                                        physical_output_samples_}
                                     : std::span<float>{},
                    physical_output_channels_);
+    if (active_device_graph_ != 0xff) {
+        auto &graph = device_graph_slots_[active_device_graph_];
+        if (graph.state.load(std::memory_order_acquire) ==
+                DeviceGraphState::active && graph.graph)
+            graph.graph->process(
+                left.first(frames), right.first(frames),
+                {ready_device_events_.get(), ready_count},
+                {callback_frame, 0, 120.0, transport_playing_});
+    }
     float follower_peak{};
     for (std::size_t frame = 0; frame < frames; ++frame)
         follower_peak =

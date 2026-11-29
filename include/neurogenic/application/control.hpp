@@ -544,6 +544,9 @@ class ApplicationService {
     bool capture_performance_checkpoint(std::string &error);
     bool restore_performance_checkpoint(std::string &error);
     void clear_performance_checkpoint(std::string status = "empty") const noexcept;
+    void adopt_pending_checkpoint_locked() const;
+    void reject_pending_checkpoint_locked() const;
+    void synchronize_checkpoint_locked() const;
     static constexpr std::size_t application_history_capacity = 32;
     bool publish_modulation_with_macros(const ModulationConfiguration &,
                                         std::string &);
@@ -701,8 +704,18 @@ class ApplicationService {
         std::vector<PerformanceCheckpointTrack> tracks;
         std::vector<PerformanceCheckpointMacro> macros;
     };
+    struct PendingCheckpointAdoption {
+        Timeline previous_timeline;
+        MixerConfiguration mixer;
+        MacroProject macros;
+        PerformanceCheckpoint checkpoint;
+        bool project_value_changed{};
+    };
     mutable std::optional<PerformanceCheckpoint> performance_checkpoint_;
     mutable std::optional<std::uint64_t> checkpoint_transaction_;
+    mutable std::unique_ptr<PendingCheckpointAdoption>
+        pending_checkpoint_adoption_;
+    mutable bool checkpoint_clear_after_activation_{};
     mutable std::optional<bool> checkpoint_dirty_override_;
     mutable std::uint64_t project_generation_{1};
     mutable std::deque<ApplicationHistoryEntry> history_undo_, history_redo_;
