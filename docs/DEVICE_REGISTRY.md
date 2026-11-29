@@ -1,0 +1,49 @@
+# Device registry foundations
+
+Task 101A implements a deterministic control-thread `DeviceRegistry`. It is a
+metadata and identity foundation, not a migrated processing graph, public ABI,
+dynamic loader, or claim that arbitrary registered devices can produce audio.
+
+## Identity domains
+
+Distinct C++ types represent device type, project-local instance, stable
+parameter, asset, and routing identities. Implementation version and state
+format version are separate value types. Device type IDs are stable namespaced
+strings; neither enum ordinal, display name, nor registration order is an
+identity. Existing persisted IDs remain canonical where possible, and explicit
+aliases resolve earlier compatibility names.
+
+The initial categories are instrument, audio effect, audio source and note
+endpoint, with note processor reserved. Category and capabilities are separate.
+Backends are native, with CLAP and VST3 values reserved but not implemented.
+
+## Descriptors and bounds
+
+A descriptor contains stable type ID, presentation metadata, category,
+backend, implementation/state versions, audio/note ports, capabilities,
+parameter identity inventory, asset requirements, state support, latency/tail
+declarations and a provisional factory boundary. Bounds are 128 device types,
+256 aliases, 512 parameter identities per device and 32 asset-requirement
+entries. Invalid descriptors, duplicate types, alias collisions and over-limit
+registration are rejected without changing inventory. Snapshots are copied,
+revisioned and sorted by stable type ID.
+
+Registration is explicit and control-thread-only, avoiding static initialization
+order and callback discovery. The provisional factory value distinguishes
+descriptor-only synthetic entries, adapters over current processing, and a
+reserved future source factory. No C++ shared-library ABI is frozen.
+
+## Native inventory
+
+The built-in entry point registers sample instrument (`sample.main`),
+subtractive synthesizer (`synth.subtractive.v1`), gain, stereo delay, low-pass
+filter and saturation using their existing persisted IDs and existing effect
+parameter inventories. They are marked legacy adapters because DSP ownership
+still resides in `AudioEngine`/`NativeEffectRack`. External MIDI/audio routes
+are not registered as generic device instances in 101A: their current routing
+authorities do not yet satisfy the instance lifecycle contract.
+
+Task 101B must add prepared instance lifecycle and graph ownership while
+preserving these IDs. Task 101C completes common parameter descriptors and the
+generic UI/controller interface. The four-value effect persistence shape and
+enum dispatch remain open until their versioned state migration is complete.

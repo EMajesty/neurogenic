@@ -1,8 +1,16 @@
 # Implementation status
 
+Task 101A adds bounded coordinated timeline/mixer/modulation publication,
+migrates performance checkpoint restore off compensating queues, protects
+historical pattern identity, and implements the first deterministic native
+device descriptor registry. DSP paths are not migrated and no public device ABI
+exists. Physical acceptance remains NOT RUN. See
+`PREPARED_PUBLICATION_TRANSACTIONS.md`, `DEVICE_REGISTRY.md`, and
+`audit/task-100/TASK_101A_VALIDATION.md`.
+
 Task 100 consolidates Tasks 096-099 acceptance and corrects focused timing and
 checkpoint reliability findings. The unified device architecture and SDK are
-specified but not implemented. Physical acceptance remains NOT RUN. See
+specified. See
 `audit/task-100/CONSOLIDATED_ACCEPTANCE.md` and `audit/task-100/VALIDATION.md`.
 
 Task 099 adds one bounded transient performance checkpoint. Stable pattern

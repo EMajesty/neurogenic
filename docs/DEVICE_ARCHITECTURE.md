@@ -1,7 +1,9 @@
 # Unified device architecture specification
 
-Status: Task 100 design specification. This is a migration target, not an
-implemented public ABI or claim of external plug-in support.
+Status: Task 100 design specification with Task 101A foundations implemented.
+Stable registry metadata and coordinated prepared publication now exist; this
+is not yet a migrated processing lifecycle, public ABI, or claim of external
+plug-in support.
 
 ## Current source inventory
 
@@ -41,8 +43,9 @@ state support.
 
 ## Registry and stable identities
 
-A control-thread `DeviceRegistry` is proposed with deterministic registration,
-bounded inventory snapshots and factories. Each entry contains:
+A control-thread `DeviceRegistry` now provides deterministic explicit
+registration, bounded revisioned inventory snapshots, compatibility aliases
+and a provisional factory-boundary classification. Each entry contains:
 
 - stable reverse-DNS-style device type ID;
 - display metadata, vendor, category and capabilities;

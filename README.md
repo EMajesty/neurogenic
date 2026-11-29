@@ -141,6 +141,7 @@ See [SDL interface](docs/GUI.md), [Lua API](docs/LUA.md) and
 ## Architecture
 
 - Portable C++20 engine with bounded real-time processing and immutable prepared publication.
+- Deterministic control-thread device registry and coordinated prepared timeline/mixer/modulation transactions (Task 101A foundations; DSP migration and public ABI remain future work).
 - Shared musical timeline and application services for all clients.
 - Stable musical object identities, transactional editing and unified history.
 - Fixed 48 kHz engine rate, with audio-device adaptation and MIDI backends.

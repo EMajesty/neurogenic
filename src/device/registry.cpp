@@ -1,0 +1,171 @@
+#include "neurogenic/device/registry.hpp"
+#include "neurogenic/dsp/effect_chain.hpp"
+#include "neurogenic/timeline/model.hpp"
+#include <algorithm>
+#include <cctype>
+#include <limits>
+#include <set>
+
+namespace neurogenic {
+namespace {
+bool valid_identity(std::string_view value) {
+    if (value.empty() || value.size() > 127 || value.front() == '.' ||
+        value.back() == '.') return false;
+    return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '-' || c == '_';
+    });
+}
+
+DeviceDescriptor instrument(std::string_view id, std::string name,
+                            DeviceCapability extra = DeviceCapability::none) {
+    DeviceDescriptor descriptor;
+    descriptor.type.value = id;
+    descriptor.display_name = std::move(name);
+    descriptor.vendor = "NEUROGENIC";
+    descriptor.description = "Built-in native device adapted from the legacy processing path";
+    descriptor.category = DeviceCategory::instrument;
+    descriptor.backend = DeviceBackend::native;
+    descriptor.factory = DeviceFactoryBoundary::legacy_adapter;
+    descriptor.capabilities = DeviceCapability::audio_output |
+                              DeviceCapability::note_input |
+                              DeviceCapability::state | extra;
+    descriptor.ports = {0, 0, 2, 2, true, false};
+    descriptor.state_supported = true;
+    return descriptor;
+}
+
+DeviceDescriptor effect(EffectProcessorType type, std::string name) {
+    DeviceDescriptor descriptor;
+    descriptor.type.value = effect_processor_type_id(type);
+    descriptor.display_name = std::move(name);
+    descriptor.vendor = "NEUROGENIC";
+    descriptor.description = "Built-in native effect adapted from NativeEffectRack";
+    descriptor.category = DeviceCategory::audio_effect;
+    descriptor.backend = DeviceBackend::native;
+    descriptor.factory = DeviceFactoryBoundary::legacy_adapter;
+    descriptor.capabilities = DeviceCapability::audio_input |
+                              DeviceCapability::audio_output |
+                              DeviceCapability::parameters |
+                              DeviceCapability::state;
+    descriptor.ports = {1, 2, 1, 2, false, false};
+    descriptor.state_supported = true;
+    for (const auto &parameter : effect_parameter_descriptors(type))
+        descriptor.parameters.push_back({std::string(parameter.stable_id)});
+    return descriptor;
+}
+} // namespace
+
+bool DeviceRegistry::register_device(DeviceDescriptor descriptor,
+                                     std::vector<DeviceTypeId> aliases,
+                                     std::string &error) {
+    if (!valid_identity(descriptor.type.value) || descriptor.display_name.empty() ||
+        descriptor.vendor.empty() || descriptor.state_format.value == 0 ||
+        descriptor.ports.minimum_audio_inputs > descriptor.ports.maximum_audio_inputs ||
+        descriptor.ports.minimum_audio_outputs > descriptor.ports.maximum_audio_outputs ||
+        descriptor.parameters.size() > maximum_parameters_per_device ||
+        descriptor.asset_requirements.size() > maximum_asset_requirements) {
+        error = "invalid device descriptor";
+        return false;
+    }
+    if (has_capability(descriptor.capabilities, DeviceCapability::audio_input) !=
+            (descriptor.ports.maximum_audio_inputs != 0) ||
+        has_capability(descriptor.capabilities, DeviceCapability::audio_output) !=
+            (descriptor.ports.maximum_audio_outputs != 0) ||
+        has_capability(descriptor.capabilities, DeviceCapability::note_input) !=
+            descriptor.ports.note_input ||
+        has_capability(descriptor.capabilities, DeviceCapability::note_output) !=
+            descriptor.ports.note_output ||
+        has_capability(descriptor.capabilities, DeviceCapability::parameters) !=
+            !descriptor.parameters.empty() ||
+        has_capability(descriptor.capabilities, DeviceCapability::state) !=
+            descriptor.state_supported) {
+        error = "device capability and descriptor inventory disagree";
+        return false;
+    }
+    if (devices_.size() >= maximum_devices) {
+        error = "device registry capacity exceeded";
+        return false;
+    }
+    if (devices_.contains(descriptor.type.value) ||
+        aliases_.contains(descriptor.type.value)) {
+        error = "duplicate or aliased device type identity";
+        return false;
+    }
+    std::set<std::string> parameter_ids;
+    for (const auto &parameter : descriptor.parameters)
+        if (!valid_identity(parameter.value) ||
+            !parameter_ids.insert(parameter.value).second) {
+            error = "invalid or duplicate device parameter identity";
+            return false;
+        }
+    if (aliases_.size() + aliases.size() > maximum_aliases) {
+        error = "device alias capacity exceeded";
+        return false;
+    }
+    std::set<std::string> proposed;
+    for (const auto &alias : aliases)
+        if (!valid_identity(alias.value) || alias.value == descriptor.type.value ||
+            devices_.contains(alias.value) || aliases_.contains(alias.value) ||
+            !proposed.insert(alias.value).second) {
+            error = "invalid or conflicting device compatibility alias";
+            return false;
+        }
+    const auto canonical = descriptor.type.value;
+    devices_.emplace(canonical, std::move(descriptor));
+    for (auto &alias : aliases)
+        aliases_.emplace(std::move(alias.value), canonical);
+    if (revision_ != std::numeric_limits<std::uint64_t>::max()) ++revision_;
+    error.clear();
+    return true;
+}
+
+const DeviceDescriptor *DeviceRegistry::find(const DeviceTypeId &id) const {
+    const auto found = devices_.find(id.value);
+    return found == devices_.end() ? nullptr : &found->second;
+}
+
+const DeviceDescriptor *DeviceRegistry::resolve(std::string_view id) const {
+    const auto direct = devices_.find(id);
+    if (direct != devices_.end()) return &direct->second;
+    const auto alias = aliases_.find(id);
+    if (alias == aliases_.end()) return nullptr;
+    return &devices_.find(alias->second)->second;
+}
+
+DeviceRegistrySnapshot DeviceRegistry::snapshot() const {
+    DeviceRegistrySnapshot result;
+    result.revision = revision_;
+    result.devices.reserve(devices_.size());
+    for (const auto &[identity, descriptor] : devices_) {
+        (void)identity;
+        result.devices.push_back(descriptor);
+    }
+    return result;
+}
+
+bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
+    auto sample = instrument(sample_instrument_id, "Sample Instrument",
+                             DeviceCapability::assets |
+                                 DeviceCapability::parameters);
+    sample.parameters = {{"gain"}, {"pitch"}, {"start"}, {"end"}};
+    if (!registry.register_device(std::move(sample), {{"sample.instrument.v1"}}, error))
+        return false;
+    auto synth = instrument(subtractive_instrument_id, "Subtractive Synthesizer",
+                            DeviceCapability::parameters);
+    synth.parameters = {{"waveform"}, {"attack"}, {"decay"}, {"sustain"},
+                        {"release"}, {"cutoff"}, {"resonance"},
+                        {"pulse-width"}, {"velocity-sensitivity"}, {"gain"},
+                        {"filter-enabled"}, {"pitch"}};
+    if (!registry.register_device(std::move(synth), {{"native.subtractive.v1"}}, error))
+        return false;
+    for (const auto [type, name] : {
+             std::pair{EffectProcessorType::gain, "Gain"},
+             std::pair{EffectProcessorType::stereo_delay, "Stereo Delay"},
+             std::pair{EffectProcessorType::low_pass_filter, "Low-pass Filter"},
+             std::pair{EffectProcessorType::saturation, "Saturation"}})
+        if (!registry.register_device(effect(type, name), {}, error)) return false;
+    error.clear();
+    return true;
+}
+
+} // namespace neurogenic

@@ -67,7 +67,8 @@ consumers.
 
 ## Proposed sequence
 
-- 101A: registry identities, metadata, capabilities and compatibility aliases.
+- 101A: completed registry identities, metadata, capabilities, compatibility
+  aliases and coordinated prepared-publication foundation.
 - 101B: prepared instance lifecycle, block audio/event boundary and state model.
 - 101C: common parameter descriptors plus generic Sound/FX/controller pages.
 - 101D: native effect migration with PCM/state regression fixtures.

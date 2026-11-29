@@ -265,6 +265,31 @@ class AudioEngine {
                                      std::string &error) noexcept {
         return mixer_.publish(configuration, error);
     }
+    struct PreparedPublicationStatus {
+        enum class State : std::uint8_t {
+            unknown,
+            queued,
+            activated,
+            cancelled
+        } state{State::unknown};
+        std::uint64_t transaction{}, project_generation{};
+    };
+    // Control-thread preparation and one bounded callback admission unit for
+    // the three project domains.  A non-zero activation frame schedules only
+    // the timeline; mixer and modulation become active at admission.
+    [[nodiscard]] bool publish_prepared_transaction(
+        const Timeline &, const MixerConfiguration &,
+        const ModulationConfiguration &, std::uint64_t project_generation,
+        std::uint64_t activation_frame, VoiceTransitionPolicy,
+        std::uint64_t &transaction, std::string &error,
+        std::span<const TrackId> affected_tracks = {});
+    [[nodiscard]] PreparedPublicationStatus
+    prepared_transaction_status(std::uint64_t transaction) const noexcept;
+    [[nodiscard]] bool
+    cancel_prepared_transaction(std::uint64_t transaction) noexcept;
+    [[nodiscard]] bool
+    finalize_prepared_transaction(std::uint64_t transaction) noexcept;
+    void reclaim_prepared_transactions() noexcept;
     [[nodiscard]] bool publish_preset_activation(
         const PresetActivationRequest &, std::uint64_t &sequence,
         std::array<std::uint64_t, maximum_preset_samples> &sample_publications,
@@ -671,6 +696,21 @@ class AudioEngine {
         std::array<TrackId, maximum_affected_tracks> affected_tracks{};
         std::uint16_t affected_track_count{};
     };
+    enum class PreparedTransactionState : std::uint8_t {
+        free,
+        queued,
+        activating,
+        cancelled,
+        activated
+    };
+    struct PreparedTransaction {
+        std::atomic<PreparedTransactionState> state{
+            PreparedTransactionState::free};
+        std::uint64_t sequence{}, project_generation{};
+        MixerConfiguration mixer;
+        ModulationConfiguration modulation;
+        TimelinePublication timeline;
+    };
     enum class TransportCommand : std::uint8_t {
         play,
         stop,
@@ -766,6 +806,13 @@ class AudioEngine {
     std::atomic<std::uint64_t> applied_preset_activation_{};
     std::atomic<std::uint64_t> cancelled_preset_activation_{};
     std::uint64_t next_preset_activation_{};
+    static constexpr std::size_t prepared_transaction_capacity = 4;
+    SpscQueue<std::uint8_t, prepared_transaction_capacity + 1>
+        prepared_transactions_;
+    std::unique_ptr<PreparedTransaction[]> prepared_transaction_slots_;
+    std::atomic<std::uint64_t> applied_prepared_transaction_{};
+    std::atomic<std::uint64_t> cancelled_prepared_transaction_{};
+    std::uint64_t next_prepared_transaction_{};
     std::unique_ptr<SampleVersion[]> sample_versions_;
     std::size_t sample_version_capacity_{};
     struct GaplessHandoff {

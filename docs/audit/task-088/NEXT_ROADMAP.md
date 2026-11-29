@@ -243,3 +243,12 @@ now prioritize musical capability slices: (1) metronome/count-in/tap tempo,
 recording/overdub controls, and (6) quantization/swing. Dedicated USB runtime
 profile switching and physical bring-up remain separate controller/hardware
 follow-ups.
+
+## After Task 100
+
+Task 101A establishes coordinated prepared publication and the stable device
+descriptor registry. Task 101B should add prepared instance/graph lifecycle and
+versioned state ownership without migrating every DSP at once. Task 101C then
+completes common parameter descriptors and generic Sound/FX/controller
+presentation. Native effects, synth and sampler migrate in later bounded gates;
+the source-level SDK and external plugin adapters remain post-migration work.

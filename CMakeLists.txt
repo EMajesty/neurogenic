@@ -57,7 +57,7 @@ find_package(Threads REQUIRED)
 add_library(neurogenic_engine STATIC
   src/application/control.cpp src/application/assignment_picker.cpp src/application/controller.cpp src/application/controller_coordinator.cpp src/application/controller_profile_library.cpp src/application/controller_protocol.cpp src/application/controller_v2_protocol.cpp src/application/controller_session.cpp src/application/discovery.cpp src/application/input_gesture.cpp src/application/reference_controller.cpp src/application/parameter_binding.cpp src/application/lifecycle.cpp src/application/performance_macros.cpp src/application/recording_workflow.cpp src/application/tap_tempo.cpp
   src/audio/engine.cpp src/audio/live_loop.cpp src/audio/mixer.cpp src/audio/recording.cpp src/audio/sample.cpp src/audio/sample_analysis.cpp src/audio/sample_manager.cpp src/audio/sample_processing.cpp src/audio/slicing.cpp src/core/command.cpp src/core/control_dispatcher.cpp
-  src/dsp/effect_chain.cpp src/dsp/modulation.cpp src/dsp/voice_modulation.cpp src/dsp/purest_gain.cpp src/dsp/processor.cpp src/dsp/parameter_destination.cpp src/dsp/time_stretch.cpp src/instrument/subtractive_synth.cpp src/midi/mapping.cpp src/midi/routing.cpp src/project/project.cpp src/project/preset.cpp
+  src/dsp/effect_chain.cpp src/dsp/modulation.cpp src/dsp/voice_modulation.cpp src/dsp/purest_gain.cpp src/dsp/processor.cpp src/dsp/parameter_destination.cpp src/dsp/time_stretch.cpp src/device/registry.cpp src/instrument/subtractive_synth.cpp src/midi/mapping.cpp src/midi/routing.cpp src/project/project.cpp src/project/preset.cpp
   src/diagnostics/hardware.cpp
   src/performance/monitor.cpp
   src/sequencer/scheduler.cpp src/sequencer/pattern_adapter.cpp src/scripting/runtime.cpp src/timeline/arrangement.cpp src/timeline/arrangement_recording.cpp src/timeline/edit.cpp src/timeline/io.cpp src/timeline/performance_launching.cpp src/timeline/playback.cpp)
@@ -184,6 +184,11 @@ add_executable(neurogenic_discovery apps/neurogenic_discovery.cpp)
 target_link_libraries(neurogenic_discovery PRIVATE neurogenic_engine)
 set_target_properties(neurogenic_discovery PROPERTIES OUTPUT_NAME neurogenic-discovery)
 install(TARGETS neurogenic neurogenic_diagnostics neurogenic_discovery RUNTIME DESTINATION bin)
+set_target_properties(neurogenic neurogenic_diagnostics neurogenic_discovery
+  PROPERTIES INSTALL_RPATH "$ORIGIN/../lib64;$ORIGIN/../lib")
+if(TARGET libremidi)
+  install(TARGETS libremidi LIBRARY DESTINATION lib64)
+endif()
 install(FILES examples/generate.lua examples/timeline_drums.lua examples/timeline_mutate.lua
   examples/timeline_polyrhythm.lua examples/timeline_variation.lua DESTINATION share/neurogenic/examples)
 install(DIRECTORY examples/controllers DESTINATION share/neurogenic/examples)
@@ -244,6 +249,18 @@ if(NEUROGENIC_BUILD_TESTS)
                         PRIVATE neurogenic_engine)
   add_test(NAME neurogenic_performance_checkpoint_tests
            COMMAND neurogenic_performance_checkpoint_tests)
+  add_executable(neurogenic_device_registry_tests
+                 tests/device_registry_tests.cpp)
+  target_link_libraries(neurogenic_device_registry_tests
+                        PRIVATE neurogenic_engine)
+  add_test(NAME neurogenic_device_registry_tests
+           COMMAND neurogenic_device_registry_tests)
+  add_executable(neurogenic_prepared_transaction_tests
+                 tests/prepared_transaction_tests.cpp)
+  target_link_libraries(neurogenic_prepared_transaction_tests
+                        PRIVATE neurogenic_engine)
+  add_test(NAME neurogenic_prepared_transaction_tests
+           COMMAND neurogenic_prepared_transaction_tests)
   add_executable(neurogenic_gui_smoke tests/gui_smoke.cpp)
   target_link_libraries(neurogenic_gui_smoke PRIVATE neurogenic_engine neurogenic_gui)
   add_test(NAME neurogenic_gui_smoke COMMAND neurogenic_gui_smoke)

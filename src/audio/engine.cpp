@@ -54,6 +54,9 @@ AudioEngine::AudioEngine(std::uint32_t rate, std::size_t voice_capacity,
       preset_activation_slots_(
           std::make_unique<PreparedPresetActivation[]>(
               preset_activation_capacity)),
+      prepared_transaction_slots_(
+          std::make_unique<PreparedTransaction[]>(
+              prepared_transaction_capacity)),
       sample_versions_(
           std::make_unique<SampleVersion[]>(sample_version_capacity)),
       sample_version_capacity_(sample_version_capacity),
@@ -611,6 +614,167 @@ bool AudioEngine::publish_modulation(
     }
     return true;
 }
+
+bool AudioEngine::publish_prepared_transaction(
+    const Timeline &timeline, const MixerConfiguration &mixer,
+    const ModulationConfiguration &modulation,
+    std::uint64_t project_generation, std::uint64_t activation_frame,
+    VoiceTransitionPolicy voice_policy, std::uint64_t &transaction,
+    std::string &error, std::span<const TrackId> affected_tracks) {
+    transaction = 0;
+    if (!project_generation) {
+        error = "prepared transaction requires a project generation";
+        return false;
+    }
+    if (affected_tracks.size() >
+        TimelinePublication::maximum_affected_tracks) {
+        error = "timeline transition track capacity exceeded";
+        return false;
+    }
+    auto prepared_mixer = mixer;
+    if (!mixer_.prepare(prepared_mixer, error)) return false;
+    auto prepared_modulation = modulation;
+    ModulationGraphDiagnostics diagnostics;
+    if (!prepare_modulation_graph(prepared_modulation, diagnostics)) {
+        error = diagnostics.message.empty() ? "invalid modulation graph"
+                                            : diagnostics.message;
+        return false;
+    }
+    reclaim_prepared_transactions();
+    reclaim_retired_plans();
+    std::size_t plan_slot = timeline_plans_.size();
+    for (std::size_t i = 0; i < timeline_plans_.size(); ++i)
+        if (timeline_plans_[i].state.load(std::memory_order_acquire) ==
+            PlanState::free) {
+            plan_slot = i;
+            break;
+        }
+    if (plan_slot == timeline_plans_.size()) {
+        error = "timeline plan slots are full";
+        return false;
+    }
+    auto plan = std::make_unique<PlaybackPlan>();
+    if (!compile_timeline(timeline, *plan, error)) return false;
+    if (plan->peak_audio_clip_voices > voices_.size()) {
+        error = "audio clip voice capacity exceeded";
+        return false;
+    }
+    std::size_t slot = prepared_transaction_capacity;
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i)
+        if (prepared_transaction_slots_[i].state.load(
+                std::memory_order_acquire) == PreparedTransactionState::free) {
+            slot = i;
+            break;
+        }
+    if (slot == prepared_transaction_capacity) {
+        error = "prepared transaction capacity is full";
+        return false;
+    }
+    if (next_prepared_transaction_ ==
+        std::numeric_limits<std::uint64_t>::max()) {
+        error = "prepared transaction identity exhausted";
+        return false;
+    }
+    timeline_plans_[plan_slot].plan = std::move(plan);
+    timeline_plans_[plan_slot].state.store(PlanState::queued,
+                                           std::memory_order_release);
+    auto &prepared = prepared_transaction_slots_[slot];
+    prepared.sequence = ++next_prepared_transaction_;
+    prepared.project_generation = project_generation;
+    prepared.mixer = prepared_mixer;
+    prepared.modulation = prepared_modulation;
+    prepared.timeline = {};
+    prepared.timeline.slot = static_cast<std::uint8_t>(plan_slot);
+    prepared.timeline.activation_frame = activation_frame;
+    prepared.timeline.voice_policy = voice_policy;
+    prepared.timeline.affected_track_count =
+        static_cast<std::uint16_t>(affected_tracks.size());
+    std::copy(affected_tracks.begin(), affected_tracks.end(),
+              prepared.timeline.affected_tracks.begin());
+    prepared.state.store(PreparedTransactionState::queued,
+                         std::memory_order_release);
+    if (!prepared_transactions_.push(static_cast<std::uint8_t>(slot))) {
+        prepared.state.store(PreparedTransactionState::free,
+                             std::memory_order_release);
+        timeline_plans_[plan_slot].state.store(PlanState::free,
+                                               std::memory_order_release);
+        timeline_plans_[plan_slot].plan.reset();
+        error = "prepared transaction admission queue is full";
+        return false;
+    }
+    transaction = prepared.sequence;
+    error.clear();
+    return true;
+}
+
+AudioEngine::PreparedPublicationStatus
+AudioEngine::prepared_transaction_status(std::uint64_t transaction) const
+    noexcept {
+    PreparedPublicationStatus result;
+    result.transaction = transaction;
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        const auto &slot = prepared_transaction_slots_[i];
+        if (slot.sequence != transaction) continue;
+        result.project_generation = slot.project_generation;
+        switch (slot.state.load(std::memory_order_acquire)) {
+        case PreparedTransactionState::queued:
+            result.state = PreparedPublicationStatus::State::queued;
+            break;
+        case PreparedTransactionState::activated:
+            result.state = PreparedPublicationStatus::State::activated;
+            break;
+        case PreparedTransactionState::cancelled:
+            result.state = PreparedPublicationStatus::State::cancelled;
+            break;
+        case PreparedTransactionState::activating:
+            result.state = PreparedPublicationStatus::State::queued;
+            break;
+        case PreparedTransactionState::free: break;
+        }
+        return result;
+    }
+    return result;
+}
+
+bool AudioEngine::cancel_prepared_transaction(std::uint64_t transaction)
+    noexcept {
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        auto &slot = prepared_transaction_slots_[i];
+        if (slot.sequence != transaction) continue;
+        auto expected = PreparedTransactionState::queued;
+        return slot.state.compare_exchange_strong(
+            expected, PreparedTransactionState::cancelled,
+            std::memory_order_acq_rel, std::memory_order_acquire);
+    }
+    return false;
+}
+
+bool AudioEngine::finalize_prepared_transaction(
+    std::uint64_t transaction) noexcept {
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        auto &slot = prepared_transaction_slots_[i];
+        if (slot.sequence != transaction ||
+            slot.state.load(std::memory_order_acquire) !=
+                PreparedTransactionState::activated)
+            continue;
+        mixer_.set_control_configuration(slot.mixer);
+        slot.state.store(PreparedTransactionState::free,
+                         std::memory_order_release);
+        return true;
+    }
+    return false;
+}
+
+void AudioEngine::reclaim_prepared_transactions() noexcept {
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        auto &slot = prepared_transaction_slots_[i];
+        const auto state = slot.state.load(std::memory_order_acquire);
+        if (state == PreparedTransactionState::activated ||
+            state == PreparedTransactionState::cancelled)
+            slot.state.store(PreparedTransactionState::free,
+                             std::memory_order_release);
+    }
+}
 void AudioEngine::reclaim_preset_activations() noexcept {
     std::lock_guard lock(sample_update_producer_mutex_);
     for (std::size_t i = 0; i < preset_activation_capacity; ++i) {
@@ -1120,6 +1284,14 @@ void AudioEngine::panic() noexcept {
     // Safety delivery is level-triggered rather than dependent on queue space.
     // Repeated requests coalesce and are acknowledged by the next callback.
     panic_requested_.store(true, std::memory_order_release);
+    // A safety request also prevents not-yet-activated coordinated state from
+    // becoming audible after the panic boundary. The callback owns cleanup.
+    for (std::size_t i = 0; i < prepared_transaction_capacity; ++i) {
+        auto expected = PreparedTransactionState::queued;
+        (void)prepared_transaction_slots_[i].state.compare_exchange_strong(
+            expected, PreparedTransactionState::cancelled,
+            std::memory_order_acq_rel, std::memory_order_acquire);
+    }
 }
 bool AudioEngine::set_fill(bool active) noexcept {
     if (!transport_commands_.push(active ? TransportCommand::fill_on
@@ -1558,6 +1730,42 @@ void AudioEngine::process(std::span<float> left,
                     modulation_configuration,
                     static_cast<std::uint32_t>(instance + 1));
         }
+    }
+    std::uint8_t prepared_transaction{};
+    while (prepared_transactions_.pop(prepared_transaction)) {
+        auto &prepared = prepared_transaction_slots_[prepared_transaction];
+        auto state = prepared.state.load(std::memory_order_acquire);
+        if (state == PreparedTransactionState::cancelled) {
+            timeline_plans_[prepared.timeline.slot].state.store(
+                PlanState::retired, std::memory_order_release);
+            cancelled_prepared_transaction_.store(
+                prepared.sequence, std::memory_order_release);
+            continue;
+        }
+        if (state != PreparedTransactionState::queued) continue;
+        // Claim activation before touching any domain. PANIC may cancel only a
+        // transaction that the callback has not claimed, so the two outcomes
+        // cannot interleave into a partial multi-domain activation.
+        if (!prepared.state.compare_exchange_strong(
+                state, PreparedTransactionState::activating,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+            continue;
+        mixer_.activate_prepared(prepared.mixer);
+        (void)modulation_.configure(prepared.modulation);
+        mixer_.clear_modulation();
+        for (std::size_t instance = 0; instance < synths_.size(); ++instance)
+            (void)synths_[instance]->configure_voice_modulation(
+                prepared.modulation,
+                static_cast<std::uint32_t>(instance + 1));
+        if (has_pending_timeline_)
+            timeline_plans_[pending_timeline_.slot].state.store(
+                PlanState::retired, std::memory_order_release);
+        pending_timeline_ = prepared.timeline;
+        has_pending_timeline_ = true;
+        prepared.state.store(PreparedTransactionState::activated,
+                             std::memory_order_release);
+        applied_prepared_transaction_.store(prepared.sequence,
+                                            std::memory_order_release);
     }
     std::uint8_t preset_activation{};
     while (preset_activations_.pop(preset_activation))

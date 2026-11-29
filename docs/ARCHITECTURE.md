@@ -127,6 +127,15 @@ clients must preserve the same authoritative services, stable semantic IDs,
 prepared publication, and real-time boundary; the repository does not currently
 provide a binary plugin ABI, external RPC API, or declarative workflow runtime.
 
+Task 101A adds two foundations beneath this boundary. `DeviceRegistry` is an
+explicit control-thread registry of bounded, revisioned descriptors keyed by
+stable namespaced type identity; its current native entries adapt existing
+ownership and do not instantiate duplicate DSP. `AudioEngine` also admits a
+prepared timeline, mixer and modulation candidate as one bounded transaction.
+The callback activates the immediate domains together and may retain the
+timeline for its declared musical boundary. See `DEVICE_REGISTRY.md` and
+`PREPARED_PUBLICATION_TRANSACTIONS.md`.
+
 ## Modulation authoring boundary
 
 `ApplicationService` owns the editable `ModulationConfiguration` and

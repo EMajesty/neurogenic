@@ -93,12 +93,11 @@ application thread. Audio callbacks receive only existing bounded immutable
 publications; they allocate no checkpoint storage, lock no application mutex,
 and perform no discovery or file I/O.
 
-Mixer, modulation and timeline queues remain separate bounded authorities.
-Restore validates every domain first and uses compensating publications on an
-admission failure. Queue-pressure tests prove convergence for timeline admission
-failure, but this is not a single cross-domain atomic engine commit. A unified
-prepared multi-domain publication remains a high-priority architecture backlog
-item.
+Task 101A replaces the former separate-queue compensation path with one bounded
+prepared timeline/mixer/modulation transaction. Validation and preparation
+complete before its single admission; rejected candidates leave audible state
+unchanged. Future device-graph state still requires this coordinated
+publication contract.
 
 The initial slot intentionally excludes routing-scene contents, FX state,
 arbitrary instrument parameters, Performance-bank definitions, arrangement

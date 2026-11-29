@@ -702,6 +702,7 @@ class ApplicationService {
         std::vector<PerformanceCheckpointMacro> macros;
     };
     mutable std::optional<PerformanceCheckpoint> performance_checkpoint_;
+    mutable std::optional<std::uint64_t> checkpoint_transaction_;
     mutable std::optional<bool> checkpoint_dirty_override_;
     mutable std::uint64_t project_generation_{1};
     mutable std::deque<ApplicationHistoryEntry> history_undo_, history_redo_;
