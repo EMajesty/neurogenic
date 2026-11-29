@@ -72,6 +72,20 @@ project-authored assignments take precedence. The production Performance page
 uses the same actions and shows Empty, Captured, Pending, Incompatible, and
 failure state. No controller wire ID or protocol behavior changes.
 
+## Task 100 reliability clarification
+
+Macro compatibility includes assignment destination, range, polarity, curve,
+enablement, smoothing and discrete steps, not identity alone. Transient restore
+rebases existing history snapshots for mute, solo, macro and launch state so a
+later unrelated Undo or Redo cannot resurrect the experiment state. A no-op
+restore does not dirty the project.
+
+During playback a restored launch remains pending until the ordinary launch
+boundary. Capture and clear are rejected while pending; repeated restore is
+idempotent and revalidates the same checkpoint. A later explicit pattern launch supersedes it. Stopped restoration uses the same
+launch transaction without rewinding transport. Project replacement invalidates
+the checkpoint; no historical voices or MIDI ownership are restored.
+
 ## Real-time contract and limitations
 
 Capture, validation, macro compilation and timeline preparation run on the
@@ -79,8 +93,14 @@ application thread. Audio callbacks receive only existing bounded immutable
 publications; they allocate no checkpoint storage, lock no application mutex,
 and perform no discovery or file I/O.
 
+Mixer, modulation and timeline queues remain separate bounded authorities.
+Restore validates every domain first and uses compensating publications on an
+admission failure. Queue-pressure tests prove convergence for timeline admission
+failure, but this is not a single cross-domain atomic engine commit. A unified
+prepared multi-domain publication remains a high-priority architecture backlog
+item.
+
 The initial slot intentionally excludes routing-scene contents, FX state,
 arbitrary instrument parameters, Performance-bank definitions, arrangement
-playhead position and live voice state. Atomicity is therefore claimed only for
-the supported validated scope. Physical controller, audio and MIDI acceptance
+playhead position and live voice state. Physical controller, audio and MIDI acceptance
 remain NOT RUN.

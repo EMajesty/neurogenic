@@ -1,0 +1,80 @@
+# Device SDK roadmap
+
+This document proposes an out-of-tree development workflow after the unified
+host model is proven. Task 100 does not publish or freeze an SDK or binary ABI.
+
+## Source-level phase
+
+Task 102 should first ship versioned headers, a CMake template, one instrument
+and one effect outside the core source tree, descriptor/state examples, license
+and installation metadata, and deterministic offline rendering tools. A device
+author implements lifecycle, processing, parameters, bounded state and tests;
+they do not modify the sequencer, application service, Slint pages or controller
+firmware.
+
+Tooling should validate IDs, descriptor ranges, port layouts, state migration,
+maximum block/event capacities, NaN/denormal behaviour, allocation/lock probes,
+determinism, preset round-trips and malformed-state recovery. Standalone offline
+rendering uses the same block events and transport view. Shared DSP utilities
+are optional libraries, not hidden host dependencies.
+
+Discovery initially uses explicitly installed manifests and linked factories.
+The host reports incompatible versions without loading or redirecting a project
+to a similarly named device. Templates target portable C++20 on x86_64 and
+AArch64 and avoid `-march=native`.
+
+## Binary boundary evaluation
+
+C++ virtual tables, STL objects, exceptions and host allocators must not cross
+an independently loadable binary boundary. Once the source API stabilizes,
+evaluate a versioned C ABI with:
+
+- ABI version negotiation and structure-size fields;
+- opaque handles and explicit ownership/destruction functions;
+- host-provided allocator/log callbacks restricted to non-real-time phases;
+- plain fixed-width types and span-like pointer/count pairs;
+- capability negotiation and optional function-table tails;
+- explicit thread/lifetime rules and error codes;
+- architecture, implementation and state-format compatibility metadata.
+
+Rust or other languages can target that C ABI. Do not freeze it until native
+migrations demonstrate that sampler, synth, effects, automation, modulation,
+state and missing-device recovery fit without backend-specific leakage.
+
+## External formats and export
+
+CLAP hosting follows the host model rather than defining it. A future CLAP
+export adapter for suitable native devices may be explored after lifecycle and
+event contracts stabilize. VST3 hosting comes later and uses the same generic
+parameter/state presentation. No separate SDK repository is warranted until
+the in-tree contract and validation tooling have at least two out-of-tree
+consumers.
+
+## Acceptance gates
+
+1. An out-of-tree gain effect builds without core source changes and appears in
+   browser, generic Slint and eight-encoder pages.
+2. An out-of-tree instrument receives stable note ownership and produces exact
+   offline/engine-equivalent PCM.
+3. Parameters work through automation, modulation, locks, macros, presets,
+   project save/reopen and controller feedback.
+4. Missing/incompatible implementations preserve opaque state and project
+   readability.
+5. Validation detects callback allocation/locking and rejects malformed or
+   over-capacity descriptors/state.
+6. x86_64 and renderer-independent AArch64 builds pass before any binary ABI is
+   declared stable.
+
+## Proposed sequence
+
+- 101A: registry identities, metadata, capabilities and compatibility aliases.
+- 101B: prepared instance lifecycle, block audio/event boundary and state model.
+- 101C: common parameter descriptors plus generic Sound/FX/controller pages.
+- 101D: native effect migration with PCM/state regression fixtures.
+- 101E: subtractive synth migration.
+- 101F: sampler/asset/slice migration and legacy-path retirement gates.
+- 102: source-level SDK, templates, offline renderer and validation tools.
+- 103: shared granular kernel as the first substantial SDK consumer.
+- 104: native granular/drum creative devices.
+- 105: CLAP adapter and scanning/isolation policy.
+- 106: VST3 adapter after CLAP evidence.

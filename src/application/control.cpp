@@ -1928,6 +1928,13 @@ CommandResult ApplicationService::execute(const ApplicationCommand &command) {
     auto result = execute_with_history(command, sequence);
     {
         std::lock_guard lock(mutex_);
+        // execute_with_history refreshes asynchronous authorities before
+        // returning. Preserve the restore's explicitly computed project-dirty
+        // result across that refresh; checkpoint state itself is transient.
+        if (checkpoint_dirty_override_) {
+            state_.project_dirty = *checkpoint_dirty_override_;
+            checkpoint_dirty_override_.reset();
+        }
         // Some compatibility actions update presentation-visible state without
         // advancing the global revision. A command boundary is therefore also
         // an explicit cache invalidation boundary.
@@ -2113,6 +2120,14 @@ bool ApplicationService::publish_live_event_batch_locked(std::string &error) {
             event.timing.quantized = true;
             event.timing.grid = pattern->timing.input_grid;
             event.timing.strength = pattern->timing.input_strength;
+            // A partial recording window is an ownership boundary, not merely
+            // a capture filter. If the effective quantization target would
+            // leave that window, retain the original performed tick instead
+            // of publishing an event outside the captured replacement scope.
+            const auto effective = effective_event_tick(event, *pattern);
+            if (effective < session.range_start ||
+                effective >= session.range_end)
+                event.timing.quantized = false;
         }
         const auto duplicate = std::any_of(pattern->events.begin(),
             pattern->events.end(), [&](const auto &existing) {
@@ -2253,8 +2268,11 @@ bool ApplicationService::capture_performance_checkpoint(std::string &error) {
                                              macro.value, {}};
         captured.assignments.reserve(macro.assignments.size());
         for (const auto &assignment : macro.assignments)
-            captured.assignments.emplace_back(assignment.id,
-                                              assignment.destination_id);
+            captured.assignments.push_back(
+                {assignment.id, assignment.destination_id, assignment.minimum,
+                 assignment.maximum, assignment.polarity, assignment.curve,
+                 assignment.enabled, assignment.smoothing_seconds,
+                 assignment.steps});
         checkpoint.macros.push_back(std::move(captured));
     }
     performance_checkpoint_ = std::move(checkpoint);
@@ -2341,11 +2359,19 @@ bool ApplicationService::restore_performance_checkpoint(std::string &error) {
             error = "performance checkpoint macro target is incompatible";
             return false;
         }
-        for (const auto &[id, destination] : captured.assignments)
+        for (const auto &signature : captured.assignments)
             if (std::none_of(found->assignments.begin(), found->assignments.end(),
                              [&](const auto &assignment) {
-                                 return assignment.id == id &&
-                                        assignment.destination_id == destination;
+                                 return assignment.id == signature.id &&
+                                        assignment.destination_id == signature.destination &&
+                                        assignment.minimum == signature.minimum &&
+                                        assignment.maximum == signature.maximum &&
+                                        assignment.polarity == signature.polarity &&
+                                        assignment.curve == signature.curve &&
+                                        assignment.enabled == signature.enabled &&
+                                        assignment.smoothing_seconds ==
+                                            signature.smoothing_seconds &&
+                                        assignment.steps == signature.steps;
                              })) {
                 error = "performance checkpoint macro assignment changed";
                 return false;
@@ -2360,6 +2386,25 @@ bool ApplicationService::restore_performance_checkpoint(std::string &error) {
         error = "performance checkpoint scene target is unavailable";
         return false;
     }
+
+    const auto project_value_changed = std::any_of(
+        checkpoint.tracks.begin(), checkpoint.tracks.end(),
+        [&](const auto &captured) {
+            const auto found = std::find_if(
+                current.tracks.begin(), current.tracks.end(),
+                [&](const auto &track) { return track.id == captured.id; });
+            return found != current.tracks.end() &&
+                   found->muted != captured.muted;
+        }) || std::any_of(
+        checkpoint.macros.begin(), checkpoint.macros.end(),
+        [&](const auto &captured) {
+            const auto found = std::find_if(
+                performance_macros_.project().macros.begin(),
+                performance_macros_.project().macros.end(),
+                [&](const auto &macro) { return macro.id == captured.id; });
+            return found != performance_macros_.project().macros.end() &&
+                   found->value != captured.value;
+        });
 
     auto transaction = timeline_.edit();
     for (const auto &captured : checkpoint.tracks)
@@ -2479,7 +2524,50 @@ bool ApplicationService::restore_performance_checkpoint(std::string &error) {
     for (const auto &captured : checkpoint.tracks)
         if (captured.solo) solo_tracks_.insert(captured.id);
     state_.selected_performance_scene = checkpoint.selected_scene;
-    state_.project_dirty = true;
+    const auto restored_timeline = timeline_.snapshot().timeline;
+    timeline_.rebase_transient_performance(restored_timeline);
+    const auto rebase_timeline = [&](std::optional<Timeline> &target) {
+        if (!target) return;
+        for (auto &track : target->tracks) {
+            const auto found = std::find_if(
+                restored_timeline.tracks.begin(), restored_timeline.tracks.end(),
+                [&](const auto &candidate) { return candidate.id == track.id; });
+            if (found != restored_timeline.tracks.end()) track.muted = found->muted;
+        }
+        target->arrangement.playback_mode =
+            restored_timeline.arrangement.playback_mode;
+        target->arrangement.active_pattern =
+            restored_timeline.arrangement.active_pattern;
+        target->arrangement.queued_pattern =
+            restored_timeline.arrangement.queued_pattern;
+    };
+    const auto rebase_authoring = [&](std::optional<AuthoringHistoryState> &target) {
+        if (!target) return;
+        for (std::size_t index = 0; index < target->mixer.track_count; ++index) {
+            const auto captured = std::find_if(
+                checkpoint.tracks.begin(), checkpoint.tracks.end(),
+                [&](const auto &track) {
+                    return track.id == target->mixer.tracks[index].track;
+                });
+            if (captured != checkpoint.tracks.end())
+                target->mixer.tracks[index].solo = captured->solo;
+        }
+        for (auto &macro : target->macros.macros) {
+            const auto captured = std::find_if(
+                checkpoint.macros.begin(), checkpoint.macros.end(),
+                [&](const auto &candidate) { return candidate.id == macro.id; });
+            if (captured != checkpoint.macros.end()) macro.value = captured->value;
+        }
+    };
+    for (auto *history : {&history_undo_, &history_redo_})
+        for (auto &entry : *history) {
+            rebase_timeline(entry.timeline_before);
+            rebase_timeline(entry.timeline_after);
+            rebase_authoring(entry.authoring_before);
+            rebase_authoring(entry.authoring_after);
+        }
+    state_.project_dirty = state_.project_dirty || project_value_changed;
+    checkpoint_dirty_override_ = state_.project_dirty;
     state_.performance_checkpoint.status =
         quantized_launch ? "restore-pending" : "restored";
     state_.performance_checkpoint.pending = quantized_launch;
@@ -2822,7 +2910,10 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         return true;
     };
     if (command.action_id.rfind("performance.checkpoint-", 0) == 0) {
-        if (command.action_id == "performance.checkpoint-capture.v1")
+        if (state_.performance_checkpoint.pending &&
+            command.action_id != "performance.checkpoint-restore.v1") {
+            error = "performance checkpoint restoration is pending";
+        } else if (command.action_id == "performance.checkpoint-capture.v1")
             (void)capture_performance_checkpoint(error);
         else if (command.action_id == "performance.checkpoint-restore.v1") {
             if (!restore_performance_checkpoint(error)) {
@@ -8432,6 +8523,12 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                            TimelineCommitPolicy::next_audio_callback, error));
             if (committed) {
                 if (command.action_id == "pattern.launch.v1") {
+                    if (state_.performance_checkpoint.pending) {
+                        state_.performance_checkpoint.pending = false;
+                        state_.performance_checkpoint.status =
+                            "restore-superseded";
+                        state_.performance_checkpoint.error.clear();
+                    }
                     pending_record_pattern_ = static_cast<PatternId>(
                         *argument<std::int64_t>(command, "id"));
                     pending_record_frame_ =
@@ -11645,7 +11742,12 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
             (id.rfind("pad.", 0) == 0 && id != "pad.trigger.v1" &&
              id != "pad.release.v1" && id != "pad.select.v1" &&
              id != "pad.property-select.v1" && id != "pad.mode-select.v1");
-        if (musical_edit) {
+        // Checkpoints are transient performance operations. Even when a
+        // restored launch passes through the pattern authority, the command
+        // itself must not be classified as musical authoring.
+        const auto checkpoint_operation =
+            id.rfind("performance.checkpoint-", 0) == 0;
+        if (musical_edit && !checkpoint_operation) {
             std::lock_guard lock(mutex_);
             state_.project_dirty = true;
             changed_locked();
@@ -12749,9 +12851,17 @@ void ApplicationService::synchronize_locked() const {
                             return std::any_of(
                                 macro.assignments.begin(), macro.assignments.end(),
                                 [&](const auto &assignment) {
-                                    return assignment.id == expected.first &&
+                                    return assignment.id == expected.id &&
                                            assignment.destination_id ==
-                                               expected.second;
+                                               expected.destination &&
+                                           assignment.minimum == expected.minimum &&
+                                           assignment.maximum == expected.maximum &&
+                                           assignment.polarity == expected.polarity &&
+                                           assignment.curve == expected.curve &&
+                                           assignment.enabled == expected.enabled &&
+                                           assignment.smoothing_seconds ==
+                                               expected.smoothing_seconds &&
+                                           assignment.steps == expected.steps;
                                 });
                         });
                 });

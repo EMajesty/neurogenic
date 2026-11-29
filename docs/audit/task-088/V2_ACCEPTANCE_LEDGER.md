@@ -1,5 +1,9 @@
 # Reference Controller V2 acceptance ledger
 
+Task 100 reviewed this ledger against production semantics, generated Slint,
+protocol 1.3/1.4 and simulator paths. No physical-controller finding is closed;
+see `../task-100/CONSOLIDATED_ACCEPTANCE.md`.
+
 Task 099: checkpoint Capture/Restore/Clear are shared discoverable Performance-
 safe actions, available on otherwise-unassigned contextual functions and in the
 generated Performance page. `neurogenic_performance_checkpoint_tests` proves

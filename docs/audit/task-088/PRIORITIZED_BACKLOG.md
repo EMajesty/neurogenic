@@ -1,5 +1,8 @@
 # Task 088 prioritized backlog
 
+Task 100's superseding actionable backlog is
+`../task-100/REMAINING_BACKLOG.md`. Historical entries remain below as evidence.
+
 - **099 completed in software:** one bounded transient checkpoint restores
   stable pattern launch, mute/solo, macro values and Scene selection through
   existing authorities; recording conflicts and structural changes reject

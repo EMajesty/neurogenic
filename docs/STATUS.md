@@ -1,5 +1,10 @@
 # Implementation status
 
+Task 100 consolidates Tasks 096-099 acceptance and corrects focused timing and
+checkpoint reliability findings. The unified device architecture and SDK are
+specified but not implemented. Physical acceptance remains NOT RUN. See
+`audit/task-100/CONSOLIDATED_ACCEPTANCE.md` and `audit/task-100/VALIDATION.md`.
+
 Task 099 adds one bounded transient performance checkpoint. Stable pattern
 launch targets, track mute/solo, macro values and selected Scene identity can be
 captured and repeatedly restored through existing authorities without copying

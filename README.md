@@ -2,6 +2,12 @@
   <img src="docs/assets/readme/vibeslop.png" alt="NEUROGENIC" width="512">
 </p>
 
+The current acceptance summary is
+[`docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md`](docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md).
+The proposed extensible native/CLAP/VST3 host is specified in
+[`docs/DEVICE_ARCHITECTURE.md`](docs/DEVICE_ARCHITECTURE.md); it is a roadmap,
+not an implemented public device ABI.
+
 # NEUROGENIC
 
 **An open-source platform for building your own electronic musical instrument.**

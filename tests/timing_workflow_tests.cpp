@@ -239,6 +239,120 @@ int main() try {
                 effective_event_tick(event(loaded, 1), loaded.tracks[0].pattern) == 240,
             "timing metadata did not survive save/reopen");
 
+    AudioEngine fresh_engine(48'000, 64);
+    fresh_engine.set_sample(
+        Sample{48'000, 1, std::vector<float>(64, 0.5F)});
+    require(fresh_engine.queue_timeline(loaded, error), error);
+    std::uint64_t fresh_onset = std::numeric_limits<std::uint64_t>::max();
+    while (fresh_engine.callback_frame_position() < 6'100) {
+        left.fill(0); right.fill(0);
+        const auto start = fresh_engine.callback_frame_position();
+        fresh_engine.process(left, right);
+        for (std::size_t index = 0; index < left.size(); ++index)
+            if (fresh_onset == std::numeric_limits<std::uint64_t>::max() &&
+                std::abs(left[index]) > 0.001F)
+                fresh_onset = start + index;
+    }
+    require(fresh_onset == first_audible && fresh_onset == 6000,
+            "fresh-engine PCM playback did not preserve effective timing");
+
+    AudioEngine active_edit_engine(48'000, 64);
+    active_edit_engine.set_sample(
+        Sample{48'000, 1, std::vector<float>(64, 0.5F)});
+    require(active_edit_engine.queue_timeline(prepared, error), error);
+    while (active_edit_engine.callback_frame_position() < 6'400)
+        active_edit_engine.process(left, right);
+    const auto edit_frame = active_edit_engine.callback_frame_position();
+    auto edited_while_playing = prepared;
+    edited_while_playing.tracks[0].pattern.events[0].timing.microtiming = 12;
+    require(active_edit_engine.queue_timeline(edited_while_playing, error), error);
+    left.fill(0); right.fill(0);
+    active_edit_engine.process(left, right);
+    require(active_edit_engine.callback_frame_position() == edit_frame + 64 &&
+                std::all_of(left.begin(), left.end(),
+                            [](float value) { return std::abs(value) < 0.001F; }),
+            "active-playback timing edit restarted, rewound, or caught up an old event");
+
+    MusicalEvent triplet_event{30, 257, MusicalEventType::note, 64, 0.8F, 120};
+    triplet_event.timing = {TimingGrid::eighth_triplet, 50, -9, true};
+    MusicalPattern mixed_timing{length, {triplet_event}};
+    mixed_timing.timing.swing_grid = TimingGrid::sixteenth;
+    mixed_timing.timing.swing_amount = 50;
+    require(effective_event_tick(triplet_event, mixed_timing) == 340,
+            "straight swing no longer applies once to a triplet-quantized event");
+
+    Timeline routed_timing;
+    Track synth_track{31, "Timed synth"};
+    synth_track.instrument_id = std::string(subtractive_instrument_id);
+    synth_track.instrument_instance_id = 2;
+    synth_track.pattern = mixed_timing;
+    Track midi_track{32, "Timed MIDI"};
+    midi_track.instrument_id = std::string(external_midi_instrument_id);
+    midi_track.midi_output_port = 2;
+    midi_track.midi_channel = 3;
+    auto midi_event = triplet_event;
+    midi_event.id = 31;
+    midi_event.pitch = 67;
+    midi_track.pattern = {length, {midi_event}};
+    midi_track.pattern.timing = mixed_timing.timing;
+    routed_timing.tracks = {synth_track, midi_track};
+    PlaybackPlan routed_plan;
+    require(compile_timeline(routed_timing, routed_plan, error), error);
+    TimelineScheduler routed_scheduler(48'000);
+    routed_scheduler.set_plan(&routed_plan, 0);
+    std::array<TimelineScheduledEvent, 32> routed_events{};
+    const auto routed_count = routed_scheduler.schedule(0, 12'000, routed_events);
+    const auto synth_on = std::find_if(
+        routed_events.begin(), routed_events.begin() + routed_count,
+        [](const auto &value) {
+            return value.track == 31 && value.type == MusicalEventType::note_on;
+        });
+    const auto synth_off = std::find_if(
+        routed_events.begin(), routed_events.begin() + routed_count,
+        [](const auto &value) {
+            return value.track == 31 && value.type == MusicalEventType::note_off;
+        });
+    const auto midi_on = std::find_if(
+        routed_events.begin(), routed_events.begin() + routed_count,
+        [](const auto &value) {
+            return value.track == 32 && value.type == MusicalEventType::note_on;
+        });
+    const auto midi_off = std::find_if(
+        routed_events.begin(), routed_events.begin() + routed_count,
+        [](const auto &value) {
+            return value.track == 32 && value.type == MusicalEventType::note_off;
+        });
+    require(synth_on != routed_events.begin() + routed_count &&
+                synth_off != routed_events.begin() + routed_count &&
+                midi_on != routed_events.begin() + routed_count &&
+                midi_off != routed_events.begin() + routed_count &&
+                synth_on->frame == 8500 && midi_on->frame == 8500 &&
+                synth_off->frame == 11'500 && midi_off->frame == 11'500 &&
+                synth_on->instrument_instance == 2 &&
+                midi_on->midi_output_port == 2 && midi_on->midi_channel == 3,
+            "synth/MIDI quantization, swing, microtiming or ownership changed");
+
+    PlaybackPlan drift_plan;
+    require(compile_timeline(routed_timing, drift_plan, error), error);
+    TimelineScheduler drift_scheduler(48'000);
+    drift_scheduler.set_plan(&drift_plan, 0);
+    std::array<TimelineScheduledEvent, 64> drift_events{};
+    constexpr std::uint64_t loop_frames = 96'000;
+    for (std::uint64_t pass = 0; pass < 64; ++pass) {
+        const auto start = pass * loop_frames;
+        const auto count = drift_scheduler.schedule(start, loop_frames,
+                                                     drift_events);
+        const auto onset = std::find_if(
+            drift_events.begin(), drift_events.begin() + count,
+            [](const auto &value) {
+                return value.track == 31 &&
+                       value.type == MusicalEventType::note_on;
+            });
+        require(onset != drift_events.begin() + count &&
+                    onset->frame == 8500,
+                "long-loop timing accumulated dispatch drift");
+    }
+
     const auto profile = reference_controller_v2_profile();
     const auto binding = [&](std::string_view action, bool shifted) {
         return std::any_of(profile.bindings.begin(), profile.bindings.end(),

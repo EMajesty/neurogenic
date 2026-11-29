@@ -72,3 +72,14 @@ macro/scene state through existing authorities, reject stale targets, keep the
 checkpoint outside project persistence and musical history, and prove restore
 through deterministic scheduler/PCM/MIDI evidence. It must not become a second
 project snapshot or Undo stack.
+
+## Task 100 follow-up
+
+The ambiguous triplet statement was corrected: supported swing grids are
+straight and their single playback transformation applies to every event's
+effective position, including positions produced by triplet quantization.
+Triplet swing grids remain unsupported. `neurogenic_timing_workflow_tests` now
+proves exact synth and MIDI note-on/off scheduling, fresh-application and
+fresh-engine serialized PCM onset equivalence, partial recording-range boundary
+containment, active-playback edits without restart or catch-up, and 64
+non-divisible loop passes without accumulated frame drift.

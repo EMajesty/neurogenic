@@ -1,5 +1,9 @@
 # Test and validation audit
 
+Task 100 consolidated evidence and its exact candidate matrix are recorded in
+`../task-100/CONSOLIDATED_ACCEPTANCE.md` and `../task-100/VALIDATION.md`.
+Physical hardware evidence remains separate and NOT RUN.
+
 Task 099 adds `neurogenic_performance_checkpoint_tests`: bounded lifecycle,
 stable incompatibility rejection, content/history preservation, assignable
 Reference V2 function dispatch, no stale MIDI replay, and ordinary AudioEngine

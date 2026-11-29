@@ -180,6 +180,9 @@ class TimelineService {
     // musical authoring history entry or clearing Redo.
     bool commit_transient_with(TimelineTransaction, TimelineCommitPolicy,
                                Publish, std::string &error);
+    // Keep transient performance state from being resurrected by a later
+    // musical Undo/Redo operation. Musical content in history is unchanged.
+    void rebase_transient_performance(const Timeline &);
     bool undo(TimelineCommitPolicy, std::string &error);
     bool redo(TimelineCommitPolicy, std::string &error);
     [[nodiscard]] TimelineHistoryStatus history_status() const;

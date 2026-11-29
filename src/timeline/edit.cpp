@@ -1273,6 +1273,23 @@ bool TimelineService::commit_transient_with(TimelineTransaction transaction,
     error.clear();
     return true;
 }
+void TimelineService::rebase_transient_performance(const Timeline &source) {
+    const auto apply = [&](Timeline &target) {
+        for (auto &track : target.tracks) {
+            const auto found = std::find_if(
+                source.tracks.begin(), source.tracks.end(),
+                [&](const auto &candidate) { return candidate.id == track.id; });
+            if (found != source.tracks.end()) track.muted = found->muted;
+        }
+        target.arrangement.playback_mode = source.arrangement.playback_mode;
+        target.arrangement.active_pattern = source.arrangement.active_pattern;
+        target.arrangement.queued_pattern = source.arrangement.queued_pattern;
+    };
+    std::lock_guard commit_lock(commit_mutex_);
+    std::lock_guard state_lock(mutex_);
+    for (auto &entry : undo_) apply(entry.timeline);
+    for (auto &entry : redo_) apply(entry.timeline);
+}
 bool TimelineService::undo(TimelineCommitPolicy policy, std::string &error) {
     if (policy != TimelineCommitPolicy::next_audio_callback) {
         error = "unsupported timeline commit policy";

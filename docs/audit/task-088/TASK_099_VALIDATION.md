@@ -101,3 +101,13 @@ review exact synth and external-MIDI timing; cover partial recording-range
 quantization boundaries; and cover active-playback timing edits plus long-loop
 drift. Also audit checkpoint history coherence, multi-domain publication failure
 recovery and physical acceptance without expanding Task 100 into a feature task.
+
+## Task 100 resolution
+
+Task 100 added deterministic queue-pressure failure/retry evidence, complete
+macro-assignment semantic compatibility, no-op project-dirty behavior and
+history snapshot rebasing for mute, solo, macro and launch state. Explicit
+launches supersede pending checkpoint launches; checkpoint replacement or clear
+is rejected while a launch restore is pending. Separate mixer,
+modulation and timeline queues still lack a single atomic admission primitive,
+so compensating publication remains an explicit architecture limitation.

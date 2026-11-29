@@ -675,10 +675,20 @@ class ApplicationService {
         bool muted{}, solo{};
     };
     struct PerformanceCheckpointMacro {
+        struct AssignmentSignature {
+            MacroAssignmentId id{};
+            std::string destination;
+            float minimum{}, maximum{};
+            ModulationPolarity polarity{};
+            ModulationMappingCurve curve{};
+            bool enabled{};
+            float smoothing_seconds{};
+            std::uint16_t steps{};
+        };
         PerformanceMacroId id{};
         ModulatorInstanceId source{};
         float value{};
-        std::vector<std::pair<MacroAssignmentId, std::string>> assignments;
+        std::vector<AssignmentSignature> assignments;
     };
     struct PerformanceCheckpoint {
         static constexpr std::size_t maximum_tracks = maximum_mixer_tracks;
@@ -692,6 +702,7 @@ class ApplicationService {
         std::vector<PerformanceCheckpointMacro> macros;
     };
     mutable std::optional<PerformanceCheckpoint> performance_checkpoint_;
+    mutable std::optional<bool> checkpoint_dirty_override_;
     mutable std::uint64_t project_generation_{1};
     mutable std::deque<ApplicationHistoryEntry> history_undo_, history_redo_;
     mutable std::shared_ptr<const ApplicationState> published_snapshot_;

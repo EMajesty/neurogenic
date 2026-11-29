@@ -17,9 +17,10 @@ void require(bool value, const std::string &message) {
 }
 CommandResult run(ApplicationService &application, std::string action,
                   std::map<std::string, ApplicationValue> arguments = {}) {
+    const auto label = action;
     auto result = application.execute(
         {std::move(action), std::move(arguments), "checkpoint-test", 0});
-    require(result.accepted, result.error);
+    require(result.accepted, label + ": " + result.error);
     return result;
 }
 double render_energy(AudioEngine &engine, std::size_t blocks = 24) {
@@ -83,10 +84,24 @@ int main() try {
     engine.set_midi_output_scheduler(&midi);
     std::array<float, 64> empty{};
     engine.process(empty, empty);
+    engine.process(empty, empty);
 
     auto result = application.execute({"performance.checkpoint-restore.v1", {}});
     require(!result.accepted && result.error.find("empty") != std::string::npos,
             "empty checkpoint restore was not rejected");
+    require(!application.snapshot().project_dirty,
+            "initial checkpoint fixture was unexpectedly dirty");
+    run(application, "transport.stop.v1");
+    run(application, "performance.checkpoint-capture.v1");
+    run(application, "performance.checkpoint-restore.v1");
+    require(!application.snapshot().project_dirty,
+            "no-op checkpoint restore dirtied a clean project");
+    if (application.snapshot().performance_checkpoint.pending)
+        run(application, "pattern.launch.v1",
+            {{"id", std::int64_t{101}}, {"queued", false}});
+    engine.process(empty, empty);
+    engine.process(empty, empty);
+    run(application, "performance.checkpoint-clear.v1");
 
     run(application, "performance.bank-create.v1",
         {{"bank", std::int64_t{990}}, {"name", std::string("Checkpoint test")}});
@@ -211,6 +226,26 @@ int main() try {
     require(midi.sent() == midi_before,
             "checkpoint restore replayed stale external MIDI ownership");
 
+    run(application, "edit.undo.v1");
+    engine.process(empty, empty);
+    state = application.snapshot();
+    require(!state.tracks[0].muted && state.tracks[0].solo &&
+                std::abs(state.performance_macros.macros.front().value - 0.2F) <
+                    1e-6F,
+            "Undo after checkpoint restore resurrected obsolete performance state");
+    require(timeline.snapshot().timeline.tracks[1].pattern.events.size() + 1 ==
+                events_after_edit,
+            "Undo after checkpoint restore did not retain musical history semantics");
+    run(application, "edit.redo.v1");
+    engine.process(empty, empty);
+    state = application.snapshot();
+    require(!state.tracks[0].muted && state.tracks[0].solo &&
+                std::abs(state.performance_macros.macros.front().value - 0.2F) <
+                    1e-6F &&
+                timeline.snapshot().timeline.tracks[1].pattern.events.size() ==
+                    events_after_edit,
+            "Redo after checkpoint restore overwrote performance state or musical content");
+
     run(application, "pattern.launch.v1",
         {{"id", std::int64_t{202}}, {"queued", false}});
     engine.process(empty, empty);
@@ -246,6 +281,35 @@ int main() try {
     require(repeated_energy > restored_energy * 0.8,
             "repeated restore did not deterministically recover audible state");
 
+    run(application, "track.solo-clear.v1");
+    run(application, "macro.value-set.v1",
+        {{"id", static_cast<std::int64_t>(macro_id)}, {"value", 0.9}});
+    std::size_t admitted{};
+    std::string pressure_error;
+    const auto pressure_timeline = timeline.snapshot().timeline;
+    while (engine.queue_timeline(pressure_timeline, pressure_error)) ++admitted;
+    require(admitted != 0 && pressure_error.find("full") != std::string::npos,
+            "test did not create deterministic timeline publication pressure");
+    result = application.execute({"performance.checkpoint-restore.v1", {}});
+    require(!result.accepted,
+            "checkpoint restore unexpectedly succeeded under publication pressure");
+    for (int block = 0; block < 8; ++block) engine.process(empty, empty);
+    state = application.snapshot();
+    const auto mixer_after_recovery = engine.mixer_state().configuration;
+    const auto first_channel = std::find_if(
+        mixer_after_recovery.tracks.begin(),
+        mixer_after_recovery.tracks.begin() + mixer_after_recovery.track_count,
+        [](const auto &channel) { return channel.track == 11; });
+    require(!state.tracks[0].solo &&
+                std::abs(state.performance_macros.macros.front().value - 0.9F) <
+                    1e-6F &&
+                first_channel != mixer_after_recovery.tracks.begin() +
+                                     mixer_after_recovery.track_count &&
+                !first_channel->solo,
+            "failed multi-domain restore diverged application and engine state");
+    run(application, "performance.checkpoint-restore.v1");
+    engine.process(empty, empty);
+
     run(application, "event-recording.mode-set.v1",
         {{"mode", std::string("musical-events")}});
     run(application, "event-recording.arm.v1",
@@ -258,6 +322,21 @@ int main() try {
     run(application, "event-recording.cancel.v1");
 
     run(application, "performance.checkpoint-capture.v1");
+    const auto assignment_id = application.snapshot()
+                                   .performance_macros.macros.front()
+                                   .assignments.front().id;
+    run(application, "macro.assignment-update.v1",
+        {{"macro_id", static_cast<std::int64_t>(macro_id)},
+         {"assignment_id", static_cast<std::int64_t>(assignment_id)},
+         {"destination", std::string("synth.gain")},
+         {"minimum", 0.2}, {"maximum", 0.8},
+         {"curve", std::string("s-curve")},
+         {"polarity", std::string("unipolar")},
+         {"steps", std::int64_t{2}}});
+    result = application.execute({"performance.checkpoint-restore.v1", {}});
+    require(!result.accepted &&
+                result.error.find("assignment changed") != std::string::npos,
+            "changed macro range/curve remained checkpoint-compatible");
     run(application, "macro.delete.v1",
         {{"id", static_cast<std::int64_t>(macro_id)}});
     const auto before_rejected = application.snapshot();
@@ -284,6 +363,8 @@ int main() try {
     std::filesystem::remove_all(saved_path, filesystem_error);
     run(application, "project.save-as.v1",
         {{"path", saved_path.string()}, {"name", std::string("Checkpoint")}});
+    require(!application.snapshot().project_dirty,
+            "save fixture did not establish a clean project");
     AudioEngine reopened_engine(48'000, 64);
     TimelineService reopened_timeline(
         [&](const Timeline &value, std::string &message) {
@@ -308,6 +389,19 @@ int main() try {
     run(application, "performance.checkpoint-restore.v1");
     require(application.snapshot().performance_checkpoint.pending,
             "project replacement fixture did not own a pending restore");
+    run(application, "pattern.launch.v1",
+        {{"id", std::int64_t{202}}, {"queued", false}});
+    require(!application.snapshot().performance_checkpoint.pending &&
+                application.snapshot().performance_checkpoint.status ==
+                    "restore-superseded" &&
+                (timeline.snapshot().timeline.arrangement.queued_pattern == 202 ||
+                 timeline.snapshot().timeline.arrangement.active_pattern == 202),
+            "explicit launch did not supersede pending checkpoint restoration");
+    run(application, "performance.checkpoint-restore.v1");
+    require(application.snapshot().performance_checkpoint.pending,
+            "repeated restoration did not re-establish captured launch target");
+    engine.process(empty, empty);
+    engine.process(empty, empty);
     run(application, "project.new.v1",
         {{"name", std::string("Replacement")}, {"discard", true}});
     require(!application.snapshot().performance_checkpoint.captured &&

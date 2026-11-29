@@ -1,5 +1,12 @@
 # Next development roadmap
 
+Task 100 consolidates 096-099 acceptance and specifies the next architecture.
+The migration is split into 101A registry identities, 101B prepared lifecycle
+and state, 101C generic descriptors/presentation, and 101D-101F native effect,
+synth and sampler migrations. Task 102 delivers a source-level SDK; Tasks
+103-106 cover the granular kernel, native creative devices, CLAP, then VST3.
+No public ABI or plugin host is implemented by Task 100.
+
 ## Current handoff — 2026-11-29
 
 Application implementation baseline: Task 099 (this revision).

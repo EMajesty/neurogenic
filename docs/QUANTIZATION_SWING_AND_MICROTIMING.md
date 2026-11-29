@@ -27,10 +27,12 @@ clears manual microtiming and leaves authored timing unchanged. Manual movement
 of the authored position is a separate edit; microtiming is a bounded signed
 performance offset.
 
-Supported grids are straight and triplet 1/8, 1/16 and 1/32. Swing supports
-straight grids only. Swing amount 0 is neutral; 100 delays odd subdivisions by
-half of the selected grid. Triplet quantization remains exact integer PPQN and
-is not additionally swung.
+Supported quantization grids are straight and triplet 1/8, 1/16 and 1/32.
+Swing grids are straight only. Swing amount 0 is neutral; 100 delays odd
+subdivisions by half of the selected swing grid. This single playback
+transformation applies to every event's effective position, including an event
+position produced by triplet quantization. A triplet swing grid is not
+supported; triplet quantization and straight-grid swing are distinct choices.
 
 ## Recording and editing
 

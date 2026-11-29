@@ -1,5 +1,10 @@
 # Architecture
 
+Task 100's proposed extensible host model and the boundary between current code
+and future work are specified in `DEVICE_ARCHITECTURE.md`. Current application,
+timeline, recording and engine authorities remain normative; no device registry
+or public ABI is implemented by Task 100.
+
 Task 099's temporary checkpoint is an application-owned bounded value object;
 it validates stable performance identities, then publishes through the existing
 timeline, mixer and macro/modulation authorities. It is neither serialized nor
