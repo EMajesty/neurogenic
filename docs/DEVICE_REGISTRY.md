@@ -1,5 +1,9 @@
 # Device registry foundations
 
+Task 101C extends entries with the descriptors in
+[`DEVICE_PARAMETERS.md`](DEVICE_PARAMETERS.md). Parameter identity is stable;
+vector order is only the prepared runtime-index mapping.
+
 Task 101A implemented a deterministic control-thread `DeviceRegistry`. Task
 101B adds a provisional internal source factory for prepared native devices.
 It remains neither a public ABI nor a dynamic loader.

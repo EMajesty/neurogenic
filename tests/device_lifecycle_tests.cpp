@@ -22,6 +22,16 @@ DeviceInstanceState state(std::string_view type, std::uint64_t instance,
     result.state_format.value = 1; result.parameters = {parameter};
     return result;
 }
+MusicalEvent note(EventId id, MusicalTick tick, std::uint8_t pitch,
+                  float velocity, MusicalTick duration) {
+    MusicalEvent value;
+    value.id = id;
+    value.tick = tick;
+    value.pitch = pitch;
+    value.velocity = velocity;
+    value.duration = duration;
+    return value;
+}
 }
 
 int main() {
@@ -32,10 +42,23 @@ int main() {
                 registry.resolve(proof_effect_type),
             "proof factories were not discoverable");
 
+    DeviceGraphConfiguration duplicate;
+    duplicate.instances = {
+        {state(proof_instrument_type, 77, 0.25F), true,
+         DeviceCategory::instrument},
+        {state(proof_effect_type, 77, 1.0F), true,
+         DeviceCategory::audio_effect}};
+    PreparedDeviceGraph duplicate_graph;
+    DevicePrepareSpecification duplicate_spec;
+    require(!duplicate_graph.prepare(duplicate, registry, duplicate_spec, error),
+            "duplicate prepared instance identity was accepted");
+
     DeviceGraphConfiguration configuration;
     configuration.instances = {
-        {state(proof_instrument_type, 101, 0.25F), true},
-        {state(proof_effect_type, 102, 2.0F), true}};
+        {state(proof_instrument_type, 101, 0.25F), true,
+         DeviceCategory::instrument},
+        {state(proof_effect_type, 102, 2.0F), true,
+         DeviceCategory::audio_effect}};
     AudioEngine engine;
     std::uint8_t graph{};
     require(engine.prepare_device_graph(configuration, registry, 1, graph, error),
@@ -84,6 +107,12 @@ int main() {
                 migrated_states[0].state_format.value == 2 &&
                 migrated_states[1].state_format.value == 2,
             "version-1 proof state did not migrate to format 2");
+    migrated.activate();
+    require(!migrated.capture_states(migrated_states, error),
+            "active mutable processor state was captured without quiescence");
+    migrated.deactivate();
+    require(migrated.capture_states(migrated_states, error),
+            "quiescent host-owned state capture failed");
     auto incompatible = direct_graph;
     incompatible.instances[0].state.state_format.value = 99;
     require(!migrated.prepare(incompatible, registry, specification, error),
@@ -100,6 +129,24 @@ int main() {
     require(!deserialize_device_state(encoded, decoded, error),
             "truncated device state was accepted");
 
+    DeviceGraphConfiguration bypassed = direct_graph;
+    bypassed.instances[1].state.bypass = true;
+    PreparedDeviceGraph bypass_graph;
+    require(bypass_graph.prepare(bypassed, registry, specification, error), error);
+    bypass_graph.activate();
+    std::array<float, 8> bypass_left{}, bypass_right{};
+    const std::array<DeviceEvent, 2> bypass_events{
+        DeviceEvent{DeviceEventType::note_on, 0, 0, {101}, owner, 0.5F, 60},
+        DeviceEvent{DeviceEventType::parameter, 0, 0, {102}, {}, 0.5F, 0}};
+    bypass_graph.process(bypass_left, bypass_right, bypass_events, {});
+    require(std::all_of(bypass_left.begin(), bypass_left.end(), [](float value) {
+                return std::fabs(value - 0.125F) < 1e-6F;
+            }), "bypassed effect did not preserve dry audio");
+    bypass_graph.deactivate();
+    require(bypass_graph.capture_states(migrated_states, error) &&
+                migrated_states[1].parameter_values[0].value == 0.5F,
+            "bypassed effect lost an accepted parameter change");
+
     DeviceGraphConfiguration missing;
     missing.instances = {
         {state("org.example.missing.instrument", 201, 0.5F), true}};
@@ -108,6 +155,9 @@ int main() {
                 timeline(), mixer(2), modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
             error);
+    left.fill(0); right.fill(0); engine.process(left, right);
+    require(engine.finalize_prepared_transaction(transaction),
+            "replacement graph acknowledgement failed");
     require(engine.queue_device_event(
                 {DeviceEventType::note_on, 0, 0, {201}, owner, 1.0F, 60}),
             "missing-device event fixture was rejected");
@@ -115,8 +165,6 @@ int main() {
     require(std::all_of(left.begin(), left.end(),
                         [](float value) { return value == 0.0F; }),
             "missing instrument was not safely silent");
-    require(engine.finalize_prepared_transaction(transaction),
-            "replacement graph acknowledgement failed");
     engine.reclaim_retired_device_graphs();
 
     DeviceGraphConfiguration missing_effect;
@@ -131,6 +179,9 @@ int main() {
                 timeline(), mixer(3), modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
             error);
+    left.fill(0); right.fill(0); engine.process(left, right);
+    require(engine.finalize_prepared_transaction(transaction),
+            "missing-effect graph acknowledgement failed");
     require(engine.queue_device_event(
                 {DeviceEventType::note_on, 0, 0, {301}, owner, 0.5F, 60}),
             "missing-effect event fixture was rejected");
@@ -139,13 +190,55 @@ int main() {
                 return std::fabs(value - 0.1F) < 1e-6F;
             }),
             "missing effect did not bypass its input");
-    require(engine.finalize_prepared_transaction(transaction),
-            "missing-effect graph acknowledgement failed");
-
     engine.panic(); engine.process(left, right);
     left.fill(0); right.fill(0); engine.process(left, right);
     require(std::all_of(left.begin(), left.end(),
                         [](float value) { return value == 0.0F; }),
             "PANIC did not reset generic device ownership");
+
+    // Ordinary timeline -> scheduler -> track-local generic chains -> mixer.
+    AudioEngine musical_engine;
+    DeviceGraphConfiguration musical_graph;
+    musical_graph.instances = {
+        {state(proof_instrument_type, 401, 0.25F), true,
+         DeviceCategory::instrument, 11},
+        {state(proof_effect_type, 402, 1.0F), true,
+         DeviceCategory::audio_effect, 11},
+        {state(proof_instrument_type, 403, 0.5F), true,
+         DeviceCategory::instrument, 12}};
+    require(musical_engine.prepare_device_graph(musical_graph, registry, 1,
+                                                graph, error), error);
+    Timeline musical_timeline;
+    Track first;
+    first.id = 11;
+    first.instrument_id = std::string(proof_instrument_type);
+    first.instrument_instance_id = 401;
+    first.pattern.length = ticks_per_quarter;
+    first.pattern.events = {note(1, 0, 60, 0.5F, ticks_per_quarter / 4)};
+    Track second = first;
+    second.id = 12;
+    second.instrument_instance_id = 403;
+    second.pattern.events = {note(2, 0, 67, 0.5F, ticks_per_quarter / 4)};
+    musical_timeline.tracks = {first, second};
+    MixerConfiguration musical_mixer;
+    musical_mixer.revision = 9;
+    musical_mixer.track_count = 2;
+    musical_mixer.tracks[0].track = 11;
+    musical_mixer.tracks[1].track = 12;
+    require(musical_engine.publish_prepared_transaction(
+                musical_timeline, musical_mixer, modulation, 1, 0,
+                VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
+            error);
+    std::array<float, 64> scheduled_left{}, scheduled_right{};
+    musical_engine.process(scheduled_left, scheduled_right);
+    require(musical_engine.finalize_prepared_transaction(transaction),
+            "ordinary generic timeline transaction was not acknowledged");
+    const auto expected = 0.8F * (0.5F * 0.25F + 0.5F * 0.5F);
+    if (std::fabs(scheduled_left[0] - expected) >= 1e-5F)
+        std::cerr << "ordinary expected " << expected << " got "
+                  << scheduled_left[0] << '\n';
+    require(std::fabs(scheduled_left[0] - expected) < 1e-5F &&
+                std::fabs(scheduled_right[0] - expected) < 1e-5F,
+            "ordinary scheduler/mixer generic-device PCM was not exact");
     std::cout << "device lifecycle tests passed\n";
 }

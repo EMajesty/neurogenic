@@ -1,5 +1,9 @@
 # Unified device architecture specification
 
+Task 101C parameter and generic-interaction details are specified in
+[`DEVICE_PARAMETERS.md`](DEVICE_PARAMETERS.md) and
+[`GENERIC_DEVICE_INTERACTION.md`](GENERIC_DEVICE_INTERACTION.md).
+
 Status: Task 100 design specification with Tasks 101A/101B foundations
 implemented. Stable registry metadata, coordinated prepared publication, an
 internal source factory, prepared graph lifecycle, bounded block/event boundary,

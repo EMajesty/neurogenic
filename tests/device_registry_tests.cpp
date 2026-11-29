@@ -1,7 +1,9 @@
 #include "neurogenic/device/registry.hpp"
+#include "neurogenic/device/lifecycle.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <cmath>
 #include <string>
 
 using namespace neurogenic;
@@ -25,7 +27,15 @@ DeviceDescriptor synthetic(std::string id = "example.vendor.synthetic.v1") {
                               DeviceCapability::audio_output |
                               DeviceCapability::parameters;
     descriptor.ports = {2, 2, 2, 2, false, false};
-    descriptor.parameters = {{"example.amount"}};
+    DeviceParameterDescriptor amount;
+    amount.id.value = "example.amount";
+    amount.name = "Amount";
+    amount.short_label = "Amt";
+    amount.minimum = 0;
+    amount.maximum = 1;
+    amount.default_value = 0.5F;
+    amount.step = 0.01F;
+    descriptor.parameters = {amount};
     return descriptor;
 }
 }
@@ -33,7 +43,8 @@ DeviceDescriptor synthetic(std::string id = "example.vendor.synthetic.v1") {
 int main() {
     DeviceRegistry registry;
     std::string error;
-    require(register_builtin_devices(registry, error), error.c_str());
+    const auto registered = register_builtin_devices(registry, error);
+    require(registered, error.c_str());
     const auto builtins = registry.snapshot();
     require(builtins.devices.size() == 6 && builtins.revision == 6,
             "built-in inventory or revision mismatch");
@@ -83,5 +94,35 @@ int main() {
     require(!bounded.register_device(synthetic("example.capacity.overflow"), {},
                                      error),
             "registry capacity overflow was accepted");
+
+    DeviceRegistry proof;
+    register_proof_device_factories(proof, error);
+    require(error.empty(), error.c_str());
+    const auto *rich = proof.resolve(proof_rich_instrument_type);
+    require(rich && rich->parameters.size() == 10,
+            "descriptor-rich proof device inventory is incomplete");
+    const auto pages = resolve_device_parameter_pages(*rich);
+    require(pages.size() == 2 && pages[0].parameters.size() == 8 &&
+                pages[1].parameters.size() == 2,
+            "generic eight-encoder page resolution failed");
+    const auto &cutoff = rich->parameters[1];
+    const auto midpoint = denormalize_device_parameter(cutoff, 0.5F);
+    require(std::fabs(midpoint - std::sqrt(20.0F * 20000.0F)) < 20.0F &&
+                std::fabs(normalize_device_parameter(cutoff, midpoint) - 0.5F) <
+                    0.01F,
+            "logarithmic normalization was not perceptual");
+    require(denormalize_device_parameter(rich->parameters[2], 0.5F) == 0.0F,
+            "bipolar normalized center was not neutral");
+    require(format_device_parameter(rich->parameters[4], 1.0F) == "On" &&
+                format_device_parameter(rich->parameters[5], 2.0F) == "Bright",
+            "boolean/enumerated display formatting failed");
+    auto malformed = rich->parameters[1];
+    malformed.minimum = 0;
+    require(!validate_device_parameter_descriptor(malformed, error),
+            "invalid logarithmic descriptor was accepted");
+    malformed = rich->parameters[0];
+    malformed.default_value = 2;
+    require(!validate_device_parameter_descriptor(malformed, error),
+            "out-of-range parameter default was accepted");
     std::cout << "device registry tests passed\n";
 }

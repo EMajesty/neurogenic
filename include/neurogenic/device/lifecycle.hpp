@@ -2,6 +2,7 @@
 
 #include "neurogenic/device/registry.hpp"
 #include "neurogenic/instrument/instrument.hpp"
+#include "neurogenic/timeline/model.hpp"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -10,6 +11,7 @@
 #include <vector>
 
 namespace neurogenic {
+class Mixer;
 
 enum class DeviceEventType : std::uint8_t {
     note_off,
@@ -27,6 +29,7 @@ struct DeviceEvent {
     NoteIdentity note{};
     float value{};
     std::uint8_t pitch{};
+    std::uint64_t graph_generation{};
 };
 
 struct DeviceTransportView {
@@ -60,6 +63,14 @@ struct DeviceInstanceState {
     DeviceInstanceId instance;
     DeviceVersion implementation_version;
     DeviceStateFormatVersion state_format;
+    struct ParameterValue {
+        DeviceParameterId id;
+        float value{};
+        auto operator<=>(const ParameterValue &) const = default;
+    };
+    // Identity-owned values are authoritative. `parameters` is retained only
+    // for deterministic NDS1 migration.
+    std::vector<ParameterValue> parameter_values;
     std::vector<float> parameters;
     std::vector<DeviceAssetId> assets;
     std::vector<std::uint8_t> opaque;
@@ -83,6 +94,7 @@ struct DeviceInstanceConfiguration {
     DeviceInstanceState state;
     bool missing_allowed{true};
     DeviceCategory category{DeviceCategory::instrument};
+    TrackId track{};
 };
 
 struct DeviceGraphConfiguration {
@@ -102,13 +114,15 @@ class PreparedDeviceGraph {
                  const DevicePrepareSpecification &, std::string &);
     void activate() noexcept;
     void process(std::span<float>, std::span<float>,
-                 std::span<const DeviceEvent>, const DeviceTransportView &)
+                 std::span<const DeviceEvent>, const DeviceTransportView &,
+                 Mixer *mixer = nullptr)
         noexcept;
     void reset() noexcept;
     void deactivate() noexcept;
     [[nodiscard]] std::size_t instance_count() const noexcept;
     [[nodiscard]] bool capture_states(std::vector<DeviceInstanceState> &,
                                       std::string &) const;
+    [[nodiscard]] std::uint64_t generation() const noexcept;
 
   private:
     struct Runtime;
@@ -129,5 +143,7 @@ inline constexpr std::string_view proof_instrument_type =
     "org.neurogenic.proof.instrument.v1";
 inline constexpr std::string_view proof_effect_type =
     "org.neurogenic.proof.effect.v1";
+inline constexpr std::string_view proof_rich_instrument_type =
+    "org.neurogenic.proof.rich-instrument.v1";
 
 } // namespace neurogenic

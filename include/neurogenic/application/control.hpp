@@ -1,5 +1,6 @@
 #pragma once
 #include "neurogenic/application/performance_macros.hpp"
+#include "neurogenic/application/device_parameters.hpp"
 #include "neurogenic/application/tap_tempo.hpp"
 #include "neurogenic/audio/recording.hpp"
 #include "neurogenic/audio/live_loop.hpp"
@@ -434,6 +435,12 @@ class ApplicationService {
     [[nodiscard]] ParameterRegistry &parameters() noexcept {
         return parameters_;
     }
+    [[nodiscard]] DeviceRegistry &device_registry() noexcept {
+        return device_registry_;
+    }
+    [[nodiscard]] DeviceParameterService &device_parameters() noexcept {
+        return device_parameters_;
+    }
     [[nodiscard]] bool submit(ApplicationCommand) noexcept;
     [[nodiscard]] std::vector<CommandResult> dispatch_pending();
     [[nodiscard]] CommandResult execute(const ApplicationCommand &);
@@ -559,6 +566,8 @@ class ApplicationService {
     AudioEngine &engine_;
     TimelineService &timeline_;
     SampleManager &samples_;
+    DeviceRegistry device_registry_;
+    DeviceParameterService device_parameters_;
     mutable SliceService slices_;
     mutable SampleAnalysisService sample_analysis_;
     mutable SampleProcessingService sample_processing_;

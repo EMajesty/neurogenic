@@ -313,10 +313,8 @@ bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
                           return type_order(a.type) < type_order(b.type);
                       return a.id < b.id;
                   });
-        if (track.instrument_id != sample_instrument_id &&
-            track.instrument_id != subtractive_instrument_id &&
-            track.instrument_id != external_midi_instrument_id) {
-            error = "unavailable instrument target: " + track.instrument_id;
+        if (track.instrument_id.empty() || track.instrument_instance_id == 0) {
+            error = "instrument target identity is unavailable";
             return false;
         }
         if (track.instrument_id == subtractive_instrument_id &&

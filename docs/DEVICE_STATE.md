@@ -1,5 +1,8 @@
 # Versioned device state foundations
 
+Task 101C adds NDS2 identity-owned parameter values. NDS1 positional fixtures
+remain readable and migrate against validated descriptor order.
+
 `DeviceInstanceState` is the bounded value-owned foundation for project device
 state. It contains stable type and instance IDs, implementation and state-format
 versions, validated ports, host-visible parameter values, asset references,

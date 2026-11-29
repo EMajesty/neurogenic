@@ -26,6 +26,29 @@ struct DeviceParameterId {
     std::string value;
     auto operator<=>(const DeviceParameterId &) const = default;
 };
+enum class DeviceParameterKind : std::uint8_t {
+    continuous,
+    integer,
+    boolean,
+    enumeration
+};
+enum class DeviceParameterMapping : std::uint8_t { linear, logarithmic };
+struct DeviceParameterDescriptor {
+    DeviceParameterId id;
+    std::string name, short_label, description, unit, group, page;
+    DeviceParameterKind kind{DeviceParameterKind::continuous};
+    DeviceParameterMapping mapping{DeviceParameterMapping::linear};
+    float minimum{}, maximum{1.0F}, default_value{};
+    float step{0.01F};
+    std::vector<std::string> enumeration_labels;
+    bool automatable{true}, modulatable{}, lockable{}, per_note_modulation{};
+    bool read_only{}, available{true};
+    std::uint16_t preferred_page{}, preferred_order{};
+};
+struct DeviceParameterPage {
+    std::string id, label;
+    std::vector<DeviceParameterId> parameters;
+};
 struct DeviceAssetId {
     std::uint64_t value{};
     auto operator<=>(const DeviceAssetId &) const = default;
@@ -99,13 +122,26 @@ struct DeviceDescriptor {
     DeviceStateFormatVersion state_format{1};
     DeviceCapability capabilities{DeviceCapability::none};
     DevicePortCapabilities ports;
-    std::vector<DeviceParameterId> parameters;
+    std::vector<DeviceParameterDescriptor> parameters;
     std::vector<std::string> asset_requirements;
     std::uint32_t declared_latency_frames{};
     bool variable_latency{}, finite_tail{}, state_supported{};
     DeviceFactory source_factory{};
     DeviceStateMigration state_migration{};
 };
+
+[[nodiscard]] bool validate_device_parameter_descriptor(
+    const DeviceParameterDescriptor &, std::string &error);
+[[nodiscard]] float normalize_device_parameter(
+    const DeviceParameterDescriptor &, float value) noexcept;
+[[nodiscard]] float denormalize_device_parameter(
+    const DeviceParameterDescriptor &, float normalized) noexcept;
+[[nodiscard]] float quantize_device_parameter(
+    const DeviceParameterDescriptor &, float value) noexcept;
+[[nodiscard]] std::string format_device_parameter(
+    const DeviceParameterDescriptor &, float value);
+[[nodiscard]] std::vector<DeviceParameterPage>
+resolve_device_parameter_pages(const DeviceDescriptor &);
 
 struct DeviceRegistrySnapshot {
     std::uint64_t revision{};

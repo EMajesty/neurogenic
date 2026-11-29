@@ -852,9 +852,12 @@ class AudioEngine {
     static constexpr std::size_t device_graph_capacity = 4;
     std::array<DeviceGraphSlot, device_graph_capacity> device_graph_slots_;
     std::uint8_t active_device_graph_{0xff};
+    std::atomic<std::uint64_t> active_device_graph_generation_{};
     std::unique_ptr<SpscQueue<DeviceEvent, 257>> device_events_;
     std::unique_ptr<DeviceEvent[]> pending_device_events_;
     std::unique_ptr<DeviceEvent[]> ready_device_events_;
+    std::array<DeviceEvent, PreparedDeviceGraph::maximum_events_per_block>
+        timeline_device_events_{};
     std::size_t pending_device_event_count_{};
     std::unique_ptr<SampleVersion[]> sample_versions_;
     std::size_t sample_version_capacity_{};

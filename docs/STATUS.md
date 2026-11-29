@@ -1,5 +1,10 @@
 # Implementation status
 
+Task 101C is in final validation: registered devices now have validated stable
+parameter descriptors, NDS2 identity-owned state, descriptor-driven eight-slot
+pages, ordinary timeline scheduling and track-local mixer routing. Production
+device migrations and complete generic presentation adapters remain open.
+
 Task 101B hardens prepared transaction slot, cancellation, acknowledgement and
 project-generation ownership; checkpoint state is adopted only after callback
 acknowledgement. It adds an internal native factory lifecycle, bounded common

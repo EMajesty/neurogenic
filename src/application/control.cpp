@@ -261,6 +261,26 @@ ActionRegistry::ActionRegistry() {
                {{"instance_id", ValueType::integer},
                 {"parameter_id", ValueType::text},
                 {"value", ValueType::real}}));
+    add(action("device.browser-open.v1", "Browse registered devices", "Devices"));
+    add(action("device.instance-select.v1", "Select device instance", "Devices",
+               {{"instance_id", ValueType::integer}}));
+    add(action("device.parameter-page-select.v1", "Select device parameter page",
+               "Devices", {{"page", ValueType::integer}}));
+    add(action("device.parameter-set.v1", "Set device parameter", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"parameter_id", ValueType::text},
+                {"value", ValueType::real}}));
+    add(action("device.parameter-adjust.v1", "Adjust device parameter", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"parameter_id", ValueType::text},
+                {"steps", ValueType::real},
+                {"fine", ValueType::boolean, false}}));
+    add(action("device.parameter-reset.v1", "Reset device parameter", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"parameter_id", ValueType::text}}));
+    add(action("device.effect-bypass-set.v1", "Set device effect bypass", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"enabled", ValueType::boolean}}));
     add(action("pattern.select.v1", "Select pattern", "Sequencer",
                {{"pattern_id", ValueType::integer}}));
     add(action("pattern.previous.v1", "Select previous pattern", "Sequencer"));
@@ -1599,6 +1619,9 @@ ApplicationService::ApplicationService(AudioEngine &engine,
                                        SampleManager &samples,
                                        std::size_t capacity)
     : engine_(engine), timeline_(timeline), samples_(samples),
+      device_parameters_(device_registry_, [this](const DeviceEvent &event) {
+          return engine_.queue_device_event(event);
+      }),
       slices_(engine, samples), sample_analysis_(samples, slices_),
       sample_processing_(samples, slices_),
       recording_(engine.sample_rate()),
@@ -1607,6 +1630,11 @@ ApplicationService::ApplicationService(AudioEngine &engine,
     if (capacity_ == 0)
         throw std::invalid_argument(
             "application command capacity must be positive");
+    std::string device_error;
+    if (!register_builtin_devices(device_registry_, device_error))
+        throw std::logic_error(device_error);
+    register_proof_device_factories(device_registry_, device_error);
+    if (!device_error.empty()) throw std::logic_error(device_error);
     engine_.set_project_generation(project_generation_);
     std::string error;
     parameters_.register_parameter({"transport.tempo",
@@ -2871,6 +2899,50 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         return {false, sequence, snapshot().revision, std::move(error)};
     const auto before_snapshot = snapshot_shared();
     const auto &before = *before_snapshot;
+    if (command.action_id.rfind("device.", 0) == 0) {
+        bool accepted{};
+        if (command.action_id == "device.browser-open.v1")
+            accepted = true;
+        else if (command.action_id == "device.instance-select.v1")
+            accepted = device_parameters_.select_instance(
+                {static_cast<std::uint64_t>(*argument<std::int64_t>(
+                    command, "instance_id"))}, error);
+        else if (command.action_id == "device.parameter-page-select.v1")
+            accepted = device_parameters_.select_page(
+                static_cast<std::size_t>(*argument<std::int64_t>(command,
+                                                                  "page")),
+                error);
+        else if (command.action_id == "device.parameter-set.v1")
+            accepted = device_parameters_.set(
+                {static_cast<std::uint64_t>(*argument<std::int64_t>(
+                    command, "instance_id"))},
+                {*argument<std::string>(command, "parameter_id")},
+                static_cast<float>(*argument<double>(command, "value")), 0,
+                error);
+        else if (command.action_id == "device.parameter-adjust.v1")
+        {
+            const auto fine = argument<bool>(command, "fine");
+            accepted = device_parameters_.adjust(
+                {static_cast<std::uint64_t>(*argument<std::int64_t>(
+                    command, "instance_id"))},
+                {*argument<std::string>(command, "parameter_id")},
+                static_cast<float>(*argument<double>(command, "steps")),
+                fine ? *fine : false, error);
+        }
+        else if (command.action_id == "device.parameter-reset.v1")
+            accepted = device_parameters_.reset(
+                {static_cast<std::uint64_t>(*argument<std::int64_t>(
+                    command, "instance_id"))},
+                {*argument<std::string>(command, "parameter_id")}, error);
+        else if (command.action_id == "device.effect-bypass-set.v1")
+            accepted = device_parameters_.set_bypass(
+                {static_cast<std::uint64_t>(*argument<std::int64_t>(
+                    command, "instance_id"))},
+                *argument<bool>(command, "enabled"), error);
+        if (accepted) changed_locked();
+        return {accepted, sequence, snapshot().revision,
+                accepted ? std::string{} : std::move(error)};
+    }
     const auto publish_parameter = [&](const std::string &id) {
         if (id == "transport.tempo") {
             const auto descriptor = parameters_.get(id);

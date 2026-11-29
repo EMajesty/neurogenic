@@ -772,7 +772,11 @@ bool AudioEngine::prepare_device_graph(
 
 bool AudioEngine::queue_device_event(const DeviceEvent &event) noexcept {
     if (event.frame_offset >= 2048) return false;
-    return device_events_->push(event);
+    auto stamped = event;
+    if (!stamped.graph_generation)
+        stamped.graph_generation =
+            active_device_graph_generation_.load(std::memory_order_acquire);
+    return device_events_->push(stamped);
 }
 
 void AudioEngine::reclaim_retired_device_graphs() noexcept {
@@ -1833,6 +1837,7 @@ void AudioEngine::process(std::span<float> left,
         obsolete.state.store(DeviceGraphState::retired,
                              std::memory_order_release);
         active_device_graph_ = 0xff;
+        active_device_graph_generation_.store(0, std::memory_order_release);
     }
     if (panic_requested_.exchange(false, std::memory_order_acq_rel)) {
         transport_playing_ = false;
@@ -1944,6 +1949,8 @@ void AudioEngine::process(std::span<float> left,
                                      std::memory_order_release);
             }
             active_device_graph_ = prepared.device_graph;
+            active_device_graph_generation_.store(
+                next.graph->generation(), std::memory_order_release);
             next.state.store(DeviceGraphState::active,
                              std::memory_order_release);
         }
@@ -2435,6 +2442,16 @@ void AudioEngine::process(std::span<float> left,
     dropped_legacy_events_.store(scheduler_.dropped_events(),
                                  std::memory_order_release);
     std::size_t external_index{}, scheduled_index{}, timeline_index{};
+    std::size_t timeline_device_event_count{};
+    const auto append_device_event = [&](DeviceEvent event) noexcept {
+        if (timeline_device_event_count >= timeline_device_events_.size()) {
+            dropped_dsp_commands_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        event.graph_generation =
+            active_device_graph_generation_.load(std::memory_order_relaxed);
+        timeline_device_events_[timeline_device_event_count++] = event;
+    };
     const auto instrument_begin = monitoring
                                       ? std::chrono::steady_clock::now()
                                       : std::chrono::steady_clock::time_point{};
@@ -2702,6 +2719,15 @@ void AudioEngine::process(std::span<float> left,
                     (void)mixer_.set_effect_parameter(event.instrument_instance,
                                                       event.parameter_id,
                                                       event.value);
+                else if (event.parameter_target == 0 &&
+                         event.instrument != sample_instrument_key &&
+                         event.instrument != subtractive_instrument_key &&
+                         event.instrument != external_midi_instrument_key)
+                    append_device_event(
+                        {DeviceEventType::parameter,
+                         static_cast<std::uint32_t>(frame),
+                         event.parameter_id,
+                         {event.instrument_instance}, {}, event.value, 0});
             } else if (event.type == MusicalEventType::audio_clip_on) {
                 const auto &clip = event.audio_clip;
                 // A prepared live-loop handoff owns this clip identity until
@@ -2833,6 +2859,16 @@ void AudioEngine::process(std::span<float> left,
                     if (packet.size)
                         (void)midi->enqueue(packet);
                 }
+            } else if (event.type == MusicalEventType::note_on ||
+                       event.type == MusicalEventType::note_off) {
+                append_device_event(
+                    {event.type == MusicalEventType::note_on
+                         ? DeviceEventType::note_on
+                         : DeviceEventType::note_off,
+                     static_cast<std::uint32_t>(frame), 0,
+                     {event.instrument_instance},
+                     {event.track, event.target_event_id, event.occurrence},
+                     event.value, event.pitch});
             } else
                 missing_slot_triggers_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -3199,12 +3235,18 @@ void AudioEngine::process(std::span<float> left,
                PreparedDeviceGraph::maximum_events_per_block &&
            device_events_->pop(device_event))
         pending_device_events_[pending_device_event_count_++] = device_event;
-    std::size_t ready_count{};
+    std::size_t ready_count = timeline_device_event_count;
+    std::copy_n(timeline_device_events_.begin(), ready_count,
+                ready_device_events_.get());
     std::size_t future_count{};
     for (std::size_t i = 0; i < pending_device_event_count_; ++i) {
         auto event = pending_device_events_[i];
-        if (event.frame_offset < frames)
-            ready_device_events_[ready_count++] = event;
+        if (event.frame_offset < frames) {
+            if (ready_count < PreparedDeviceGraph::maximum_events_per_block)
+                ready_device_events_[ready_count++] = event;
+            else
+                dropped_dsp_commands_.fetch_add(1, std::memory_order_relaxed);
+        }
         else {
             event.frame_offset -= static_cast<std::uint32_t>(frames);
             pending_device_events_[future_count++] = event;
@@ -3229,11 +3271,6 @@ void AudioEngine::process(std::span<float> left,
         }
         ready_device_events_[position] = value;
     }
-    mixer_.process(left.first(frames), right.first(frames),
-                   physical_output_ ? std::span<float>{physical_output_,
-                                                       physical_output_samples_}
-                                    : std::span<float>{},
-                   physical_output_channels_);
     if (active_device_graph_ != 0xff) {
         auto &graph = device_graph_slots_[active_device_graph_];
         if (graph.state.load(std::memory_order_acquire) ==
@@ -3241,8 +3278,13 @@ void AudioEngine::process(std::span<float> left,
             graph.graph->process(
                 left.first(frames), right.first(frames),
                 {ready_device_events_.get(), ready_count},
-                {callback_frame, 0, 120.0, transport_playing_});
+                {callback_frame, 0, 120.0, transport_playing_}, &mixer_);
     }
+    mixer_.process(left.first(frames), right.first(frames),
+                   physical_output_ ? std::span<float>{physical_output_,
+                                                       physical_output_samples_}
+                                    : std::span<float>{},
+                   physical_output_channels_);
     float follower_peak{};
     for (std::size_t frame = 0; frame < frames; ++frame)
         follower_peak =

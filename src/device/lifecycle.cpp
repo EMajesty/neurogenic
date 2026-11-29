@@ -1,12 +1,22 @@
 #include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/audio/mixer.hpp"
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <type_traits>
 
 namespace neurogenic {
 namespace {
+float parameter_value(const DeviceInstanceState &state, std::string_view id,
+                      float fallback) {
+    const auto found = std::find_if(
+        state.parameter_values.begin(), state.parameter_values.end(),
+        [&](const auto &value) { return value.id.value == id; });
+    return found == state.parameter_values.end() ? fallback : found->value;
+}
 class MissingDevice final : public DeviceProcessor {
   public:
     explicit MissingDevice(bool effect) : effect_(effect) {}
@@ -41,7 +51,9 @@ class ProofInstrument final : public DeviceProcessor {
             error = "proof instrument requires stereo output"; return false;
         }
         state_ = state;
-        gain_ = state.parameters.empty() ? 0.25F : state.parameters[0];
+        gain_ = parameter_value(state, "gain",
+                                state.parameters.empty() ? 0.25F
+                                                         : state.parameters[0]);
         error.clear(); return std::isfinite(gain_);
     }
     void activate() noexcept override { active_ = false; }
@@ -64,7 +76,8 @@ class ProofInstrument final : public DeviceProcessor {
             } else if (event.type == DeviceEventType::note_off &&
                        event.note == owner_) {
                 active_ = false;
-            } else if (event.type == DeviceEventType::parameter &&
+            } else if ((event.type == DeviceEventType::parameter ||
+                        event.type == DeviceEventType::modulation) &&
                        event.runtime_parameter == 0) {
                 gain_ = std::clamp(event.value, 0.0F, 1.0F);
             }
@@ -75,7 +88,7 @@ class ProofInstrument final : public DeviceProcessor {
     void deactivate() noexcept override { reset(); }
     bool capture_state(DeviceInstanceState &state,
                        std::string &error) const override {
-        state = state_; state.parameters = {gain_}; error.clear(); return true;
+        state = state_; error.clear(); return true;
     }
   private:
     DeviceInstanceState state_;
@@ -93,7 +106,9 @@ class ProofEffect final : public DeviceProcessor {
             return false;
         }
         state_ = state;
-        gain_ = state.parameters.empty() ? 1.0F : state.parameters[0];
+        gain_ = parameter_value(state, "gain",
+                                state.parameters.empty() ? 1.0F
+                                                         : state.parameters[0]);
         error.clear(); return std::isfinite(gain_);
     }
     void activate() noexcept override {}
@@ -108,7 +123,8 @@ class ProofEffect final : public DeviceProcessor {
         for (const auto &event : context.events) {
             render(std::min<std::size_t>(event.frame_offset,
                                          context.output_left.size()));
-            if (event.type == DeviceEventType::parameter &&
+            if ((event.type == DeviceEventType::parameter ||
+                 event.type == DeviceEventType::modulation) &&
                 event.runtime_parameter == 0)
                 gain_ = std::clamp(event.value, 0.0F, 2.0F);
         }
@@ -118,7 +134,7 @@ class ProofEffect final : public DeviceProcessor {
     void deactivate() noexcept override {}
     bool capture_state(DeviceInstanceState &state,
                        std::string &error) const override {
-        state = state_; state.parameters = {gain_}; error.clear(); return true;
+        state = state_; error.clear(); return true;
     }
   private:
     DeviceInstanceState state_;
@@ -177,13 +193,19 @@ struct PreparedDeviceGraph::Runtime {
     struct Entry {
         DeviceInstanceState state;
         DeviceCategory category{DeviceCategory::instrument};
+        TrackId track{};
+        std::vector<DeviceParameterDescriptor> parameters;
         std::unique_ptr<DeviceProcessor> processor;
     };
     DevicePrepareSpecification specification;
     std::vector<Entry> entries;
     std::vector<float> a_left, a_right, b_left, b_right;
     std::array<DeviceEvent, maximum_events_per_block> filtered{};
+    std::uint64_t generation{};
+    std::atomic<bool> active{};
 };
+
+std::atomic<std::uint64_t> next_graph_generation{1};
 
 PreparedDeviceGraph::~PreparedDeviceGraph() = default;
 PreparedDeviceGraph::PreparedDeviceGraph() = default;
@@ -205,10 +227,18 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
     candidate->a_right.resize(spec.maximum_block_size);
     candidate->b_left.resize(spec.maximum_block_size);
     candidate->b_right.resize(spec.maximum_block_size);
+    candidate->generation = next_graph_generation.fetch_add(
+        1, std::memory_order_relaxed);
+    std::set<std::uint64_t> instance_ids;
     bool has_source{};
+    TrackId active_track{};
     for (const auto &configuration_entry : configuration.instances) {
         auto prepared_state = configuration_entry.state;
-        if (!validate_device_state(prepared_state, error)) return false;
+        if (!validate_device_state(prepared_state, error) ||
+            !instance_ids.insert(prepared_state.instance.value).second) {
+            error = "invalid or duplicate device instance identity";
+            return false;
+        }
         const auto *descriptor = registry.resolve(prepared_state.type.value);
         Runtime::Entry entry;
         if (!descriptor) {
@@ -219,6 +249,10 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
             entry.processor = std::make_unique<MissingDevice>(
                 entry.category == DeviceCategory::audio_effect);
         } else {
+            if (descriptor->category != configuration_entry.category) {
+                error = "configured device category disagrees with descriptor";
+                return false;
+            }
             if (prepared_state.state_format != descriptor->state_format) {
                 if (!descriptor->state_migration ||
                     !descriptor->state_migration(
@@ -231,6 +265,42 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
                 }
             }
             entry.category = descriptor->category;
+            entry.parameters = descriptor->parameters;
+            if (prepared_state.parameter_values.empty()) {
+                if (prepared_state.parameters.size() > descriptor->parameters.size()) {
+                    error = "legacy positional parameter state is oversized";
+                    return false;
+                }
+                for (std::size_t index = 0; index < descriptor->parameters.size();
+                     ++index)
+                    prepared_state.parameter_values.push_back(
+                        {descriptor->parameters[index].id,
+                         index < prepared_state.parameters.size()
+                             ? prepared_state.parameters[index]
+                             : descriptor->parameters[index].default_value});
+            }
+            std::set<std::string> values;
+            for (auto &value : prepared_state.parameter_values) {
+                const auto parameter = std::find_if(
+                    descriptor->parameters.begin(), descriptor->parameters.end(),
+                    [&](const auto &candidate) {
+                        return candidate.id == value.id;
+                    });
+                if (parameter == descriptor->parameters.end() ||
+                    !values.insert(value.id.value).second ||
+                    !std::isfinite(value.value) ||
+                    value.value < parameter->minimum ||
+                    value.value > parameter->maximum) {
+                    error = "unknown, duplicate, or out-of-range device parameter";
+                    return false;
+                }
+                value.value = quantize_device_parameter(*parameter, value.value);
+            }
+            for (const auto &parameter : descriptor->parameters)
+                if (!values.contains(parameter.id.value))
+                    prepared_state.parameter_values.push_back(
+                        {parameter.id, parameter.default_value});
+            prepared_state.parameters.clear();
             if (!descriptor->source_factory) {
                 error = "device has no prepared source factory"; return false;
             }
@@ -238,14 +308,30 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
             if (!entry.processor) { error = "device factory failed"; return false; }
         }
         entry.state = std::move(prepared_state);
+        entry.track = configuration_entry.track;
         DevicePrepareSpecification instance_spec = spec;
         instance_spec.audio_inputs = has_source ? 2 : 0;
         if (entry.category == DeviceCategory::instrument) {
-            if (has_source) { error = "device graph has multiple instruments"; return false; }
+            // A new instrument begins a separate bounded track-local chain.
             has_source = true;
+            instance_spec.audio_inputs = 0;
+            active_track = entry.track;
         } else if (entry.category == DeviceCategory::audio_effect) {
             if (!has_source) { error = "device effect precedes its source"; return false; }
+            if (entry.track && entry.track != active_track) {
+                error = "effect track does not match its source chain";
+                return false;
+            }
+            entry.track = active_track;
         } else { error = "unsupported device category in graph"; return false; }
+        if (descriptor &&
+            (instance_spec.audio_inputs < descriptor->ports.minimum_audio_inputs ||
+             instance_spec.audio_inputs > descriptor->ports.maximum_audio_inputs ||
+             instance_spec.audio_outputs < descriptor->ports.minimum_audio_outputs ||
+             instance_spec.audio_outputs > descriptor->ports.maximum_audio_outputs)) {
+            error = "configured device ports are incompatible";
+            return false;
+        }
         if (!entry.processor->prepare(instance_spec, entry.state, error)) return false;
         candidate->entries.push_back(std::move(entry));
     }
@@ -255,12 +341,14 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
 void PreparedDeviceGraph::activate() noexcept {
     if (!runtime_) return;
     for (auto &entry : runtime_->entries) entry.processor->activate();
+    runtime_->active.store(true, std::memory_order_release);
 }
 
 void PreparedDeviceGraph::process(std::span<float> left,
                                   std::span<float> right,
                                   std::span<const DeviceEvent> events,
-                                  const DeviceTransportView &transport) noexcept {
+                                  const DeviceTransportView &transport,
+                                  Mixer *mixer) noexcept {
     if (!runtime_ || left.size() > runtime_->specification.maximum_block_size ||
         right.size() != left.size()) return;
     auto input_left = std::span<const float>{};
@@ -268,10 +356,36 @@ void PreparedDeviceGraph::process(std::span<float> left,
     auto output_left = std::span<float>(runtime_->a_left).first(left.size());
     auto output_right = std::span<float>(runtime_->a_right).first(right.size());
     bool use_a{true};
+    TrackId active_track{};
+    bool has_chain{};
+    const auto mix_chain = [&] {
+        if (!has_chain) return;
+        for (std::size_t frame = 0; frame < left.size(); ++frame) {
+            if (active_track && mixer)
+                (void)mixer->add_track(active_track, frame, input_left[frame],
+                                       input_right[frame]);
+            else {
+                left[frame] += input_left[frame];
+                right[frame] += input_right[frame];
+            }
+        }
+    };
     for (auto &entry : runtime_->entries) {
+        if (entry.category == DeviceCategory::instrument) {
+            mix_chain();
+            input_left = {};
+            input_right = {};
+            use_a = true;
+            output_left = std::span<float>(runtime_->a_left).first(left.size());
+            output_right = std::span<float>(runtime_->a_right).first(right.size());
+            active_track = entry.track;
+            has_chain = true;
+        }
         std::size_t count{};
         for (const auto &event : events)
-            if ((!event.target.value || event.target == entry.state.instance) &&
+            if ((!event.graph_generation ||
+                 event.graph_generation == runtime_->generation) &&
+                (!event.target.value || event.target == entry.state.instance) &&
                 count < runtime_->filtered.size())
                 runtime_->filtered[count++] = event;
         DeviceProcessContext context{input_left, input_right, output_left,
@@ -279,7 +393,30 @@ void PreparedDeviceGraph::process(std::span<float> left,
                                      {runtime_->filtered.data(), count},
                                      transport, entry.state.instance,
                                      runtime_->specification.sample_rate};
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto &event = runtime_->filtered[index];
+            if ((event.type != DeviceEventType::parameter &&
+                 event.type != DeviceEventType::modulation) ||
+                event.runtime_parameter >= entry.parameters.size())
+                continue;
+            const auto &descriptor = entry.parameters[event.runtime_parameter];
+            if (descriptor.read_only || !descriptor.available ||
+                (event.type == DeviceEventType::modulation &&
+                 !descriptor.modulatable))
+                continue;
+            const auto found = std::find_if(
+                entry.state.parameter_values.begin(),
+                entry.state.parameter_values.end(), [&](const auto &value) {
+                    return value.id == descriptor.id;
+                });
+            if (found != entry.state.parameter_values.end() &&
+                event.type == DeviceEventType::parameter)
+                found->value = quantize_device_parameter(descriptor, event.value);
+        }
         if (entry.state.bypass && entry.category == DeviceCategory::audio_effect) {
+            // The processor consumes parameter/modulation events and advances
+            // bounded tail state, then the host substitutes dry audio.
+            entry.processor->process(context);
             std::copy(input_left.begin(), input_left.end(), output_left.begin());
             std::copy(input_right.begin(), input_right.end(), output_right.begin());
         } else entry.processor->process(context);
@@ -290,17 +427,17 @@ void PreparedDeviceGraph::process(std::span<float> left,
         output_right = use_a ? std::span<float>(runtime_->a_right).first(right.size())
                              : std::span<float>(runtime_->b_right).first(right.size());
     }
-    for (std::size_t frame = 0; frame < left.size(); ++frame) {
-        left[frame] += input_left[frame];
-        right[frame] += input_right[frame];
-    }
+    mix_chain();
 }
 
 void PreparedDeviceGraph::reset() noexcept {
     if (runtime_) for (auto &entry : runtime_->entries) entry.processor->reset();
 }
 void PreparedDeviceGraph::deactivate() noexcept {
-    if (runtime_) for (auto &entry : runtime_->entries) entry.processor->deactivate();
+    if (runtime_) {
+        for (auto &entry : runtime_->entries) entry.processor->deactivate();
+        runtime_->active.store(false, std::memory_order_release);
+    }
 }
 std::size_t PreparedDeviceGraph::instance_count() const noexcept {
     return runtime_ ? runtime_->entries.size() : 0;
@@ -308,25 +445,39 @@ std::size_t PreparedDeviceGraph::instance_count() const noexcept {
 bool PreparedDeviceGraph::capture_states(std::vector<DeviceInstanceState> &out,
                                          std::string &error) const {
     if (!runtime_) { error = "device graph is not prepared"; return false; }
+    if (runtime_->active.load(std::memory_order_acquire)) {
+        error = "active device state capture requires acknowledged quiescence";
+        return false;
+    }
     std::vector<DeviceInstanceState> candidate;
     candidate.reserve(runtime_->entries.size());
     for (const auto &entry : runtime_->entries) {
-        auto state = entry.state;
-        if (!entry.processor->capture_state(state, error)) return false;
-        candidate.push_back(std::move(state));
+        candidate.push_back(entry.state);
     }
     out = std::move(candidate); error.clear(); return true;
 }
+std::uint64_t PreparedDeviceGraph::generation() const noexcept {
+    return runtime_ ? runtime_->generation : 0;
+}
 
 bool validate_device_state(const DeviceInstanceState &state, std::string &error) {
+    std::set<std::string> parameter_ids;
     if (state.type.value.empty() || state.type.value.size() > 255 ||
         !state.instance.value ||
         !state.state_format.value || state.parameters.size() > state.maximum_parameters ||
         state.assets.size() > state.maximum_assets ||
         state.opaque.size() > state.maximum_opaque_bytes ||
         state.audio_inputs > 2 || state.audio_outputs > 2 ||
+        state.parameter_values.size() > state.maximum_parameters ||
         std::any_of(state.parameters.begin(), state.parameters.end(),
-                    [](float value) { return !std::isfinite(value); })) {
+                    [](float value) { return !std::isfinite(value); }) ||
+        std::any_of(state.parameter_values.begin(), state.parameter_values.end(),
+                    [&](const auto &value) {
+                        return value.id.value.empty() ||
+                               value.id.value.size() > 127 ||
+                               !std::isfinite(value.value) ||
+                               !parameter_ids.insert(value.id.value).second;
+                    })) {
         error = "invalid device instance state"; return false;
     }
     error.clear(); return true;
@@ -338,7 +489,9 @@ std::vector<std::uint8_t> serialize_device_state(const DeviceInstanceState &stat
     std::vector<std::uint8_t> out;
     out.reserve(64 + state.type.value.size() + state.parameters.size() * 4 +
                 state.assets.size() * 8 + state.opaque.size());
-    append_integer(out, std::uint32_t{0x3153444e});
+    const bool identity_state = !state.parameter_values.empty();
+    append_integer(out, identity_state ? std::uint32_t{0x3253444e}
+                                       : std::uint32_t{0x3153444e});
     append_integer(out, std::uint16_t(state.type.value.size()));
     out.insert(out.end(), state.type.value.begin(), state.type.value.end());
     append_integer(out, state.instance.value);
@@ -346,8 +499,17 @@ std::vector<std::uint8_t> serialize_device_state(const DeviceInstanceState &stat
     append_integer(out, state.implementation_version.minor);
     append_integer(out, state.implementation_version.patch);
     append_integer(out, state.state_format.value);
-    append_integer(out, std::uint16_t(state.parameters.size()));
-    for (float value : state.parameters) append_float(out, value);
+    if (identity_state) {
+        append_integer(out, std::uint16_t(state.parameter_values.size()));
+        for (const auto &value : state.parameter_values) {
+            append_integer(out, std::uint16_t(value.id.value.size()));
+            out.insert(out.end(), value.id.value.begin(), value.id.value.end());
+            append_float(out, value.value);
+        }
+    } else {
+        append_integer(out, std::uint16_t(state.parameters.size()));
+        for (float value : state.parameters) append_float(out, value);
+    }
     append_integer(out, std::uint16_t(state.assets.size()));
     for (auto asset : state.assets) append_integer(out, asset.value);
     append_integer(out, std::uint32_t(state.opaque.size()));
@@ -362,7 +524,8 @@ bool deserialize_device_state(std::span<const std::uint8_t> input,
                               DeviceInstanceState &state, std::string &error) {
     DeviceInstanceState candidate;
     std::size_t cursor{}; std::uint32_t magic{}; std::uint16_t text{};
-    if (!read_integer(input, cursor, magic) || magic != 0x3153444e ||
+    if (!read_integer(input, cursor, magic) ||
+        (magic != 0x3153444e && magic != 0x3253444e) ||
         !read_integer(input, cursor, text) || cursor + text > input.size()) {
         error = "invalid device state envelope"; return false;
     }
@@ -378,9 +541,33 @@ bool deserialize_device_state(std::span<const std::uint8_t> input,
         parameter_count > candidate.maximum_parameters) {
         error = "invalid device state fields"; return false;
     }
-    candidate.parameters.resize(parameter_count);
-    for (auto &value : candidate.parameters)
-        if (!read_float(input, cursor, value)) { error = "truncated device parameters"; return false; }
+    if (magic == 0x3253444e) {
+        candidate.parameter_values.reserve(parameter_count);
+        for (std::size_t index = 0; index < parameter_count; ++index) {
+            std::uint16_t id_size{};
+            if (!read_integer(input, cursor, id_size) || id_size == 0 ||
+                cursor + id_size > input.size()) {
+                error = "truncated device parameter identity";
+                return false;
+            }
+            DeviceInstanceState::ParameterValue value;
+            value.id.value.assign(
+                reinterpret_cast<const char *>(input.data() + cursor), id_size);
+            cursor += id_size;
+            if (!read_float(input, cursor, value.value)) {
+                error = "truncated device parameter value";
+                return false;
+            }
+            candidate.parameter_values.push_back(std::move(value));
+        }
+    } else {
+        candidate.parameters.resize(parameter_count);
+        for (auto &value : candidate.parameters)
+            if (!read_float(input, cursor, value)) {
+                error = "truncated device parameters";
+                return false;
+            }
+    }
     if (!read_integer(input, cursor, asset_count) || asset_count > candidate.maximum_assets) {
         error = "invalid device assets"; return false;
     }
@@ -405,6 +592,32 @@ bool deserialize_device_state(std::span<const std::uint8_t> input,
 
 void register_proof_device_factories(DeviceRegistry &registry,
                                      std::string &error) {
+    const auto parameter = [](std::string id, std::string name, float minimum,
+                              float maximum, float initial,
+                              DeviceParameterKind kind =
+                                  DeviceParameterKind::continuous,
+                              DeviceParameterMapping mapping =
+                                  DeviceParameterMapping::linear) {
+        DeviceParameterDescriptor value;
+        value.id.value = std::move(id);
+        value.name = std::move(name);
+        value.short_label = value.name;
+        value.minimum = minimum;
+        value.maximum = maximum;
+        value.default_value = initial;
+        value.step = kind == DeviceParameterKind::continuous
+                         ? (mapping == DeviceParameterMapping::logarithmic
+                                ? 1.0F
+                                : (maximum - minimum) / 100.0F)
+                         : 1.0F;
+        value.kind = kind;
+        value.mapping = mapping;
+        value.automatable = true;
+        value.modulatable = kind == DeviceParameterKind::continuous;
+        value.lockable = true;
+        value.group = "Main";
+        return value;
+    };
     DeviceDescriptor instrument;
     instrument.type.value = proof_instrument_type;
     instrument.display_name = "Architecture Proof Instrument";
@@ -418,7 +631,7 @@ void register_proof_device_factories(DeviceRegistry &registry,
                               DeviceCapability::parameters |
                               DeviceCapability::state;
     instrument.ports = {0, 0, 2, 2, true, false};
-    instrument.parameters = {{"gain"}};
+    instrument.parameters = {parameter("gain", "Gain", 0, 1, 0.25F)};
     instrument.state_supported = true;
     instrument.source_factory = proof_instrument_factory;
     instrument.state_migration = proof_state_migration;
@@ -436,11 +649,56 @@ void register_proof_device_factories(DeviceRegistry &registry,
                           DeviceCapability::parameters |
                           DeviceCapability::state;
     effect.ports = {2, 2, 2, 2, false, false};
-    effect.parameters = {{"gain"}};
+    effect.parameters = {parameter("gain", "Gain", 0, 2, 1)};
     effect.state_supported = true;
     effect.source_factory = proof_effect_factory;
     effect.state_migration = proof_state_migration;
-    (void)registry.register_device(std::move(effect), {}, error);
+    if (!registry.register_device(std::move(effect), {}, error)) return;
+
+    DeviceDescriptor rich;
+    rich.type.value = proof_rich_instrument_type;
+    rich.display_name = "Descriptor-rich Proof Instrument";
+    rich.vendor = "NEUROGENIC";
+    rich.description = "Experimental descriptor-driven acceptance device";
+    rich.category = DeviceCategory::instrument;
+    rich.factory = DeviceFactoryBoundary::source_factory_reserved;
+    rich.state_format = {2};
+    rich.capabilities = instrument.capabilities;
+    rich.ports = {0, 0, 2, 2, true, false};
+    rich.parameters = {
+        parameter("gain", "Gain", 0, 1, 0.25F),
+        parameter("cutoff", "Cutoff", 20, 20000, 1000,
+                  DeviceParameterKind::continuous,
+                  DeviceParameterMapping::logarithmic),
+        parameter("pan", "Pan", -1, 1, 0),
+        parameter("voices", "Voices", 1, 16, 8,
+                  DeviceParameterKind::integer),
+        parameter("enabled", "Enabled", 0, 1, 1,
+                  DeviceParameterKind::boolean),
+        parameter("mode", "Mode", 0, 2, 0,
+                  DeviceParameterKind::enumeration),
+        parameter("attack", "Attack", 0.001F, 10, 0.01F,
+                  DeviceParameterKind::continuous,
+                  DeviceParameterMapping::logarithmic),
+        parameter("release", "Release", 0.001F, 20, 0.2F,
+                  DeviceParameterKind::continuous,
+                  DeviceParameterMapping::logarithmic),
+        parameter("drive", "Drive", 1, 20, 1),
+        parameter("quality", "Quality", 0, 3, 2,
+                  DeviceParameterKind::integer)};
+    rich.parameters[5].enumeration_labels = {"Clean", "Warm", "Bright"};
+    rich.parameters[8].automatable = false;
+    rich.parameters[8].modulatable = false;
+    rich.parameters[8].lockable = false;
+    for (std::size_t index = 0; index < rich.parameters.size(); ++index) {
+        rich.parameters[index].preferred_page = index < 8 ? 0 : 1;
+        rich.parameters[index].preferred_order =
+            static_cast<std::uint16_t>(index);
+    }
+    rich.state_supported = true;
+    rich.source_factory = proof_instrument_factory;
+    rich.state_migration = proof_state_migration;
+    (void)registry.register_device(std::move(rich), {}, error);
 }
 
 } // namespace neurogenic

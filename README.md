@@ -2,6 +2,10 @@
   <img src="docs/assets/readme/vibeslop.png" alt="NEUROGENIC" width="512">
 </p>
 
+The extensible device foundation includes registered types, prepared lifecycle
+and processing, plus the unified parameter model in
+[`docs/DEVICE_PARAMETERS.md`](docs/DEVICE_PARAMETERS.md).
+
 The current acceptance summary is
 [`docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md`](docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md).
 The proposed extensible native/CLAP/VST3 host is specified in

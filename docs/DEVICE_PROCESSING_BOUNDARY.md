@@ -1,5 +1,9 @@
 # Device processing and event boundary
 
+Task 101C routes ordinary timeline note and parameter events into prepared
+generic instances and renders each track chain into the existing mixer path.
+Device events are graph-generation tagged.
+
 `DeviceProcessContext` is the provisional presentation-neutral block boundary.
 It contains preallocated input/output spans, frame count through the span size,
 the prepared sample rate, stable runtime instance identity, a read-only

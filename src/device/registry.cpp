@@ -15,6 +15,26 @@ bool valid_identity(std::string_view value) {
         return std::isalnum(c) || c == '.' || c == '-' || c == '_';
     });
 }
+DeviceParameterDescriptor make_parameter(std::string_view id, std::string name,
+                                    std::string unit, float minimum,
+                                    float maximum, float initial,
+                                    DeviceParameterMapping mapping =
+                                        DeviceParameterMapping::linear) {
+    DeviceParameterDescriptor result;
+    result.id.value = id;
+    result.name = std::move(name);
+    result.short_label = result.name;
+    result.unit = std::move(unit);
+    result.minimum = minimum;
+    result.maximum = maximum;
+    result.default_value = initial;
+    result.step = (maximum - minimum) / 100.0F;
+    result.mapping = mapping;
+    result.automatable = true;
+    result.modulatable = true;
+    result.lockable = true;
+    return result;
+}
 
 DeviceDescriptor instrument(std::string_view id, std::string name,
                             DeviceCapability extra = DeviceCapability::none) {
@@ -50,7 +70,13 @@ DeviceDescriptor effect(EffectProcessorType type, std::string name) {
     descriptor.ports = {1, 2, 1, 2, false, false};
     descriptor.state_supported = true;
     for (const auto &parameter : effect_parameter_descriptors(type))
-        descriptor.parameters.push_back({std::string(parameter.stable_id)});
+        descriptor.parameters.push_back(make_parameter(
+            parameter.stable_id, std::string(parameter.name),
+            std::string(parameter.unit),
+            parameter.minimum, parameter.maximum, parameter.default_value,
+            parameter.stable_id == "cutoff" || parameter.stable_id == "time"
+                ? DeviceParameterMapping::logarithmic
+                : DeviceParameterMapping::linear));
     return descriptor;
 }
 } // namespace
@@ -98,8 +124,9 @@ bool DeviceRegistry::register_device(DeviceDescriptor descriptor,
     }
     std::set<std::string> parameter_ids;
     for (const auto &parameter : descriptor.parameters)
-        if (!valid_identity(parameter.value) ||
-            !parameter_ids.insert(parameter.value).second) {
+        if (!valid_identity(parameter.id.value) ||
+            !parameter_ids.insert(parameter.id.value).second ||
+            !validate_device_parameter_descriptor(parameter, error)) {
             error = "invalid or duplicate device parameter identity";
             return false;
         }
@@ -152,15 +179,32 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     auto sample = instrument(sample_instrument_id, "Sample Instrument",
                              DeviceCapability::assets |
                                  DeviceCapability::parameters);
-    sample.parameters = {{"gain"}, {"pitch"}, {"start"}, {"end"}};
+    sample.parameters = {
+        make_parameter("gain", "Gain", "x", 0, 2, 1),
+        make_parameter("pitch", "Pitch", "st", -48, 48, 0),
+        make_parameter("start", "Start", "%", 0, 1, 0),
+        make_parameter("end", "End", "%", 0, 1, 1)};
     if (!registry.register_device(std::move(sample), {{"sample.instrument.v1"}}, error))
         return false;
     auto synth = instrument(subtractive_instrument_id, "Subtractive Synthesizer",
                             DeviceCapability::parameters);
-    synth.parameters = {{"waveform"}, {"attack"}, {"decay"}, {"sustain"},
-                        {"release"}, {"cutoff"}, {"resonance"},
-                        {"pulse-width"}, {"velocity-sensitivity"}, {"gain"},
-                        {"filter-enabled"}, {"pitch"}};
+    synth.parameters = {
+        make_parameter("waveform", "Waveform", "", 0, 3, 0),
+        make_parameter("attack", "Attack", "s", 0.001F, 10, 0.01F,
+                  DeviceParameterMapping::logarithmic),
+        make_parameter("decay", "Decay", "s", 0.001F, 10, 0.2F,
+                  DeviceParameterMapping::logarithmic),
+        make_parameter("sustain", "Sustain", "%", 0, 1, 0.8F),
+        make_parameter("release", "Release", "s", 0.001F, 20, 0.3F,
+                  DeviceParameterMapping::logarithmic),
+        make_parameter("cutoff", "Cutoff", "Hz", 20, 20000, 8000,
+                  DeviceParameterMapping::logarithmic),
+        make_parameter("resonance", "Resonance", "%", 0, 0.95F, 0.1F),
+        make_parameter("pulse-width", "Pulse Width", "%", 0.05F, 0.95F, 0.5F),
+        make_parameter("velocity-sensitivity", "Velocity", "%", 0, 1, 1),
+        make_parameter("gain", "Gain", "x", 0, 2, 1),
+        make_parameter("filter-enabled", "Filter", "", 0, 1, 1),
+        make_parameter("pitch", "Pitch", "st", -48, 48, 0)};
     if (!registry.register_device(std::move(synth), {{"native.subtractive.v1"}}, error))
         return false;
     for (const auto [type, name] : {
