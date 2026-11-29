@@ -24,6 +24,9 @@ bool performance_safe_assignment_action(const ActionDescriptor &action) noexcept
         "performance.slot-launch.v1", "performance.slot-stop.v1",
         "performance.slot-retrigger.v1", "performance.scene-launch.v1",
         "performance.fill-set.v1", "performance.fill-latch.v1",
+        "performance.checkpoint-capture.v1",
+        "performance.checkpoint-restore.v1",
+        "performance.checkpoint-clear.v1",
         "macro.value-set.v1", "macro.scene-recall.v1",
         "track.mute-toggle.v1", "mixer.mute-toggle.v1", "effect.bypass.v1",
         "transport.play.v1", "transport.stop.v1"};

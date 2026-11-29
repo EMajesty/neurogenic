@@ -176,6 +176,10 @@ class TimelineService {
     bool commit(TimelineTransaction, TimelineCommitPolicy, std::string &error);
     bool commit_with(TimelineTransaction, TimelineCommitPolicy, Publish,
                      std::string &error);
+    // Publish and adopt validated transient performance state without adding a
+    // musical authoring history entry or clearing Redo.
+    bool commit_transient_with(TimelineTransaction, TimelineCommitPolicy,
+                               Publish, std::string &error);
     bool undo(TimelineCommitPolicy, std::string &error);
     bool redo(TimelineCommitPolicy, std::string &error);
     [[nodiscard]] TimelineHistoryStatus history_status() const;

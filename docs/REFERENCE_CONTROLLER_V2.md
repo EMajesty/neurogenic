@@ -1,5 +1,10 @@
 # Reference Controller V2 interaction design
 
+Task 099 exposes temporary performance checkpoint Capture/Restore/Clear in
+otherwise-unassigned Performance F5-F7 positions, with status on F8. These are
+ordinary descriptor-resolved semantic actions and remain assignable; existing
+project bank assignments are never overwritten. No wire inventory changes.
+
 Task 098G assigns QUANT to shared quantization interaction and SHIFT+QUANT to
 swing. Grid, strength, scope and enablement remain application state, with no
 new physical IDs and no dependency on optional encoder pushes.

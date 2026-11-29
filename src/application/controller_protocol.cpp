@@ -379,7 +379,13 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
                                         return value.id == static_cast<LaunchSlotId>(
                                             std::get<std::int64_t>(slot->second));
                                     });
-                }
+                } else if (assignment.action_id ==
+                           "performance.checkpoint-restore.v1")
+                    target_available =
+                        state.performance_checkpoint.restore_available;
+                else if (assignment.action_id ==
+                         "performance.checkpoint-clear.v1")
+                    target_available = state.performance_checkpoint.captured;
                 auto control = action_control(
                     static_cast<std::uint16_t>(8 + assignment.position),
                     assignment.label.empty() ? assignment.action_id
@@ -403,10 +409,46 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
                                          : "performance-action";
                 result[8 + assignment.position] = std::move(control);
             }
-        } else
+        } else {
             set_parameters({"transport.tempo", "synth.cutoff", "synth.resonance",
                             "synth.attack", "synth.release", "sample.gain",
                             "mixer.selected.pan", "effect.delay.mix"});
+            result[12] = action_control(
+                12, "CAPTURE", "performance.checkpoint-capture.v1", true);
+            result[13] = action_control(
+                13, "RESTORE", "performance.checkpoint-restore.v1",
+                state.performance_checkpoint.restore_available);
+            result[14] = action_control(
+                14, "CLEAR", "performance.checkpoint-clear.v1",
+                state.performance_checkpoint.captured);
+            result[15].label = state.performance_checkpoint.captured
+                ? (state.performance_checkpoint.compatible ? "CHECKPOINT READY"
+                                                            : "CHECKPOINT STALE")
+                : "CHECKPOINT EMPTY";
+            result[15].role = "checkpoint-status";
+            result[15].value = state.performance_checkpoint.status;
+        }
+        // Preserve project-owned Performance assignments. The checkpoint
+        // workflow occupies only otherwise-unassigned F5-F8 positions.
+        if (result[12].action_id.empty())
+            result[12] = action_control(
+                12, "CAPTURE", "performance.checkpoint-capture.v1", true);
+        if (result[13].action_id.empty())
+            result[13] = action_control(
+                13, "RESTORE", "performance.checkpoint-restore.v1",
+                state.performance_checkpoint.restore_available);
+        if (result[14].action_id.empty())
+            result[14] = action_control(
+                14, "CLEAR", "performance.checkpoint-clear.v1",
+                state.performance_checkpoint.captured);
+        if (result[15].action_id.empty() && result[15].role.empty()) {
+            result[15].label = state.performance_checkpoint.captured
+                ? (state.performance_checkpoint.compatible ? "CHECKPOINT READY"
+                                                            : "CHECKPOINT STALE")
+                : "CHECKPOINT EMPTY";
+            result[15].role = "checkpoint-status";
+            result[15].value = state.performance_checkpoint.status;
+        }
     } else if (page == "mixer")
         set_parameters({"mixer.selected.gain", "mixer.selected.pan",
                         "mixer.track.aux-1", "mixer.track.aux-2",

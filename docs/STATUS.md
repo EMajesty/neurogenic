@@ -1,5 +1,12 @@
 # Implementation status
 
+Task 099 adds one bounded transient performance checkpoint. Stable pattern
+launch targets, track mute/solo, macro values and selected Scene identity can be
+captured and repeatedly restored through existing authorities without copying
+musical content or creating another history. Structural incompatibility and
+active recording/edit owners reject restoration atomically. See
+[Performance checkpoints](PERFORMANCE_CHECKPOINTS.md).
+
 Task 098G implements non-destructive input and post-recording quantization,
 straight/triplet grids, strength, straight-grid swing, signed microtiming,
 format-13 persistence, controller/Slint interaction and deterministic

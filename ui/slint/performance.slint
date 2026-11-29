@@ -44,6 +44,10 @@ export component PerformanceWindow inherits Window {
     in property <bool> clipboard-populated: false;
     in property <bool> clipboard-compatible: false;
     in property <string> clipboard-summary: "Empty";
+    in property <bool> checkpoint-captured: false;
+    in property <bool> checkpoint-compatible: false;
+    in property <bool> checkpoint-pending: false;
+    in property <string> checkpoint-summary: "Empty";
     in property <bool> event-recording-active: false;
     in property <string> event-recording-mode: "audio";
     in property <string> event-recording-status: "Idle";
@@ -261,6 +265,7 @@ export component PerformanceWindow inherits Window {
     callback arrangement-manage(string);
     callback step-edit(string);
     callback timing-action(string);
+    callback checkpoint-action(string);
     callback step-page(int); callback playhead-follow-changed(bool);
     callback advanced-step-edit(string, int); callback condition-cycle();
     callback lock-parameter-cycle(int); callback lock-edit(string, int);
@@ -358,6 +363,10 @@ export component PerformanceWindow inherits Window {
             vertical-stretch: 1; transport-state: root.transport-state;
             selected-track: root.selected-track; track-owner: root.track-owner;
             active-content: root.active-content; launch-quantization: root.launch-quantization;
+            checkpoint-captured: root.checkpoint-captured;
+            checkpoint-compatible: root.checkpoint-compatible;
+            checkpoint-pending: root.checkpoint-pending;
+            checkpoint-summary: root.checkpoint-summary;
             pads: root.pads; scenes: root.scenes; banks: root.performance-banks;
             bank-name: root.performance-bank-name;
             assignment-targets: root.performance-assignment-targets;
@@ -381,6 +390,7 @@ export component PerformanceWindow inherits Window {
             assignment-clear => { root.performance-assignment-clear(); }
             pad-assignment-edit(position) => { root.performance-pad-assignment-edit(position); }
             pad-invoked(index, pressed) => { root.pad-invoked(index, pressed); }
+            checkpoint-action(operation) => { root.checkpoint-action(operation); }
         }
         if root.page-id == "sequencer": SequencerPage {
             vertical-stretch: 1; selected-track: root.selected-track; selected-pattern: root.selected-pattern;

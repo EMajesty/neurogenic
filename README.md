@@ -148,10 +148,12 @@ See [architecture](docs/ARCHITECTURE.md) and [instrument/DSP design](docs/INSTRU
 The core recording and editing workflow now supports performing, recording,
 editing and replaying musical events, including continuous loop overdub with
 subsequent-pass playback and session-level Undo/Redo.
+Temporary [performance checkpoints](docs/PERFORMANCE_CHECKPOINTS.md) capture a
+bounded stable performance baseline without copying project content.
 
 | Workstream | Current state |
 | --- | --- |
-| Musical engine | Continuous overdub and typed clipboard implemented; quantization/swing expansion next |
+| Musical engine | Continuous overdub, typed clipboard and quantization/swing implemented |
 | Application frontend | Slint shell and shared semantic controls implemented; further interaction acceptance pending |
 | Controller host | Protocol 1.4 implemented and simulator-tested |
 | Controller firmware | Standalone diagnostics and illumination software implemented; negotiated production protocol integration pending |
@@ -160,9 +162,9 @@ subsequent-pass playback and session-level Undo/Redo.
 Known limitations include one stable musical-event recording destination per
 session, no simultaneous live erase during recording, callback-aligned external
 MIDI timestamps, and no MIDI CC/automation capture. Late control-thread
-publication can defer overdub playback to a later pass. The broader quantization
-and swing workflow, temporary performance checkpoints and shared granular DSP
-remain planned work.
+publication can defer overdub playback to a later pass. Bounded temporary
+performance checkpoints are implemented; consolidated acceptance audit and
+shared granular DSP remain planned work.
 
 ### Validation
 

@@ -2,13 +2,13 @@
 
 ## Current handoff — 2026-11-29
 
-Application implementation baseline: Task 098G (this revision).
+Application implementation baseline: Task 099 (this revision).
 Controller specification baseline: [HW-006A](https://github.com/EMajesty/neurogenic-control/commit/cc0cbc42a7b775a9de6964e2545192876437483b).
 
-Task 098G is implemented. Task 099 remains focused on temporary performance
-checkpoints: bounded transient-state capture, explicit restore, stable target
-validation and deterministic musical acceptance without a second history or
-project authority.
+Task 099 is implemented: one bounded transient performance-state slot, explicit
+capture/repeated restore/clear, stable-target rejection, prepared publication,
+shared controller/Slint actions and deterministic PCM acceptance without a
+second history or project authority. Task 100 is the next application task.
 
 The musical capability sequence is now completed 098D typed clipboard,
 completed 098E authoritative live event recording, completed 098F contextual
@@ -30,7 +30,7 @@ and encoder illumination negotiation.
 
 | Workstream | Next task | Dependency |
 |---|---|---|
-| Application | 099 — temporary performance checkpoints | 098G complete in software |
+| Application | 100 — consolidated implementation and acceptance audit | 099 complete in software |
 | Controller firmware | HW-006C — adopt normative protocol 1.4 | HW-006B complete in software |
 | Controller integration | HW-007 — production USB endpoint | HW-006C |
 | Physical acceptance | HW-008 / OS-002 | Assembled hardware |
@@ -50,20 +50,21 @@ Do not run competing implementation sessions on the same branch.
 - 098G: non-destructive input/post-recording quantization, straight/triplet
   grids, straight-grid swing, manual microtiming, unified history and exact
   scheduler/PCM evidence. See [validation](TASK_098G_VALIDATION.md).
+- 099: bounded transient performance checkpoints with stable pattern/track/
+  macro/Scene identities, atomic compatibility rejection and ordinary-engine
+  PCM evidence. See [validation](TASK_099_VALIDATION.md).
 - HW-006B: normative negotiated protocol 1.4 host support with exact 1.3
   fallback, independently negotiated optional pushes and encoder RGB.
   See [validation](../../HW_006B_VALIDATION.md) and
   [firmware contract](../../HW_006C_FIRMWARE_CONTRACT.md).
 
-### Next application task: 099
+### Next application task: 100
 
-Implement bounded temporary performance checkpoints through existing project,
-performance and history authorities: explicit capture and restore, stable target
-validation, safe invalidation, and deterministic musical-output acceptance.
-Do not introduce a second project snapshot or history authority.
-
-Then: 100 consolidated acceptance audit;
-101+ creative DSP/granular expansion.
+Perform a consolidated architecture and acceptance audit of Tasks 096-099.
+Reconcile claims against exact production evidence, prioritize correctness and
+physical acceptance gaps, and carry forward the five explicitly recorded 098G
+timing-evidence reviews. Do not turn the audit into a new feature framework.
+Then: 101+ creative DSP/granular expansion.
 
 ### Next controller task: HW-006C
 

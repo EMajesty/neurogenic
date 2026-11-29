@@ -15,6 +15,10 @@ export component PerformancePage inherits VerticalLayout {
     in property <string> track-owner;
     in property <string> active-content;
     in property <string> launch-quantization;
+    in property <bool> checkpoint-captured: false;
+    in property <bool> checkpoint-compatible: false;
+    in property <bool> checkpoint-pending: false;
+    in property <string> checkpoint-summary: "Empty";
     in property <[PadItem]> pads;
     in property <[SceneItem]> scenes;
     in property <[PerformanceBankItem]> banks;
@@ -35,6 +39,7 @@ export component PerformancePage inherits VerticalLayout {
     callback assignment-confirm(string, string);
     callback assignment-cancel();
     callback assignment-clear(); callback pad-assignment-edit(int);
+    callback checkpoint-action(string);
     spacing: 6px;
     HorizontalLayout {
         height: 38px; spacing: 5px;
@@ -46,6 +51,13 @@ export component PerformancePage inherits VerticalLayout {
         PageButton { text: "Duplicate"; implemented: root.banks.length > 0; clicked => { root.bank-action("duplicate"); } }
         PageButton { text: "Delete"; implemented: root.banks.length > 0; clicked => { root.bank-action("delete"); } }
         Text { text: "48 logical positions"; color: Theme.muted; vertical-alignment: center; }
+    }
+    HorizontalLayout {
+        height: 38px; spacing: 5px;
+        Text { horizontal-stretch: 1; text: "Checkpoint: " + root.checkpoint-summary; color: root.checkpoint-compatible ? Theme.foreground : Theme.muted; vertical-alignment: center; overflow: elide; }
+        PageButton { text: "Capture"; clicked => { root.checkpoint-action("capture"); } }
+        PageButton { text: root.checkpoint-pending ? "Restore pending" : "Restore"; implemented: root.checkpoint-captured && root.checkpoint-compatible && !root.checkpoint-pending; clicked => { root.checkpoint-action("restore"); } }
+        PageButton { text: "Clear"; implemented: root.checkpoint-captured; clicked => { root.checkpoint-action("clear"); } }
     }
     HorizontalLayout {
         height: 58px; spacing: 6px;

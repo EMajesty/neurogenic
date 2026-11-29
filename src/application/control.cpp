@@ -214,6 +214,12 @@ ActionRegistry::ActionRegistry() {
                "Select next repeat division", "Performance"));
     add(action("performance.note-repeat-triplet-toggle.v1",
                "Toggle triplet repeat", "Performance"));
+    add(action("performance.checkpoint-capture.v1",
+               "Capture performance checkpoint", "Performance"));
+    add(action("performance.checkpoint-restore.v1",
+               "Restore performance checkpoint", "Performance"));
+    add(action("performance.checkpoint-clear.v1",
+               "Clear performance checkpoint", "Performance"));
     add(action("sequencer.live-erase-begin.v1", "Begin live erase",
                "Sequencer",
                {{"pattern_id", ValueType::integer},
@@ -2215,6 +2221,273 @@ bool ApplicationService::finalize_live_event_recording_locked(
     return true;
 }
 
+void ApplicationService::clear_performance_checkpoint(std::string status) const noexcept {
+    performance_checkpoint_.reset();
+    state_.performance_checkpoint = {};
+    state_.performance_checkpoint.status = std::move(status);
+}
+
+bool ApplicationService::capture_performance_checkpoint(std::string &error) {
+    const auto timeline = timeline_.snapshot().timeline;
+    if (timeline.tracks.size() > maximum_mixer_tracks ||
+        performance_macros_.project().macros.size() >
+            MacroProject::default_macro_capacity) {
+        error = "performance checkpoint capacity exceeded";
+        state_.performance_checkpoint.status = "capture-failed";
+        state_.performance_checkpoint.error = error;
+        return false;
+    }
+    PerformanceCheckpoint checkpoint;
+    checkpoint.project_generation = project_generation_;
+    checkpoint.playback_mode = timeline.arrangement.playback_mode;
+    checkpoint.active_pattern = timeline.arrangement.active_pattern;
+    checkpoint.queued_pattern = timeline.arrangement.queued_pattern;
+    checkpoint.selected_scene = state_.selected_performance_scene;
+    checkpoint.tracks.reserve(timeline.tracks.size());
+    for (const auto &track : timeline.tracks)
+        checkpoint.tracks.push_back(
+            {track.id, track.muted, solo_tracks_.contains(track.id)});
+    checkpoint.macros.reserve(performance_macros_.project().macros.size());
+    for (const auto &macro : performance_macros_.project().macros) {
+        PerformanceCheckpointMacro captured{macro.id, macro.source_instance,
+                                             macro.value, {}};
+        captured.assignments.reserve(macro.assignments.size());
+        for (const auto &assignment : macro.assignments)
+            captured.assignments.emplace_back(assignment.id,
+                                              assignment.destination_id);
+        checkpoint.macros.push_back(std::move(captured));
+    }
+    performance_checkpoint_ = std::move(checkpoint);
+    auto &visible = state_.performance_checkpoint;
+    visible = {};
+    visible.project_generation = project_generation_;
+    visible.active_pattern = performance_checkpoint_->active_pattern;
+    visible.queued_pattern = performance_checkpoint_->queued_pattern;
+    visible.selected_scene = performance_checkpoint_->selected_scene;
+    visible.track_count = performance_checkpoint_->tracks.size();
+    visible.macro_count = performance_checkpoint_->macros.size();
+    visible.captured = visible.compatible = visible.restore_available = true;
+    visible.status = "captured";
+    error.clear();
+    return true;
+}
+
+bool ApplicationService::restore_performance_checkpoint(std::string &error) {
+    if (!performance_checkpoint_) {
+        error = "performance checkpoint is empty";
+        return false;
+    }
+    if (performance_checkpoint_->project_generation != project_generation_) {
+        error = "performance checkpoint belongs to another project generation";
+        return false;
+    }
+    const auto recording = recording_.status();
+    const auto loops = live_loops_.sessions();
+    const auto event_recording_conflict = live_event_recording_ &&
+        (live_event_recording_->phase == EventRecordingPhase::armed ||
+         live_event_recording_->phase == EventRecordingPhase::waiting ||
+         live_event_recording_->phase == EventRecordingPhase::count_in ||
+         live_event_recording_->phase == EventRecordingPhase::recording ||
+         live_event_recording_->phase == EventRecordingPhase::finalizing);
+    if (event_recording_conflict || live_erase_ ||
+        recording.state == RecordingState::armed ||
+        recording.state == RecordingState::recording ||
+        arrangement_recording_.status().armed ||
+        std::any_of(loops.begin(), loops.end(), [](const auto &session) {
+            return session.state == LiveLoopState::armed ||
+                   session.state == LiveLoopState::waiting ||
+                   session.state == LiveLoopState::recording ||
+                   session.state == LiveLoopState::overdubbing;
+        })) {
+        error = "performance checkpoint restore is unavailable during recording or live erase";
+        return false;
+    }
+
+    const auto current = timeline_.snapshot().timeline;
+    const auto &checkpoint = *performance_checkpoint_;
+    if (current.tracks.size() != checkpoint.tracks.size()) {
+        error = "performance checkpoint track structure changed";
+        return false;
+    }
+    for (const auto &captured : checkpoint.tracks)
+        if (std::none_of(current.tracks.begin(), current.tracks.end(),
+                         [&](const auto &track) { return track.id == captured.id; })) {
+            error = "performance checkpoint track target is unavailable";
+            return false;
+        }
+    const auto pattern_exists = [&](PatternId id) {
+        return id == 0 ||
+               std::any_of(current.arrangement.patterns.begin(),
+                           current.arrangement.patterns.end(),
+                           [=](const auto &pattern) { return pattern.id == id; });
+    };
+    if (!pattern_exists(checkpoint.active_pattern) ||
+        !pattern_exists(checkpoint.queued_pattern)) {
+        error = "performance checkpoint pattern target is unavailable";
+        return false;
+    }
+    const auto &macros = performance_macros_.project().macros;
+    if (macros.size() != checkpoint.macros.size()) {
+        error = "performance checkpoint macro structure changed";
+        return false;
+    }
+    for (const auto &captured : checkpoint.macros) {
+        const auto found = std::find_if(macros.begin(), macros.end(),
+                                        [&](const auto &macro) {
+                                            return macro.id == captured.id;
+                                        });
+        if (found == macros.end() || found->source_instance != captured.source ||
+            found->assignments.size() != captured.assignments.size()) {
+            error = "performance checkpoint macro target is incompatible";
+            return false;
+        }
+        for (const auto &[id, destination] : captured.assignments)
+            if (std::none_of(found->assignments.begin(), found->assignments.end(),
+                             [&](const auto &assignment) {
+                                 return assignment.id == id &&
+                                        assignment.destination_id == destination;
+                             })) {
+                error = "performance checkpoint macro assignment changed";
+                return false;
+            }
+    }
+    if (checkpoint.selected_scene &&
+        std::none_of(performance_macros_.project().scenes.begin(),
+                     performance_macros_.project().scenes.end(),
+                     [&](const auto &scene) {
+                         return scene.id == checkpoint.selected_scene;
+                     })) {
+        error = "performance checkpoint scene target is unavailable";
+        return false;
+    }
+
+    auto transaction = timeline_.edit();
+    for (const auto &captured : checkpoint.tracks)
+        if (!transaction.set_track_muted(captured.id, captured.muted, error))
+            return false;
+    const auto launch_target = checkpoint.queued_pattern
+                                   ? checkpoint.queued_pattern
+                                   : checkpoint.active_pattern;
+    const bool pattern_launch =
+        checkpoint.playback_mode == TimelinePlaybackMode::live_pattern &&
+        launch_target != 0;
+    const bool quantized_launch = state_.playing && pattern_launch;
+    if (pattern_launch) {
+        if (!transaction.launch_pattern(launch_target, quantized_launch, error))
+            return false;
+    } else {
+        transaction.timeline().arrangement.playback_mode =
+            checkpoint.playback_mode;
+        transaction.timeline().arrangement.active_pattern =
+            checkpoint.active_pattern;
+        transaction.timeline().arrangement.queued_pattern =
+            checkpoint.queued_pattern;
+    }
+    if (!timeline_.validate(transaction, error)) return false;
+
+    auto next_macros = performance_macros_.project();
+    for (auto &macro : next_macros.macros) {
+        const auto captured = std::find_if(
+            checkpoint.macros.begin(), checkpoint.macros.end(),
+            [&](const auto &candidate) { return candidate.id == macro.id; });
+        macro.value = captured->value;
+    }
+    PerformanceMacroService prepared_macros(next_macros);
+    ModulationConfiguration compiled_modulation;
+    if (!prepared_macros.compile(modulation_configuration_, compiled_modulation,
+                                 error))
+        return false;
+
+    auto next_mixer = mixer_configuration_;
+    ++next_mixer.revision;
+    for (std::size_t index = 0; index < next_mixer.track_count; ++index) {
+        const auto captured = std::find_if(
+            checkpoint.tracks.begin(), checkpoint.tracks.end(),
+            [&](const auto &track) {
+                return track.id == next_mixer.tracks[index].track;
+            });
+        if (captured == checkpoint.tracks.end()) {
+            error = "performance checkpoint mixer target is unavailable";
+            return false;
+        }
+        next_mixer.tracks[index].solo = captured->solo;
+    }
+
+    const auto previous_mixer = mixer_configuration_;
+    ModulationConfiguration previous_compiled;
+    if (!performance_macros_.compile(modulation_configuration_, previous_compiled,
+                                     error) ||
+        !engine_.publish_mixer(next_mixer, error) ||
+        !engine_.publish_modulation(compiled_modulation)) {
+        if (error.empty()) error = "modulation publication queue is full";
+        (void)engine_.publish_mixer(previous_mixer, error);
+        return false;
+    }
+
+    TimelineService::Publish scheduled;
+    std::optional<MusicalTick> checkpoint_launch_tick;
+    std::optional<std::uint64_t> checkpoint_launch_frame;
+    if (quantized_launch) {
+        const auto found = std::find_if(
+            current.arrangement.patterns.begin(), current.arrangement.patterns.end(),
+            [=](const auto &pattern) { return pattern.id == launch_target; });
+        const auto tick = launch_boundary(state_.transport_tick,
+                                          current.arrangement.launch_quantization,
+                                          found->length, current.transport);
+        const auto frame = static_cast<std::uint64_t>(std::llround(
+            (static_cast<long double>(tick) * engine_.sample_rate() *
+             current.transport.microseconds_per_quarter) /
+            (static_cast<long double>(ticks_per_quarter) * 1'000'000.0L)));
+        checkpoint_launch_tick = tick;
+        checkpoint_launch_frame = frame;
+        scheduled = [this, launch_target, frame,
+                     policy = current.arrangement.voice_transition](
+                        const Timeline &queued, std::string &publish_error) {
+            auto audible = queued;
+            audible.arrangement.active_pattern = launch_target;
+            audible.arrangement.queued_pattern = 0;
+            audible.arrangement.playback_mode = TimelinePlaybackMode::live_pattern;
+            return engine_.queue_timeline_at(audible, frame, policy, publish_error);
+        };
+    }
+    if (!scheduled)
+        scheduled = [this](const Timeline &timeline,
+                           std::string &publish_error) {
+            return engine_.queue_timeline(timeline, publish_error);
+        };
+    const bool timeline_ok = timeline_.commit_transient_with(
+        std::move(transaction), TimelineCommitPolicy::next_audio_callback,
+        std::move(scheduled), error);
+    if (!timeline_ok) {
+        std::string ignored;
+        (void)engine_.publish_mixer(previous_mixer, ignored);
+        (void)engine_.publish_modulation(previous_compiled);
+        return false;
+    }
+    if (checkpoint_launch_frame) {
+        queued_launch_tick_ = checkpoint_launch_tick;
+        queued_launch_frame_ = checkpoint_launch_frame;
+    } else {
+        queued_launch_tick_.reset();
+        queued_launch_frame_.reset();
+    }
+
+    mixer_configuration_ = next_mixer;
+    performance_macros_ = std::move(prepared_macros);
+    project_.performance_macros = performance_macros_.project();
+    solo_tracks_.clear();
+    for (const auto &captured : checkpoint.tracks)
+        if (captured.solo) solo_tracks_.insert(captured.id);
+    state_.selected_performance_scene = checkpoint.selected_scene;
+    state_.project_dirty = true;
+    state_.performance_checkpoint.status =
+        quantized_launch ? "restore-pending" : "restored";
+    state_.performance_checkpoint.pending = quantized_launch;
+    state_.performance_checkpoint.error.clear();
+    error.clear();
+    return true;
+}
+
 CommandResult ApplicationService::execute_with_history(
     const ApplicationCommand &command, std::uint64_t sequence) {
     // Observe callback acknowledgements before deciding whether a new
@@ -2273,7 +2546,8 @@ CommandResult ApplicationService::execute_with_history(
     if (!result.accepted) return result;
     if (command.action_id == "edit.undo.v1" ||
         command.action_id == "edit.redo.v1" ||
-        command.action_id == "preset.apply.v1")
+        command.action_id == "preset.apply.v1" ||
+        command.action_id.rfind("performance.checkpoint-", 0) == 0)
         return result;
     if (command.action_id == "event-recording.poll.v1" ||
         command.action_id == "event-recording.stop.v1" ||
@@ -2547,7 +2821,19 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         state_.project_dirty = true;
         return true;
     };
-    if (command.action_id.rfind("macro.", 0) == 0) {
+    if (command.action_id.rfind("performance.checkpoint-", 0) == 0) {
+        if (command.action_id == "performance.checkpoint-capture.v1")
+            (void)capture_performance_checkpoint(error);
+        else if (command.action_id == "performance.checkpoint-restore.v1") {
+            if (!restore_performance_checkpoint(error)) {
+                state_.performance_checkpoint.status = "restore-failed";
+                state_.performance_checkpoint.error = error;
+                state_.performance_checkpoint.pending = false;
+            }
+        } else if (command.action_id == "performance.checkpoint-clear.v1")
+            clear_performance_checkpoint();
+        changed_locked();
+    } else if (command.action_id.rfind("macro.", 0) == 0) {
         const auto integer = [&](std::string_view name, std::int64_t fallback = 0) {
             const auto *value = argument<std::int64_t>(command, name);
             return value ? *value : fallback;
@@ -5306,6 +5592,8 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 live_erase_.reset();
                 musical_clipboard_.reset();
                 state_.clipboard = {};
+                clear_performance_checkpoint("invalidated");
+                ++project_generation_;
                 engine_.end_live_event_capture();
                 live_event_recording_.reset();
                 recording_mode_ = "audio";
@@ -11407,6 +11695,8 @@ void ApplicationService::synchronize_locked() const {
         if (slices_.adopt_activated_project(pending->project.samples,
                                             recovery_error)) {
             project_ = std::move(pending->project);
+            clear_performance_checkpoint("invalidated");
+            ++project_generation_;
             solo_tracks_.clear();
             armed_tracks_.clear();
             recording_owner_track_.reset();
@@ -12433,6 +12723,92 @@ void ApplicationService::synchronize_locked() const {
     }
     state_.performance_macros.dropped_morph_commands =
         engine_.dropped_macro_morph_commands();
+    if (performance_checkpoint_) {
+        auto compatible = performance_checkpoint_->project_generation ==
+                              project_generation_ &&
+                          timeline.timeline.tracks.size() ==
+                              performance_checkpoint_->tracks.size() &&
+                          performance_macros_.project().macros.size() ==
+                              performance_checkpoint_->macros.size();
+        for (const auto &captured : performance_checkpoint_->tracks)
+            compatible = compatible && std::any_of(
+                timeline.timeline.tracks.begin(), timeline.timeline.tracks.end(),
+                [&](const auto &track) { return track.id == captured.id; });
+        for (const auto &captured : performance_checkpoint_->macros)
+            compatible = compatible && std::any_of(
+                performance_macros_.project().macros.begin(),
+                performance_macros_.project().macros.end(),
+                [&](const auto &macro) {
+                    if (macro.id != captured.id ||
+                        macro.source_instance != captured.source ||
+                        macro.assignments.size() != captured.assignments.size())
+                        return false;
+                    return std::all_of(
+                        captured.assignments.begin(), captured.assignments.end(),
+                        [&](const auto &expected) {
+                            return std::any_of(
+                                macro.assignments.begin(), macro.assignments.end(),
+                                [&](const auto &assignment) {
+                                    return assignment.id == expected.first &&
+                                           assignment.destination_id ==
+                                               expected.second;
+                                });
+                        });
+                });
+        const auto pattern_exists = [&](PatternId id) {
+            return id == 0 || std::any_of(
+                timeline.timeline.arrangement.patterns.begin(),
+                timeline.timeline.arrangement.patterns.end(),
+                [=](const auto &pattern) { return pattern.id == id; });
+        };
+        compatible = compatible &&
+            pattern_exists(performance_checkpoint_->active_pattern) &&
+            pattern_exists(performance_checkpoint_->queued_pattern) &&
+            (!performance_checkpoint_->selected_scene || std::any_of(
+                performance_macros_.project().scenes.begin(),
+                performance_macros_.project().scenes.end(),
+                [&](const auto &scene) {
+                    return scene.id == performance_checkpoint_->selected_scene;
+                }));
+        const auto recording = recording_.status();
+        const auto loops = live_loops_.sessions();
+        const auto event_recording_conflict = live_event_recording_ &&
+            (live_event_recording_->phase == EventRecordingPhase::armed ||
+             live_event_recording_->phase == EventRecordingPhase::waiting ||
+             live_event_recording_->phase == EventRecordingPhase::count_in ||
+             live_event_recording_->phase == EventRecordingPhase::recording ||
+             live_event_recording_->phase == EventRecordingPhase::finalizing);
+        const auto transaction_conflict = event_recording_conflict || live_erase_ ||
+            recording.state == RecordingState::armed ||
+            recording.state == RecordingState::recording ||
+            arrangement_recording_.status().armed ||
+            std::any_of(loops.begin(), loops.end(), [](const auto &session) {
+                return session.state == LiveLoopState::armed ||
+                       session.state == LiveLoopState::waiting ||
+                       session.state == LiveLoopState::recording ||
+                       session.state == LiveLoopState::overdubbing;
+            });
+        state_.performance_checkpoint.compatible = compatible;
+        state_.performance_checkpoint.restore_available =
+            compatible && !transaction_conflict;
+        if (!compatible && state_.performance_checkpoint.status != "restore-failed")
+            state_.performance_checkpoint.status = "incompatible";
+        else if (transaction_conflict &&
+                 state_.performance_checkpoint.status != "restore-failed")
+            state_.performance_checkpoint.status = "blocked-recording";
+        else if (state_.performance_checkpoint.status == "blocked-recording")
+            state_.performance_checkpoint.status = "captured";
+        if (state_.performance_checkpoint.pending) {
+            const auto target = performance_checkpoint_->queued_pattern
+                                    ? performance_checkpoint_->queued_pattern
+                                    : performance_checkpoint_->active_pattern;
+            if (!timeline.timeline.arrangement.queued_pattern &&
+                timeline.timeline.arrangement.active_pattern == target) {
+                state_.performance_checkpoint.pending = false;
+                state_.performance_checkpoint.status = "restored";
+            }
+        }
+    }
     state_.performance.generation = system_monitor_.generation();
     state_.performance.monotonic_milliseconds =
         system_monitor_.monotonic_milliseconds();

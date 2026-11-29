@@ -1,5 +1,10 @@
 # Input gesture ownership
 
+Performance checkpoint function presses use ordinary contextual one-shot
+dispatch. Capture and destination identity are application-owned; stale input,
+modal ownership and connection-generation reconciliation retain the existing
+rules. No held gesture or release ownership is stored in the checkpoint.
+
 QUANT opens shared quantization configuration. SHIFT+QUANT opens swing
 configuration. Neither gesture mutates events until an explicit semantic
 operation is committed; BACK retains shared cancellation and focus restoration.

@@ -1,5 +1,11 @@
 # Architecture
 
+Task 099's temporary checkpoint is an application-owned bounded value object;
+it validates stable performance identities, then publishes through the existing
+timeline, mixer and macro/modulation authorities. It is neither serialized nor
+processed by the audio callback and does not own project content or history.
+See [Performance checkpoints](PERFORMANCE_CHECKPOINTS.md).
+
 Task 098G timing authority is documented in
 `QUANTIZATION_SWING_AND_MICROTIMING.md`. Authored ticks plus bounded event and
 pattern timing metadata are transformed once during immutable timeline

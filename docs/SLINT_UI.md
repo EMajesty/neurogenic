@@ -1,5 +1,10 @@
 # Slint UI foundation
 
+The Performance page projects authoritative checkpoint status and invokes
+shared Capture/Restore/Clear actions. The generated component owns no checkpoint
+data; callbacks round-trip through `SlintPresentationAdapter` and
+`ApplicationService`. Controls remain reachable at both supported resolutions.
+
 The generated Sequencer component exposes authoritative input quantization,
 grid, strength, swing and selected-event microtiming with apply, restore and
 reset callbacks. They invoke the same semantic operations as the controller.

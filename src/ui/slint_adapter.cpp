@@ -590,6 +590,18 @@ bool SlintFrontendAdapter::refresh() {
             ? snapshot.clipboard.source_context + " · " +
                   std::to_string(snapshot.clipboard.event_count) + " events"
             : "Empty";
+        state_.shell.checkpoint_captured =
+            snapshot.performance_checkpoint.captured;
+        state_.shell.checkpoint_compatible =
+            snapshot.performance_checkpoint.restore_available;
+        state_.shell.checkpoint_pending = snapshot.performance_checkpoint.pending;
+        state_.shell.checkpoint_summary = snapshot.performance_checkpoint.captured
+            ? snapshot.performance_checkpoint.status + " · " +
+                  std::to_string(snapshot.performance_checkpoint.track_count) +
+                  " tracks · " +
+                  std::to_string(snapshot.performance_checkpoint.macro_count) +
+                  " macros"
+            : "Empty";
         state_.shell.event_recording_active = snapshot.event_recording.active;
         state_.shell.event_recording_mode = snapshot.event_recording.mode;
         state_.shell.event_recording_status =
@@ -837,6 +849,17 @@ bool SlintFrontendAdapter::refresh() {
     next.shell.clipboard_summary = snapshot.clipboard.populated
         ? snapshot.clipboard.source_context + " · " +
               std::to_string(snapshot.clipboard.event_count) + " events"
+        : "Empty";
+    next.shell.checkpoint_captured = snapshot.performance_checkpoint.captured;
+    next.shell.checkpoint_compatible =
+        snapshot.performance_checkpoint.restore_available;
+    next.shell.checkpoint_pending = snapshot.performance_checkpoint.pending;
+    next.shell.checkpoint_summary = snapshot.performance_checkpoint.captured
+        ? snapshot.performance_checkpoint.status + " · " +
+              std::to_string(snapshot.performance_checkpoint.track_count) +
+              " tracks · " +
+              std::to_string(snapshot.performance_checkpoint.macro_count) +
+              " macros"
         : "Empty";
     next.shell.event_recording_active = snapshot.event_recording.active;
     next.shell.event_recording_mode = snapshot.event_recording.mode;
@@ -3740,6 +3763,18 @@ bool SlintFrontendAdapter::timing_action(std::string operation) {
             {{"pattern_id", pattern}, {"track_id", track}, {"event_id", event},
              {"offset", std::int64_t{0}}}, {}, 0});
     last_error_ = "Timing operation is unavailable";
+    state_.shell.notification = last_error_;
+    return false;
+}
+
+bool SlintFrontendAdapter::checkpoint_action(std::string operation) {
+    if (operation == "capture")
+        return execute({"performance.checkpoint-capture.v1", {}, {}, 0});
+    if (operation == "restore")
+        return execute({"performance.checkpoint-restore.v1", {}, {}, 0});
+    if (operation == "clear")
+        return execute({"performance.checkpoint-clear.v1", {}, {}, 0});
+    last_error_ = "Checkpoint operation is unavailable";
     state_.shell.notification = last_error_;
     return false;
 }

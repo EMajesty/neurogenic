@@ -1245,6 +1245,34 @@ bool TimelineService::commit_with(TimelineTransaction transaction,
     error.clear();
     return true;
 }
+bool TimelineService::commit_transient_with(TimelineTransaction transaction,
+                                            TimelineCommitPolicy policy,
+                                            Publish publisher,
+                                            std::string &error) {
+    if (policy != TimelineCommitPolicy::next_audio_callback) {
+        error = "unsupported timeline commit policy";
+        return false;
+    }
+    transaction.timeline_.generation_seed = transaction.generation_seed_;
+    if (!validate(transaction, error)) return false;
+    std::lock_guard commit_lock(commit_mutex_);
+    {
+        std::lock_guard state_lock(mutex_);
+        if (transaction.base_revision_ != revision_) {
+            error = "timeline revision conflict";
+            return false;
+        }
+    }
+    if (!publisher || !publisher(transaction.timeline_, error)) return false;
+    {
+        std::lock_guard state_lock(mutex_);
+        current_ = std::move(transaction.timeline_);
+        generation_seed_ = transaction.generation_seed_;
+        ++revision_;
+    }
+    error.clear();
+    return true;
+}
 bool TimelineService::undo(TimelineCommitPolicy policy, std::string &error) {
     if (policy != TimelineCommitPolicy::next_audio_callback) {
         error = "unsupported timeline commit policy";

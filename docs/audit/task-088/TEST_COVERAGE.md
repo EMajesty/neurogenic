@@ -1,5 +1,11 @@
 # Test and validation audit
 
+Task 099 adds `neurogenic_performance_checkpoint_tests`: bounded lifecycle,
+stable incompatibility rejection, content/history preservation, assignable
+Reference V2 function dispatch, no stale MIDI replay, and ordinary AudioEngine
+PCM differentiation/restoration. Generated Slint fixtures exercise authoritative
+capture/restore/clear callbacks at the established two layout resolutions.
+
 Task 098G adds `neurogenic_timing_workflow_tests` for exact quantization math,
 non-cumulative timing, swing/microtiming order, history, persistence, prepared
 scheduler dispatch and PCM onset. Generated-component and controller suites

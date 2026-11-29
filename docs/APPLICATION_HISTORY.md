@@ -128,17 +128,17 @@ latency bound is not claimed for such providers.
 
 ## Temporary performance-state restoration
 
-Reference Controller V2's future temporary restore is a named, single bounded
+Reference Controller V2's temporary restore is a single bounded
 checkpoint owned by `ApplicationService`, not another chronological stack. The
-initial scope should contain a selected reusable pattern plus instrument/FX
-base configuration, modulation, macro values and project-owned performance
-assignments; it should exclude PCM, recording buffers, controller profiles and
-project persistence metadata. Capture does not dirty the project. Restore is a
-validated prepared transaction and, once acknowledged, may create one normal
-history entry so it can itself be undone. Saving does not silently replace the
-checkpoint, project replacement invalidates it, and failed restoration keeps
-both checkpoint and active state. Implementation and V2 gestures remain Task
-096-or-later work.
+implemented scope contains stable active/queued pattern identities, track mute
+and transient solo, macro values plus assignment signatures, and selected Scene
+identity. It excludes PCM, content, recording buffers, controller profiles and
+project persistence metadata. Capture and clear do not dirty the project.
+Restore is a validated transient prepared adoption and creates no chronological
+entry; project-owned mute/macro value changes do mark the project dirty. Saving
+does not serialize the slot, project replacement invalidates it, and failed
+restoration keeps both checkpoint and active state unchanged. See
+`PERFORMANCE_CHECKPOINTS.md` for compatibility and recording exclusions.
 
 Track solo, recording arm, and panic are transient performance/safety
 operations and do not enter musical Undo/Redo. Actual recorded content remains

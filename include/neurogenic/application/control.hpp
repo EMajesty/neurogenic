@@ -188,6 +188,14 @@ struct MusicalTimingState {
     bool input_quantization{}, selected_quantized{}, restore_available{};
     MusicalTick selected_microtiming{};
 };
+struct PerformanceCheckpointState {
+    std::uint64_t project_generation{};
+    PatternId active_pattern{}, queued_pattern{};
+    PerformanceSceneId selected_scene{};
+    std::size_t track_count{}, macro_count{};
+    bool captured{}, compatible{}, restore_available{}, pending{};
+    std::string status{"empty"}, error;
+};
 struct SliceState {
     SliceId id{};
     std::string name;
@@ -329,6 +337,7 @@ struct ApplicationState {
     MusicalClipboardState clipboard;
     EventRecordingState event_recording;
     MusicalTimingState musical_timing;
+    PerformanceCheckpointState performance_checkpoint;
     bool edit_group_active{}, can_undo{}, can_redo{};
     bool history_pending{};
     std::string undo_label, redo_label;
@@ -532,6 +541,9 @@ class ApplicationService {
     bool publish_live_event_batch_locked(std::string &error);
     bool rollback_live_event_recording_locked(std::string &error);
     bool finalize_live_event_recording_locked(std::string &error);
+    bool capture_performance_checkpoint(std::string &error);
+    bool restore_performance_checkpoint(std::string &error);
+    void clear_performance_checkpoint(std::string status = "empty") const noexcept;
     static constexpr std::size_t application_history_capacity = 32;
     bool publish_modulation_with_macros(const ModulationConfiguration &,
                                         std::string &);
@@ -658,6 +670,29 @@ class ApplicationService {
     mutable std::optional<PendingPresetApplication> pending_preset_;
     mutable std::optional<PendingHistoryRestore> pending_history_restore_;
     mutable std::optional<PendingProjectRecovery> pending_project_recovery_;
+    struct PerformanceCheckpointTrack {
+        TrackId id{};
+        bool muted{}, solo{};
+    };
+    struct PerformanceCheckpointMacro {
+        PerformanceMacroId id{};
+        ModulatorInstanceId source{};
+        float value{};
+        std::vector<std::pair<MacroAssignmentId, std::string>> assignments;
+    };
+    struct PerformanceCheckpoint {
+        static constexpr std::size_t maximum_tracks = maximum_mixer_tracks;
+        static constexpr std::size_t maximum_macros =
+            MacroProject::default_macro_capacity;
+        std::uint64_t project_generation{};
+        TimelinePlaybackMode playback_mode{TimelinePlaybackMode::legacy};
+        PatternId active_pattern{}, queued_pattern{};
+        PerformanceSceneId selected_scene{};
+        std::vector<PerformanceCheckpointTrack> tracks;
+        std::vector<PerformanceCheckpointMacro> macros;
+    };
+    mutable std::optional<PerformanceCheckpoint> performance_checkpoint_;
+    mutable std::uint64_t project_generation_{1};
     mutable std::deque<ApplicationHistoryEntry> history_undo_, history_redo_;
     mutable std::shared_ptr<const ApplicationState> published_snapshot_;
     mutable Project project_;

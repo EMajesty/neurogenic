@@ -1,5 +1,10 @@
 # Designing a frontend for NEUROGENIC
 
+Temporary performance checkpoints follow the same presentation-neutral action
+contract as controller clients. Frontends display a compact scope/status summary
+and compatibility failure rather than serializing or interpreting the captured
+value object themselves.
+
 Frontends consume one presentation-neutral recording configuration and session
 snapshot. They do not own pass detection, destination resolution, collision
 policy, or history. Source, range, policy, pass, and published/pending counts

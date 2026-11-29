@@ -1,5 +1,11 @@
 # Project-owned Performance banks
 
+Task 099 checkpoint Capture/Restore/Clear actions are valid project Performance
+function assignments. The reference resolver uses otherwise-unassigned F5-F7
+as defaults and F8 as status; an authored bank assignment always wins. The
+checkpoint stores no bank definition or assignment and therefore cannot revert
+project-owned Performance authoring.
+
 ## Task 097D ownership status
 
 The existing captured momentary assignment contract remains authoritative:

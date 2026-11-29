@@ -52,6 +52,7 @@ struct SlintShellState {
     bool metronome_enabled{}, count_in_active{}, tap_tempo_available{true};
     bool note_repeat_active{}, note_repeat_triplet{}, live_erase_active{},
         clipboard_populated{}, clipboard_compatible{};
+    bool checkpoint_captured{}, checkpoint_compatible{}, checkpoint_pending{};
     bool event_recording_active{}, event_recording_loop{};
     bool history_pending{}, can_undo{}, can_redo{};
     double tempo_bpm{120.0}, metronome_level{0.35};
@@ -64,6 +65,7 @@ struct SlintShellState {
         page_title{"Performance"}, notification,
         undo_label, redo_label, focus_identity{"transport"},
         note_repeat_division{"1/16"}, clipboard_summary{"Empty"},
+        checkpoint_summary{"Empty"},
         event_recording_mode{"audio"}, event_recording_status{"Idle"},
         event_recording_source{"live-input"},
         event_recording_policy{"overdub"},
@@ -631,6 +633,7 @@ class SlintFrontendAdapter {
     [[nodiscard]] bool manage_track(std::string operation);
     [[nodiscard]] bool cycle_step_resolution();
     [[nodiscard]] bool timing_action(std::string operation);
+    [[nodiscard]] bool checkpoint_action(std::string operation);
     [[nodiscard]] bool toggle_arrangement_view();
     [[nodiscard]] bool select_arrangement_clip(std::size_t index);
     [[nodiscard]] bool manage_arrangement(std::string operation);

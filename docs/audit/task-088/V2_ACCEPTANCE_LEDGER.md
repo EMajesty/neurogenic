@@ -1,5 +1,11 @@
 # Reference Controller V2 acceptance ledger
 
+Task 099: checkpoint Capture/Restore/Clear are shared discoverable Performance-
+safe actions, available on otherwise-unassigned contextual functions and in the
+generated Performance page. `neurogenic_performance_checkpoint_tests` proves
+actual ControllerSession dispatch plus stable application/timeline/PCM behavior.
+Protocol 1.3/1.4 remain unchanged; physical controls remain NOT RUN.
+
 Task 098G: QUANT and SHIFT+QUANT now enter shared quantization/swing workflows;
 generated Slint callbacks and semantic timing commits share stable application
 ownership. Physical controller validation remains NOT RUN.

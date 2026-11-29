@@ -147,6 +147,10 @@ void publish(const SlintUiState &state,
         window->set_clipboard_populated(state.shell.clipboard_populated);
         window->set_clipboard_compatible(state.shell.clipboard_compatible);
         window->set_clipboard_summary(text(state.shell.clipboard_summary));
+        window->set_checkpoint_captured(state.shell.checkpoint_captured);
+        window->set_checkpoint_compatible(state.shell.checkpoint_compatible);
+        window->set_checkpoint_pending(state.shell.checkpoint_pending);
+        window->set_checkpoint_summary(text(state.shell.checkpoint_summary));
         window->set_event_recording_active(state.shell.event_recording_active);
         window->set_event_recording_mode(text(state.shell.event_recording_mode));
         window->set_event_recording_status(text(state.shell.event_recording_status));
@@ -249,6 +253,10 @@ void publish(const SlintUiState &state,
     window->set_clipboard_populated(state.shell.clipboard_populated);
     window->set_clipboard_compatible(state.shell.clipboard_compatible);
     window->set_clipboard_summary(text(state.shell.clipboard_summary));
+    window->set_checkpoint_captured(state.shell.checkpoint_captured);
+    window->set_checkpoint_compatible(state.shell.checkpoint_compatible);
+    window->set_checkpoint_pending(state.shell.checkpoint_pending);
+    window->set_checkpoint_summary(text(state.shell.checkpoint_summary));
     window->set_event_recording_active(state.shell.event_recording_active);
     window->set_event_recording_mode(text(state.shell.event_recording_mode));
     window->set_event_recording_status(text(state.shell.event_recording_status));
@@ -1125,6 +1133,10 @@ int run_slint_frontend(ApplicationService &application,
             (void)adapter.timing_action(operation.data());
             publish(adapter.state(), window);
         });
+        window->on_checkpoint_action([&](slint::SharedString operation) {
+            (void)adapter.checkpoint_action(operation.data());
+            publish(adapter.state(), window);
+        });
         window->on_recording_loop_selected([&](int index) {
             if (index >= 0)
                 (void)adapter.select_live_loop(static_cast<std::size_t>(index));
@@ -1665,6 +1677,21 @@ int run_slint_frontend(ApplicationService &application,
                         throw std::runtime_error(
                             "generated Performance assignment cancellation failed");
                     window->invoke_pad_invoked(0, true);
+                    window->invoke_checkpoint_action("capture");
+                    if (!window->get_checkpoint_captured() ||
+                        !window->get_checkpoint_compatible() ||
+                        std::string_view(window->get_checkpoint_summary().data()) ==
+                            "Empty")
+                        throw std::runtime_error(
+                            "generated checkpoint capture did not round-trip");
+                    window->invoke_checkpoint_action("restore");
+                    if (!window->get_checkpoint_captured())
+                        throw std::runtime_error(
+                            "generated checkpoint restore consumed the checkpoint");
+                    window->invoke_checkpoint_action("clear");
+                    if (window->get_checkpoint_captured())
+                        throw std::runtime_error(
+                            "generated checkpoint clear did not round-trip");
                     break;
                 }
                 case 1: {

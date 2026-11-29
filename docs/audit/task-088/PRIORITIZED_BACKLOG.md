@@ -1,5 +1,15 @@
 # Task 088 prioritized backlog
 
+- **099 completed in software:** one bounded transient checkpoint restores
+  stable pattern launch, mute/solo, macro values and Scene selection through
+  existing authorities; recording conflicts and structural changes reject
+  atomically. Physical validation remains NOT RUN.
+- **100 next — consolidated audit:** reconcile all 096-099 production claims.
+  Carry forward these Task 098G review items: triplet-quantization versus swing
+  semantics; fresh-engine PCM after timing save/reopen; exact synth/external-
+  MIDI timing; partial recording-range quantization boundaries; active-playback
+  timing edits and long-running loop drift.
+
 - **098E completed in software:** authoritative live sample-trigger, synth-note,
   filtered MIDI-note, and repeat event capture now commits through the ordinary
   timeline/history path. Physical validation remains NOT RUN.
@@ -7,10 +17,10 @@
   configuration use stable ownership; bounded batches play through the ordinary
   scheduler on later passes with one-session history. Simultaneous live
   erase/recording and physical validation remain open.
-- **098G next:** input/post quantization, strength/original timing,
+- **098G completed:** input/post quantization, strength/original timing,
   straight/triplet grids, swing, scoped editing and QUANT/SWING interaction.
-- 099: temporary performance checkpoints.
-- 100: consolidated implementation audit.
+- 099: completed temporary performance checkpoints.
+- 100: consolidated implementation audit next.
 
 Task 098C implements bounded straight/triplet live repeat and matching-note
 transport-aware live erase. Persistent repeat recording is now supported by

@@ -238,6 +238,12 @@ if(NEUROGENIC_BUILD_TESTS)
                         PRIVATE neurogenic_engine)
   add_test(NAME neurogenic_timing_workflow_tests
            COMMAND neurogenic_timing_workflow_tests)
+  add_executable(neurogenic_performance_checkpoint_tests
+                 tests/performance_checkpoint_tests.cpp)
+  target_link_libraries(neurogenic_performance_checkpoint_tests
+                        PRIVATE neurogenic_engine)
+  add_test(NAME neurogenic_performance_checkpoint_tests
+           COMMAND neurogenic_performance_checkpoint_tests)
   add_executable(neurogenic_gui_smoke tests/gui_smoke.cpp)
   target_link_libraries(neurogenic_gui_smoke PRIVATE neurogenic_engine neurogenic_gui)
   add_test(NAME neurogenic_gui_smoke COMMAND neurogenic_gui_smoke)
