@@ -1319,6 +1319,13 @@ bool SlintFrontendAdapter::refresh() {
         next.sequencer.selected_timing =
             std::to_string(snapshot.selected_event->timing_offset) + " ticks";
     }
+    next.sequencer.quantization_grid = snapshot.musical_timing.input_grid;
+    next.sequencer.swing_grid = snapshot.musical_timing.swing_grid;
+    next.sequencer.quantization_strength = snapshot.musical_timing.input_strength;
+    next.sequencer.swing_amount = snapshot.musical_timing.swing_amount;
+    next.sequencer.input_quantization = snapshot.musical_timing.input_quantization;
+    next.sequencer.timing_restore_available =
+        snapshot.musical_timing.restore_available;
     for (const auto &parameter : snapshot.parameters)
         if (parameter.modulatable)
             next.sequencer.lock_parameters.push_back(parameter.id);
@@ -3668,6 +3675,73 @@ bool SlintFrontendAdapter::cycle_step_resolution() {
     const auto next = static_cast<StepResolution>((static_cast<unsigned>(current) + 1) % 8);
     return execute({"step.resolution-set.v1",
                     {{"resolution", std::string(step_resolution_name(next))}}, {}, 0});
+}
+
+bool SlintFrontendAdapter::timing_action(std::string operation) {
+    const auto snapshot = application_.snapshot();
+    const auto pattern = static_cast<std::int64_t>(snapshot.selected_pattern);
+    const auto track = static_cast<std::int64_t>(snapshot.selected_track);
+    const auto event = snapshot.selected_event
+        ? static_cast<std::int64_t>(snapshot.selected_event->event_id) : 0;
+    if (operation == "toggle-input")
+        return execute({"timing.configure.v1",
+            {{"pattern_id", pattern}, {"track_id", track},
+             {"input_enabled", !snapshot.musical_timing.input_quantization}}, {}, 0});
+    if (operation == "input-grid-next" || operation == "swing-grid-next") {
+        static constexpr std::array<std::string_view, 6> grids{
+            "1/8", "1/16", "1/32", "1/8T", "1/16T", "1/32T"};
+        const auto current = operation == "input-grid-next"
+            ? snapshot.musical_timing.input_grid
+            : snapshot.musical_timing.swing_grid;
+        auto found = std::find(grids.begin(), grids.end(), current);
+        std::size_t index = found == grids.end() ? 0
+            : (static_cast<std::size_t>(found - grids.begin()) + 1) % grids.size();
+        if (operation == "swing-grid-next" && index >= 3) index = 0;
+        return execute({"timing.configure.v1",
+            {{"pattern_id", pattern}, {"track_id", track},
+             {operation == "input-grid-next" ? "input_grid" : "swing_grid",
+              std::string(grids[index])}}, {}, 0});
+    }
+    if (operation == "strength-up" || operation == "strength-down") {
+        const auto delta = operation == "strength-up" ? 5 : -5;
+        return execute({"timing.configure.v1",
+            {{"pattern_id", pattern}, {"track_id", track},
+             {"input_strength", std::int64_t{std::clamp<int>(
+                 snapshot.musical_timing.input_strength + delta, 0, 100)}}}, {}, 0});
+    }
+    if (operation == "swing-up" || operation == "swing-down") {
+        const auto delta = operation == "swing-up" ? 5 : -5;
+        return execute({"timing.configure.v1",
+            {{"pattern_id", pattern}, {"track_id", track},
+             {"swing_amount", std::int64_t{std::clamp<int>(
+                 snapshot.musical_timing.swing_amount + delta, 0, 100)}}}, {}, 0});
+    }
+    if (operation.starts_with("apply")) {
+        const auto scope = operation == "apply-pattern" ? "pattern"
+            : operation == "apply-track" ? "track" : "selection";
+        if (scope == std::string_view("selection") && !event) return false;
+        return execute({"timing.quantize.v1",
+            {{"pattern_id", pattern}, {"track_id", track}, {"event_id", event},
+             {"scope", std::string(scope)},
+             {"grid", snapshot.musical_timing.input_grid},
+             {"strength", static_cast<std::int64_t>(
+                 snapshot.musical_timing.input_strength)}}, {}, 0});
+    }
+    if (operation.starts_with("restore")) {
+        const auto scope = operation == "restore-pattern" ? "pattern"
+            : operation == "restore-track" ? "track" : "selection";
+        if (scope == std::string_view("selection") && !event) return false;
+        return execute({"timing.restore.v1",
+            {{"pattern_id", pattern}, {"track_id", track}, {"event_id", event},
+             {"scope", std::string(scope)}}, {}, 0});
+    }
+    if (operation == "micro-reset" && event)
+        return execute({"timing.microtiming-set.v1",
+            {{"pattern_id", pattern}, {"track_id", track}, {"event_id", event},
+             {"offset", std::int64_t{0}}}, {}, 0});
+    last_error_ = "Timing operation is unavailable";
+    state_.shell.notification = last_error_;
+    return false;
 }
 
 bool SlintFrontendAdapter::toggle_arrangement_view() {

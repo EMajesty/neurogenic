@@ -174,6 +174,10 @@ ControllerProfile reference_controller_v2_profile() {
         "transport.click", "transport.count-in-configure.v1", true));
     result.bindings.push_back(feedback_action_binding(
         "transport.tap", "transport.tap-tempo.v1"));
+    result.bindings.push_back(action_binding(
+        "transport.quant", "timing.quantization-open.v1"));
+    result.bindings.push_back(action_binding(
+        "transport.quant", "timing.swing-open.v1", true));
     auto record = binding("transport.record", "recording-toggle");
     record.feedback_id = record.control_id;
     result.bindings.push_back(std::move(record));

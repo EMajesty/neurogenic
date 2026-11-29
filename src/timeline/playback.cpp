@@ -1,5 +1,6 @@
 #include "neurogenic/timeline/playback.hpp"
 #include "neurogenic/timeline/arrangement.hpp"
+#include "neurogenic/timeline/edit.hpp"
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include "neurogenic/midi/routing.hpp"
 #include <algorithm>
@@ -178,6 +179,12 @@ bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
     plan.events.reserve(compiled_events);
     plan.scheduler_heap.reserve(timeline.tracks.size());
     for (const auto &track : timeline.tracks) {
+        if (track.pattern.timing.input_strength > 100 ||
+            track.pattern.timing.swing_amount > 100 ||
+            timing_grid_is_triplet(track.pattern.timing.swing_grid)) {
+            error = "invalid musical timing configuration";
+            return false;
+        }
         if (track.id == 0 || track.pattern.length <= 0) {
             error = "track identifier and pattern length must be positive";
             return false;
@@ -207,7 +214,10 @@ bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
         for (std::size_t index = 0; index < track.pattern.events.size();
              ++index) {
             const auto &event = track.pattern.events[index];
-            if (!valid_event(event) || event.tick >= track.pattern.length) {
+            if (!valid_event(event) || event.tick >= track.pattern.length ||
+                event.timing.strength > 100 ||
+                event.timing.microtiming <= -track.pattern.length ||
+                event.timing.microtiming >= track.pattern.length) {
                 error = "invalid musical event";
                 return false;
             }
@@ -217,11 +227,13 @@ bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
                     return false;
                 }
             if (event.type == MusicalEventType::note) {
+                const auto effective_tick =
+                    effective_event_tick(event, track.pattern);
                 for (std::uint8_t ratchet = 0; ratchet < event.ratchet_count;
                      ++ratchet) {
-                    const auto begin = event.tick + event.duration * ratchet /
+                    const auto begin = effective_tick + event.duration * ratchet /
                                                         event.ratchet_count;
-                    const auto end = event.tick + event.duration *
+                    const auto end = effective_tick + event.duration *
                                                       (ratchet + 1) /
                                                       event.ratchet_count;
                     append(begin, event.id, event.id, MusicalEventType::note_on,
@@ -282,7 +294,7 @@ bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
                         parameter_instance = destination->instance;
                     }
                 }
-                append(event.tick, event.id,
+                append(effective_event_tick(event, track.pattern), event.id,
                        event.type == MusicalEventType::note_off
                            ? event.target_event_id
                            : event.id,

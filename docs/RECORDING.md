@@ -1,5 +1,10 @@
 # Audio recording and internal resampling
 
+Musical-event input quantization is non-destructive and disabled by default.
+Live monitoring retains the accepted trigger time; application-thread batch
+publication attaches the destination pattern's grid and strength to the
+original event tick. See `QUANTIZATION_SWING_AND_MICROTIMING.md`.
+
 Musical sequencer-event recording is an explicit mode, separate from audio and
 live-loop capture. It captures one stable pattern/track destination before
 count-in or waiting and records accepted sample, synth, MIDI note, and repeat

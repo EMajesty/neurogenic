@@ -1,5 +1,10 @@
 # Implementation status
 
+Task 098G implements non-destructive input and post-recording quantization,
+straight/triplet grids, strength, straight-grid swing, signed microtiming,
+format-13 persistence, controller/Slint interaction and deterministic
+scheduler/PCM acceptance. Physical hardware validation remains NOT RUN.
+
 Task 098E adds authoritative live sequencer-event recording. Accepted sample,
 synth, external MIDI note, and note-repeat events are timestamped by the audio
 transport, transferred through a bounded real-time-safe queue, and committed as

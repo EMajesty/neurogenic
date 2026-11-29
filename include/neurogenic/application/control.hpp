@@ -182,6 +182,12 @@ struct EventRecordingState {
     bool available{}, active{}, loop_enabled{};
     std::string mode{"audio"}, source{"live-input"}, policy{"overdub"}, error;
 };
+struct MusicalTimingState {
+    std::string input_grid{"1/16"}, swing_grid{"1/16"}, scope{"selection"};
+    std::uint8_t input_strength{100}, swing_amount{};
+    bool input_quantization{}, selected_quantized{}, restore_available{};
+    MusicalTick selected_microtiming{};
+};
 struct SliceState {
     SliceId id{};
     std::string name;
@@ -322,6 +328,7 @@ struct ApplicationState {
     std::vector<StepSelectionState> selected_steps;
     MusicalClipboardState clipboard;
     EventRecordingState event_recording;
+    MusicalTimingState musical_timing;
     bool edit_group_active{}, can_undo{}, can_redo{};
     bool history_pending{};
     std::string undo_label, redo_label;

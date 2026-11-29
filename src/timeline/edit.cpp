@@ -15,6 +15,68 @@ MusicalTick wrap_tick(MusicalTick value, MusicalTick length) noexcept {
         value += length;
     return value;
 }
+} // namespace
+
+MusicalTick timing_grid_ticks(TimingGrid grid) noexcept {
+    switch (grid) {
+    case TimingGrid::eighth: return ticks_per_quarter / 2;
+    case TimingGrid::sixteenth: return ticks_per_quarter / 4;
+    case TimingGrid::thirty_second: return ticks_per_quarter / 8;
+    case TimingGrid::eighth_triplet: return ticks_per_quarter / 3;
+    case TimingGrid::sixteenth_triplet: return ticks_per_quarter / 6;
+    case TimingGrid::thirty_second_triplet: return ticks_per_quarter / 12;
+    }
+    return ticks_per_quarter / 4;
+}
+bool timing_grid_is_triplet(TimingGrid grid) noexcept {
+    return grid == TimingGrid::eighth_triplet ||
+           grid == TimingGrid::sixteenth_triplet ||
+           grid == TimingGrid::thirty_second_triplet;
+}
+MusicalTick quantized_tick(MusicalTick authored, MusicalTick length,
+                           TimingGrid grid, std::uint8_t strength) noexcept {
+    if (length <= 0 || authored < 0) return authored;
+    const auto quantum = timing_grid_ticks(grid);
+    const auto lower = authored / quantum * quantum;
+    const auto remainder = authored - lower;
+    auto target = lower;
+    if (remainder >= quantum - remainder)
+        target = quantum > length - lower ? 0 : lower + quantum;
+    if (target >= length) target = 0;
+    auto delta = target - authored;
+    if (target == 0 && authored > length / 2) delta = length - authored;
+    const auto magnitude = static_cast<std::uint64_t>(delta < 0 ? -delta : delta);
+    const auto percent = std::min<unsigned>(strength, 100);
+    const auto scaled = static_cast<MusicalTick>(
+        (magnitude / 100) * percent +
+        ((magnitude % 100) * percent + 50) / 100);
+    auto result = authored + (delta < 0 ? -scaled : scaled);
+    result %= length;
+    if (result < 0) result += length;
+    return result;
+}
+MusicalTick effective_event_tick(const MusicalEvent &event,
+                                 const MusicalPattern &pattern) noexcept {
+    if (pattern.length <= 0) return event.tick;
+    auto tick = event.timing.quantized
+                    ? quantized_tick(event.tick, pattern.length,
+                                     event.timing.grid, event.timing.strength)
+                    : event.tick;
+    if (pattern.timing.swing_amount &&
+        !timing_grid_is_triplet(pattern.timing.swing_grid)) {
+        const auto grid = timing_grid_ticks(pattern.timing.swing_grid);
+        if ((tick / grid) & 1)
+            tick += static_cast<MusicalTick>(
+                (static_cast<std::uint64_t>(grid) *
+                 std::min<unsigned>(pattern.timing.swing_amount, 100) + 100) /
+                200);
+    }
+    tick += event.timing.microtiming;
+    tick %= pattern.length;
+    if (tick < 0) tick += pattern.length;
+    return tick;
+}
+namespace {
 MusicalTick shifted_tick(MusicalTick tick, MusicalTick offset,
                          MusicalTick length) noexcept {
     const auto normalized = offset % length;
@@ -125,7 +187,8 @@ bool TimelineTransaction::ensure_pattern_track(PatternId pattern_id,
         return false;
     }
     if (!find_edit_pattern(pattern_id, track_id))
-        definition->tracks.push_back({track_id, {definition->length, {}}});
+        definition->tracks.push_back(
+            {track_id, MusicalPattern{definition->length, {}, {}}});
     error.clear();
     return true;
 }
@@ -143,7 +206,8 @@ bool TimelineTransaction::create_track(TrackId id, std::string name,
         error = "timeline track limit exceeded";
         return false;
     }
-    timeline_.tracks.push_back({id, std::move(name), false, {length, {}}});
+    timeline_.tracks.push_back(
+        {id, std::move(name), false, MusicalPattern{length, {}, {}}});
     error.clear();
     return true;
 }
@@ -299,16 +363,14 @@ bool TimelineTransaction::add_note(PatternId pattern_id, TrackId track_id,
         error = "invalid note values";
         return false;
     }
-    pattern->events.push_back({id,
-                                     tick,
-                                     MusicalEventType::note,
-                                     pitch,
-                                     velocity,
-                                     duration,
-                                     0,
-                                     0,
-                                     0,
-                                     {}});
+    MusicalEvent event;
+    event.id = id;
+    event.tick = tick;
+    event.type = MusicalEventType::note;
+    event.pitch = pitch;
+    event.velocity = velocity;
+    event.duration = duration;
+    pattern->events.push_back(std::move(event));
     error.clear();
     return true;
 }
@@ -650,6 +712,76 @@ bool TimelineTransaction::set_pattern_track(PatternId pattern_id,
         found->tracks.push_back({track_id, std::move(pattern_value)});
     else
         target->pattern = std::move(pattern_value);
+    error.clear();
+    return true;
+}
+bool TimelineTransaction::set_pattern_timing(PatternId pattern_id,
+                                             TrackId track_id,
+                                             PatternTiming timing,
+                                             std::string &error) {
+    auto *pattern = find_edit_pattern(pattern_id, track_id);
+    if (!pattern) { error = "pattern or track does not exist"; return false; }
+    if (timing.input_strength > 100 || timing.swing_amount > 100 ||
+        timing_grid_is_triplet(timing.swing_grid)) {
+        error = "invalid pattern timing configuration";
+        return false;
+    }
+    pattern->timing = timing;
+    error.clear();
+    return true;
+}
+bool TimelineTransaction::set_event_quantization(PatternId pattern_id,
+                                                 TrackId track_id, EventId id,
+                                                 TimingGrid grid,
+                                                 std::uint8_t strength,
+                                                 std::string &error) {
+    auto *pattern = find_edit_pattern(pattern_id, track_id);
+    auto *event = pattern ? find_event(*pattern, id) : nullptr;
+    if (!event || event->type != MusicalEventType::note || strength > 100) {
+        error = !event ? "event does not exist"
+                : event->type != MusicalEventType::note
+                    ? "only musical note events support quantization"
+                    : "quantization strength exceeds 100 percent";
+        return false;
+    }
+    event->timing.grid = grid;
+    event->timing.strength = strength;
+    event->timing.quantized = true;
+    error.clear();
+    return true;
+}
+bool TimelineTransaction::restore_event_timing(PatternId pattern_id,
+                                               TrackId track_id, EventId id,
+                                               std::string &error) {
+    auto *pattern = find_edit_pattern(pattern_id, track_id);
+    auto *event = pattern ? find_event(*pattern, id) : nullptr;
+    if (!event || event->type != MusicalEventType::note) {
+        error = event ? "only musical note events have restorable timing"
+                      : "event does not exist";
+        return false;
+    }
+    event->timing.quantized = false;
+    event->timing.strength = 0;
+    event->timing.microtiming = 0;
+    error.clear();
+    return true;
+}
+bool TimelineTransaction::set_event_microtiming(PatternId pattern_id,
+                                                TrackId track_id, EventId id,
+                                                MusicalTick offset,
+                                                std::string &error) {
+    auto *pattern = find_edit_pattern(pattern_id, track_id);
+    auto *event = pattern ? find_event(*pattern, id) : nullptr;
+    if (!event || event->type != MusicalEventType::note || !pattern ||
+        offset <= -pattern->length ||
+        offset >= pattern->length) {
+        error = !event ? "event does not exist"
+                : event->type != MusicalEventType::note
+                    ? "only musical note events support microtiming"
+                    : "microtiming offset exceeds pattern bounds";
+        return false;
+    }
+    event->timing.microtiming = offset;
     error.clear();
     return true;
 }

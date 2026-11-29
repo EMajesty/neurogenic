@@ -81,6 +81,9 @@ export component PerformanceWindow inherits Window {
     in property <string> selected-condition: "--";
     in property <string> selected-ratchet: "--";
     in property <string> selected-timing: "--";
+    in property <string> quantization-grid: "1/16"; in property <string> swing-grid: "1/16";
+    in property <int> quantization-strength: 100; in property <int> swing-amount: 0;
+    in property <bool> input-quantization: false; in property <bool> timing-restore-available: false;
     in property <string> step-page-label: "Page 1/1";
     in property <string> step-lock-parameter: "Unavailable";
     in property <string> step-lock-value: "--";
@@ -257,6 +260,7 @@ export component PerformanceWindow inherits Window {
     callback arrangement-toggle(); callback arrangement-item-invoked(int);
     callback arrangement-manage(string);
     callback step-edit(string);
+    callback timing-action(string);
     callback step-page(int); callback playhead-follow-changed(bool);
     callback advanced-step-edit(string, int); callback condition-cycle();
     callback lock-parameter-cycle(int); callback lock-edit(string, int);
@@ -385,6 +389,9 @@ export component PerformanceWindow inherits Window {
             selected-pitch: root.selected-pitch; selected-probability: root.selected-probability;
             selected-condition: root.selected-condition; selected-ratchet: root.selected-ratchet;
             selected-timing: root.selected-timing; page-label: root.step-page-label;
+            quantization-grid: root.quantization-grid; swing-grid: root.swing-grid;
+            quantization-strength: root.quantization-strength; swing-amount: root.swing-amount;
+            input-quantization: root.input-quantization; timing-restore-available: root.timing-restore-available;
             lock-parameter: root.step-lock-parameter; lock-value: root.step-lock-value;
             lock-available: root.step-lock-available; playhead-follow: root.playhead-follow;
             can-page-previous: root.can-page-previous; can-page-next: root.can-page-next;
@@ -402,6 +409,7 @@ export component PerformanceWindow inherits Window {
             lock-edit(operation, direction) => { root.lock-edit(operation, direction); }
             track-item-selected(index) => { root.track-item-selected(index); } track-manage(operation) => { root.track-manage(operation); }
             pattern-manage(operation) => { root.pattern-manage(operation); }
+            timing-action(operation) => { root.timing-action(operation); }
             text-requested(operation, current) => { root.text-entry-requested(operation, current); }
         }
         if root.page-id == "sample": SamplePage {

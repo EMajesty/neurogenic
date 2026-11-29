@@ -1,5 +1,6 @@
 #include "neurogenic/timeline/arrangement.hpp"
 #include "neurogenic/timeline/performance_launching.hpp"
+#include "neurogenic/timeline/edit.hpp"
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include "neurogenic/instrument/instrument.hpp"
 #include <algorithm>
@@ -65,7 +66,10 @@ bool validate_arrangement(const Timeline &timeline, std::string &error,
         std::set<TrackId> tracks;
         for (const auto &pt : p.tracks) {
             if (!track(timeline, pt.track) || pt.pattern.length <= 0 ||
-                !tracks.insert(pt.track).second) {
+                !tracks.insert(pt.track).second ||
+                pt.pattern.timing.input_strength > 100 ||
+                pt.pattern.timing.swing_amount > 100 ||
+                timing_grid_is_triplet(pt.pattern.timing.swing_grid)) {
                 error = "pattern references an invalid or duplicate track";
                 return false;
             }
@@ -78,7 +82,9 @@ bool validate_arrangement(const Timeline &timeline, std::string &error,
                     !std::isfinite(event.trigger_probability) ||
                     event.trigger_probability < 0 ||
                     event.trigger_probability > 1 || !event.ratchet_count ||
-                    event.ratchet_count > 8) {
+                    event.ratchet_count > 8 || event.timing.strength > 100 ||
+                    event.timing.microtiming <= -pt.pattern.length ||
+                    event.timing.microtiming >= pt.pattern.length) {
                     error = "pattern contains an invalid event position";
                     return false;
                 }
@@ -294,8 +300,10 @@ bool materialize_arrangement(const Timeline &source, Timeline &result,
         error.clear();
         return true;
     }
-    for (auto &t : result.tracks)
+    for (auto &t : result.tracks) {
         t.pattern.events.clear();
+        t.pattern.timing = {};
+    }
     if (a.playback_mode == TimelinePlaybackMode::live_pattern) {
         if (a.chain_running && !a.chain_entries.empty()) {
             Timeline chained = source;
@@ -440,11 +448,16 @@ bool materialize_arrangement(const Timeline &source, Timeline &result,
                 if (origin >= clip_end || (!clip.loop && repetition != 0))
                     break;
                 for (const auto &source_event : pt.pattern.events) {
-                    const auto absolute = origin + source_event.tick;
+                    const auto absolute = origin +
+                        effective_event_tick(source_event, pt.pattern);
                     if (absolute < range_start || absolute >= clip_end ||
                         absolute >= range_end)
                         continue;
                     auto event = source_event;
+                    // Pattern-relative timing is materialized before placement;
+                    // the legacy playback compiler must not apply it again in
+                    // the song-relative output pattern.
+                    event.timing = {};
                     event.id = placed_id(clip.id, source_event.id, repetition);
                     if (source_event.target_event_id)
                         event.target_event_id = placed_id(

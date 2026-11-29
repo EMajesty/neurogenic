@@ -1,4 +1,5 @@
 #include "neurogenic/timeline/io.hpp"
+#include "neurogenic/timeline/edit.hpp"
 #include "neurogenic/timeline/playback.hpp"
 #include <algorithm>
 #include <cmath>
@@ -347,6 +348,49 @@ Timeline load_timeline(const std::filesystem::path &path) {
                 require_end(line);
                 find_pattern_track(timeline, pattern, track)
                     .pattern.events.push_back(std::move(event));
+            } else if (kind == "pattern_timing") {
+                if (version < 13)
+                    throw std::runtime_error("pattern timing requires timeline v13");
+                PatternId pattern{}; TrackId track{};
+                unsigned input_grid{}, swing_grid{}, input_strength{},
+                    swing_amount{}, enabled{};
+                if (!(line >> pattern >> track >> input_grid >> input_strength >>
+                      enabled >> swing_grid >> swing_amount) ||
+                    input_grid > static_cast<unsigned>(TimingGrid::thirty_second_triplet) ||
+                    swing_grid > static_cast<unsigned>(TimingGrid::thirty_second_triplet) ||
+                    input_strength > 100 || swing_amount > 100 || enabled > 1 ||
+                    timing_grid_is_triplet(static_cast<TimingGrid>(swing_grid)))
+                    throw std::runtime_error("invalid pattern timing");
+                auto &target = pattern ? find_pattern_track(timeline, pattern, track).pattern
+                                       : find_track(timeline, track).pattern;
+                target.timing = {static_cast<TimingGrid>(input_grid),
+                                 static_cast<TimingGrid>(swing_grid),
+                                 static_cast<std::uint8_t>(input_strength),
+                                 static_cast<std::uint8_t>(swing_amount),
+                                 enabled != 0};
+                require_end(line);
+            } else if (kind == "event_timing") {
+                if (version < 13)
+                    throw std::runtime_error("event timing requires timeline v13");
+                PatternId pattern{}; TrackId track{}; EventId event_id{};
+                unsigned grid{}, strength{}, enabled{}; MusicalTick micro{};
+                if (!(line >> pattern >> track >> event_id >> grid >> strength >>
+                      micro >> enabled) ||
+                    grid > static_cast<unsigned>(TimingGrid::thirty_second_triplet) ||
+                    strength > 100 || enabled > 1)
+                    throw std::runtime_error("invalid event timing");
+                auto &target = pattern ? find_pattern_track(timeline, pattern, track).pattern
+                                       : find_track(timeline, track).pattern;
+                const auto found = std::find_if(target.events.begin(), target.events.end(),
+                    [=](const auto &value) { return value.id == event_id; });
+                if (found == target.events.end())
+                    throw std::runtime_error("event timing references unknown event");
+                if (micro <= -target.length || micro >= target.length)
+                    throw std::runtime_error("event microtiming exceeds pattern bounds");
+                found->timing = {static_cast<TimingGrid>(grid),
+                                 static_cast<std::uint8_t>(strength), micro,
+                                 enabled != 0};
+                require_end(line);
             } else if (kind == "clip") {
                 ArrangementClip clip;
                 unsigned loop{}, enabled{};
@@ -746,7 +790,18 @@ void save_timeline(const Timeline &timeline,
                        << event.tick << ' ' << event.parameter_id << ' '
                        << event.value << '\n';
             }
+            output << "event_timing 0 " << track.id << ' ' << event.id << ' '
+                   << static_cast<unsigned>(event.timing.grid) << ' '
+                   << unsigned(event.timing.strength) << ' '
+                   << event.timing.microtiming << ' '
+                   << (event.timing.quantized ? 1 : 0) << '\n';
         }
+        output << "pattern_timing 0 " << track.id << ' '
+               << static_cast<unsigned>(track.pattern.timing.input_grid) << ' '
+               << unsigned(track.pattern.timing.input_strength) << ' '
+               << (track.pattern.timing.input_quantization ? 1 : 0) << ' '
+               << static_cast<unsigned>(track.pattern.timing.swing_grid) << ' '
+               << unsigned(track.pattern.timing.swing_amount) << '\n';
     }
     for (const auto &pattern : a.patterns) {
         output << "pattern " << pattern.id << ' ' << pattern.length << ' '
@@ -760,7 +815,7 @@ void save_timeline(const Timeline &timeline,
         for (const auto &track : pattern.tracks) {
             output << "pattern_track " << pattern.id << ' ' << track.track
                    << ' ' << track.pattern.length << '\n';
-            for (const auto &event : track.pattern.events)
+            for (const auto &event : track.pattern.events) {
                 output << "pattern_event " << pattern.id << ' ' << track.track
                        << ' ' << event.id << ' ' << event.tick << ' '
                        << static_cast<unsigned>(event.type) << ' '
@@ -772,6 +827,19 @@ void save_timeline(const Timeline &timeline,
                        << static_cast<unsigned>(event.trigger_condition) << ' '
                        << event.condition_n << ' ' << event.condition_m << ' '
                        << unsigned(event.ratchet_count) << '\n';
+                output << "event_timing " << pattern.id << ' ' << track.track
+                       << ' ' << event.id << ' '
+                       << static_cast<unsigned>(event.timing.grid) << ' '
+                       << unsigned(event.timing.strength) << ' '
+                       << event.timing.microtiming << ' '
+                       << (event.timing.quantized ? 1 : 0) << '\n';
+            }
+            output << "pattern_timing " << pattern.id << ' ' << track.track
+                   << ' ' << static_cast<unsigned>(track.pattern.timing.input_grid)
+                   << ' ' << unsigned(track.pattern.timing.input_strength) << ' '
+                   << (track.pattern.timing.input_quantization ? 1 : 0) << ' '
+                   << static_cast<unsigned>(track.pattern.timing.swing_grid) << ' '
+                   << unsigned(track.pattern.timing.swing_amount) << '\n';
         }
     }
     for (const auto &clip : a.clips)

@@ -341,6 +341,13 @@ void publish(const SlintUiState &state,
     window->set_recording_progress(state.recording.progress);
     window->set_recording_overflows(
         static_cast<int>(state.recording.overflow_count));
+    window->set_quantization_grid(text(state.sequencer.quantization_grid));
+    window->set_swing_grid(text(state.sequencer.swing_grid));
+    window->set_quantization_strength(state.sequencer.quantization_strength);
+    window->set_swing_amount(state.sequencer.swing_amount);
+    window->set_input_quantization(state.sequencer.input_quantization);
+    window->set_timing_restore_available(
+        state.sequencer.timing_restore_available);
     std::vector<LiveLoopItem> live_loops;
     live_loops.reserve(state.recording.loops.size());
     for (const auto &loop : state.recording.loops)
@@ -1114,6 +1121,10 @@ int run_slint_frontend(ApplicationService &application,
                 (void)adapter.set_recording_quantization(quantization.data());
                 publish(adapter.state(), window);
             });
+        window->on_timing_action([&](slint::SharedString operation) {
+            (void)adapter.timing_action(operation.data());
+            publish(adapter.state(), window);
+        });
         window->on_recording_loop_selected([&](int index) {
             if (index >= 0)
                 (void)adapter.select_live_loop(static_cast<std::size_t>(index));
@@ -1662,6 +1673,19 @@ int run_slint_frontend(ApplicationService &application,
                         "Page 2/2")
                         throw std::runtime_error("generated step paging did not publish");
                     window->invoke_advanced_step_edit("probability", -1);
+                    window->invoke_timing_action("toggle-input");
+                    if (!window->get_input_quantization())
+                        throw std::runtime_error(
+                            "generated timing callback did not publish input quantization");
+                    window->invoke_timing_action("input-grid-next");
+                    if (window->get_quantization_grid() != "1/32")
+                        throw std::runtime_error(
+                            "generated timing grid callback did not publish its value");
+                    window->invoke_timing_action("apply-track");
+                    window->invoke_timing_action("swing-up");
+                    if (window->get_swing_amount() != 5)
+                        throw std::runtime_error(
+                            "generated swing callback did not publish its value");
                     const auto encoder0 = window->get_encoders()
                         ? window->get_encoders()->row_data(0)
                         : std::optional<ContextItem>{};

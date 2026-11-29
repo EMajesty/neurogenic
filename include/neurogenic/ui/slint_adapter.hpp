@@ -153,7 +153,10 @@ struct SlintSequencerPageState {
         selected_velocity{"--"}, selected_duration{"--"}, selected_pitch{"--"},
         selected_probability{"--"}, selected_condition{"--"},
         selected_ratchet{"--"}, selected_timing{"--"}, page_label{"Page 1/1"},
-        lock_parameter{"Unavailable"}, lock_value{"--"};
+        lock_parameter{"Unavailable"}, lock_value{"--"},
+        quantization_grid{"1/16"}, swing_grid{"1/16"}, timing_scope{"selection"};
+    int quantization_strength{100}, swing_amount{};
+    bool input_quantization{}, timing_restore_available{};
     std::uint64_t step_page{}, step_page_count{1}, selected_pattern_id{},
         selected_clip_id{};
     std::string selected_clip_kind;
@@ -627,6 +630,7 @@ class SlintFrontendAdapter {
     [[nodiscard]] bool select_track_index(std::size_t index);
     [[nodiscard]] bool manage_track(std::string operation);
     [[nodiscard]] bool cycle_step_resolution();
+    [[nodiscard]] bool timing_action(std::string operation);
     [[nodiscard]] bool toggle_arrangement_view();
     [[nodiscard]] bool select_arrangement_clip(std::size_t index);
     [[nodiscard]] bool manage_arrangement(std::string operation);

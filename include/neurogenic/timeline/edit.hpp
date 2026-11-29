@@ -37,6 +37,16 @@ struct TimelineHistoryStatus {
     std::size_t undo_depth{}, redo_depth{}, capacity{};
 };
 enum class TimelineCommitPolicy : std::uint8_t { next_audio_callback };
+enum class QuantizationScope : std::uint8_t { selected_events, pattern_track, pattern };
+
+[[nodiscard]] MusicalTick timing_grid_ticks(TimingGrid) noexcept;
+[[nodiscard]] bool timing_grid_is_triplet(TimingGrid) noexcept;
+[[nodiscard]] MusicalTick quantized_tick(MusicalTick authored,
+                                         MusicalTick pattern_length,
+                                         TimingGrid grid,
+                                         std::uint8_t strength) noexcept;
+[[nodiscard]] MusicalTick effective_event_tick(const MusicalEvent &,
+                                               const MusicalPattern &) noexcept;
 
 class TimelineTransaction {
   public:
@@ -106,6 +116,13 @@ class TimelineTransaction {
     bool delete_pattern(PatternId, std::string &error);
     bool set_pattern_track(PatternId, TrackId, MusicalPattern,
                            std::string &error);
+    bool set_pattern_timing(PatternId, TrackId, PatternTiming,
+                            std::string &error);
+    bool set_event_quantization(PatternId, TrackId, EventId, TimingGrid,
+                                std::uint8_t strength, std::string &error);
+    bool restore_event_timing(PatternId, TrackId, EventId, std::string &error);
+    bool set_event_microtiming(PatternId, TrackId, EventId, MusicalTick,
+                               std::string &error);
     bool create_clip(ArrangementClip, std::string &error);
     bool update_clip(ArrangementClip, std::string &error);
     bool delete_clip(ClipId, std::string &error);

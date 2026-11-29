@@ -1,5 +1,9 @@
 # Reference Controller V2 interaction design
 
+Task 098G assigns QUANT to shared quantization interaction and SHIFT+QUANT to
+swing. Grid, strength, scope and enablement remain application state, with no
+new physical IDs and no dependency on optional encoder pushes.
+
 Task 098E binds REC MODE to audio/musical-event mode selection and routes REC
 through the shared recording authority. In musical-event mode REC captures the
 selected stable pattern and track, starts (including configured count-in), and

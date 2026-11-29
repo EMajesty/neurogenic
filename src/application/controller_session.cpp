@@ -506,6 +506,60 @@ bool ControllerSession::dispatch_legacy(const ControllerInput &input,
             steps *= mapping->fine_scale;
         else if (std::abs(input.value) >= 4)
             steps *= mapping->acceleration;
+        if (target.role == "timing-control") {
+            const auto property = target.arguments.find("property");
+            if (property == target.arguments.end() ||
+                !std::holds_alternative<std::string>(property->second)) {
+                error = "timing context binding is invalid";
+                return false;
+            }
+            const auto &name = std::get<std::string>(property->second);
+            const auto pattern = static_cast<std::int64_t>(snapshot.selected_pattern);
+            const auto track = static_cast<std::int64_t>(snapshot.selected_track);
+            if (name == "microtiming") {
+                if (!snapshot.selected_event) { error.clear(); return true; }
+                return submit({"timing.microtiming-set.v1",
+                    {{"pattern_id", pattern}, {"track_id", track},
+                     {"event_id", static_cast<std::int64_t>(
+                         snapshot.selected_event->event_id)},
+                     {"offset", static_cast<std::int64_t>(std::clamp<MusicalTick>(
+                         snapshot.musical_timing.selected_microtiming +
+                             (steps < 0 ? -1 : 1),
+                         -snapshot.step_ticks + 1, snapshot.step_ticks - 1))}},
+                    state_.session_id, input.sequence}, error);
+            }
+            ApplicationCommand command{"timing.configure.v1",
+                {{"pattern_id", pattern}, {"track_id", track}},
+                state_.session_id, input.sequence};
+            if (name == "input-enable")
+                command.arguments["input_enabled"] =
+                    !snapshot.musical_timing.input_quantization;
+            else if (name == "input-strength")
+                command.arguments["input_strength"] = static_cast<std::int64_t>(
+                    std::clamp<int>(snapshot.musical_timing.input_strength +
+                                        (steps < 0 ? -5 : 5), 0, 100));
+            else if (name == "swing-amount")
+                command.arguments["swing_amount"] = static_cast<std::int64_t>(
+                    std::clamp<int>(snapshot.musical_timing.swing_amount +
+                                        (steps < 0 ? -5 : 5), 0, 100));
+            else {
+                static constexpr std::array<std::string_view, 6> grids{
+                    "1/8", "1/16", "1/32", "1/8T", "1/16T", "1/32T"};
+                const auto current = name == "input-grid"
+                    ? snapshot.musical_timing.input_grid
+                    : snapshot.musical_timing.swing_grid;
+                const auto limit = name == "input-grid" ? grids.size() : 3U;
+                auto found = std::find(grids.begin(), grids.begin() + limit, current);
+                auto index = found == grids.begin() + limit ? std::size_t{}
+                    : static_cast<std::size_t>(found - grids.begin());
+                index = steps < 0 ? (index + limit - 1) % limit
+                                  : (index + 1) % limit;
+                command.arguments[name == "input-grid" ? "input_grid"
+                                                        : "swing_grid"] =
+                    std::string(grids[index]);
+            }
+            return submit(std::move(command), error);
+        }
         if (target.role == "step-property") {
             const auto property = target.arguments.find("property");
             if (property == target.arguments.end() ||

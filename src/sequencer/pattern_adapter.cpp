@@ -8,8 +8,11 @@ Timeline adapt_step_pattern(const Pattern& pattern,TrackId track_id,MusicalTick 
   track.pattern.length=static_cast<MusicalTick>(pattern.steps.size())*step_length;
   for(std::size_t i=0;i<pattern.steps.size();++i){
     const auto& step=pattern.steps[i];if(!step.enabled)continue;
-    track.pattern.events.push_back({static_cast<EventId>(i+1),static_cast<MusicalTick>(i)*step_length,
-      MusicalEventType::note,step.note,step.velocity,step_length,0,0,0,{}});
+    MusicalEvent event;
+    event.id=static_cast<EventId>(i+1);event.tick=static_cast<MusicalTick>(i)*step_length;
+    event.type=MusicalEventType::note;event.pitch=step.note;
+    event.velocity=step.velocity;event.duration=step_length;
+    track.pattern.events.push_back(std::move(event));
   }
   timeline.tracks.push_back(std::move(track));return timeline;
 }

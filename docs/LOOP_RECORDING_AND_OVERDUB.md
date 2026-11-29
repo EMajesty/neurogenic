@@ -113,3 +113,11 @@ simultaneous multi-destination musical capture are not implemented. Audio
 capture and audio live-loop overdub retain their distinct content and history
 semantics. Physical controller, MIDI hardware, display, and listening evidence
 remain NOT RUN.
+## Timing integration
+
+Task 098G attaches input-quantization metadata while each bounded event batch
+is published. The accepted live timestamp remains authored data, monitoring is
+not delayed, and ordinary next-pass prepared playback derives quantization,
+swing and manual microtiming exactly once. The recording session baseline and
+single history entry therefore include both authored and effective timing
+metadata.

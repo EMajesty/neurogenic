@@ -1,5 +1,9 @@
 # Reference Controller V2 acceptance ledger
 
+Task 098G: QUANT and SHIFT+QUANT now enter shared quantization/swing workflows;
+generated Slint callbacks and semantic timing commits share stable application
+ownership. Physical controller validation remains NOT RUN.
+
 | 098D typed clipboard | Application/Timeline transaction + COPY gestures | `neurogenic_musical_clipboard_tests`, Slint adapter/generated suites | Software PASS; physical NOT RUN |
 
 Task 098E supplies authoritative live sequencer-event recording for accepted

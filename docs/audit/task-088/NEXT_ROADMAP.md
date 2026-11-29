@@ -1,19 +1,42 @@
 # Next development roadmap
 
-## Current handoff — 2026-11-28
+## Current handoff — 2026-11-29
 
-Application implementation baseline: HW-006B `c163f6ea27a3bfbc6a15e19645a20305749f8688`.
+Application implementation baseline: Task 098G (this revision).
 Controller specification baseline: [HW-006A](https://github.com/EMajesty/neurogenic-control/commit/cc0cbc42a7b775a9de6964e2545192876437483b).
+
+Task 098G is implemented. Task 099 remains focused on temporary performance
+checkpoints: bounded transient-state capture, explicit restore, stable target
+validation and deterministic musical acceptance without a second history or
+project authority.
+
+The musical capability sequence is now completed 098D typed clipboard,
+completed 098E authoritative live event recording, completed 098F contextual
+loop/recording/overdub, 098G quantization and swing, 099 temporary performance
+checkpoints, 100 consolidated audit, and
+101+ creative DSP/granular expansion. Controller PCB firmware remains a separate
+hardware workstream.
+
+Task 098C completes bounded live straight/triplet ownership and transactional
+live erase. Persistent repeat-event recording is implemented through the
+bounded Task 098E authority. Task 098F completes contextual recording through
+the same timeline transactions and unified history. Task 098G completes the
+descriptor-driven timing model: input and post-recording quantization,
+straight/triplet grids, strength, retained authored timing, selection/pattern/
+track scopes, straight-grid swing, manual microtiming, QUANT/SWING controls,
+Undo/Redo, and deterministic scheduler/PCM acceptance.
+A separate controller hardware/protocol task owns optional encoder push inputs
+and encoder illumination negotiation.
 
 | Workstream | Next task | Dependency |
 |---|---|---|
-| Application | 098G — quantization and swing | 098F complete in software |
+| Application | 099 — temporary performance checkpoints | 098G complete in software |
 | Controller firmware | HW-006C — adopt normative protocol 1.4 | HW-006B complete in software |
 | Controller integration | HW-007 — production USB endpoint | HW-006C |
 | Physical acceptance | HW-008 / OS-002 | Assembled hardware |
 | Instrument integration | HW-009 | Physical acceptance and USB integration |
 
-098G and HW-006C may proceed independently in their respective repositories.
+099 and HW-006C may proceed independently in their respective repositories.
 Do not run competing implementation sessions on the same branch.
 
 ### Completed software milestones and evidence
@@ -24,22 +47,22 @@ Do not run competing implementation sessions on the same branch.
 - 098F: continuous overdub with ordinary next-pass PCM playback, REC stop
   without stopping transport, range-scoped confirmed replacement, grouped
   Undo/Redo and cancellation rollback. See [validation](TASK_098F_VALIDATION.md).
+- 098G: non-destructive input/post-recording quantization, straight/triplet
+  grids, straight-grid swing, manual microtiming, unified history and exact
+  scheduler/PCM evidence. See [validation](TASK_098G_VALIDATION.md).
 - HW-006B: normative negotiated protocol 1.4 host support with exact 1.3
   fallback, independently negotiated optional pushes and encoder RGB.
   See [validation](../../HW_006B_VALIDATION.md) and
   [firmware contract](../../HW_006C_FIRMWARE_CONTRACT.md).
 
-### Next application task: 098G
+### Next application task: 099
 
-Inventory existing integer PPQN grids, microtiming, timeline transforms and
-scheduler swing before implementing one descriptor-driven quantization model.
-Cover input and post-recording quantization, straight/triplet grids, strength,
-retained original timing, selection/pattern/track scope, swing grid/amount,
-QUANT/SWING shared focus, atomic timeline transactions and unified history.
-Require deterministic event-position and scheduler/PCM evidence, Undo/Redo,
-save/reopen and fresh-engine playback. Avoid irreversible default quantization.
+Implement bounded temporary performance checkpoints through existing project,
+performance and history authorities: explicit capture and restore, stable target
+validation, safe invalidation, and deterministic musical-output acceptance.
+Do not introduce a second project snapshot or history authority.
 
-Then: 099 temporary performance checkpoints; 100 consolidated acceptance audit;
+Then: 100 consolidated acceptance audit;
 101+ creative DSP/granular expansion.
 
 ### Next controller task: HW-006C

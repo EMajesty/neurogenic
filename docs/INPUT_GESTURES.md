@@ -1,5 +1,9 @@
 # Input gesture ownership
 
+QUANT opens shared quantization configuration. SHIFT+QUANT opens swing
+configuration. Neither gesture mutates events until an explicit semantic
+operation is committed; BACK retains shared cancellation and focus restoration.
+
 Task 098F binds LOOP, SHIFT+LOOP/RANGE, REC, SHIFT+REC/OVERDUB,
 REC MODE, and SHIFT+REC MODE/SOURCE through the existing shift/chord arbiter.
 Consumed modifier chords do not emit their ordinary action on release. Stable

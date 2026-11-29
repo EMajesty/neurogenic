@@ -64,6 +64,20 @@ enum class TriggerCondition : std::uint8_t {
     fill_active,
     fill_inactive
 };
+enum class TimingGrid : std::uint8_t {
+    eighth,
+    sixteenth,
+    thirty_second,
+    eighth_triplet,
+    sixteenth_triplet,
+    thirty_second_triplet
+};
+struct EventTiming {
+    TimingGrid grid{TimingGrid::sixteenth};
+    std::uint8_t strength{};
+    MusicalTick microtiming{};
+    bool quantized{};
+};
 struct MusicalEvent {
     EventId id{};
     MusicalTick tick{};
@@ -79,10 +93,18 @@ struct MusicalEvent {
     TriggerCondition trigger_condition{TriggerCondition::always};
     std::uint16_t condition_n{1}, condition_m{1};
     std::uint8_t ratchet_count{1};
+    EventTiming timing;
+};
+struct PatternTiming {
+    TimingGrid input_grid{TimingGrid::sixteenth};
+    TimingGrid swing_grid{TimingGrid::sixteenth};
+    std::uint8_t input_strength{100}, swing_amount{};
+    bool input_quantization{};
 };
 struct MusicalPattern {
     MusicalTick length{ticks_per_quarter * 4};
     std::vector<MusicalEvent> events;
+    PatternTiming timing;
 };
 struct Track {
     TrackId id{};

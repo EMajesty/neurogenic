@@ -302,10 +302,14 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
     // "sequencer:advanced"). Base-page fallback keeps profiles compatible
     // while allowing future panel layouts to select richer banks.
     const auto separator = context.find(':');
-    const auto explicit_bank = separator != std::string_view::npos;
     const auto page = context.substr(0, separator);
-    const auto bank = separator == std::string_view::npos
-        ? std::string_view("primary") : context.substr(separator + 1);
+    const auto timing_subview = page == "sequencer" &&
+        (state.interaction.subview == "quantization" ||
+         state.interaction.subview == "swing");
+    const auto explicit_bank = separator != std::string_view::npos || timing_subview;
+    const auto bank = timing_subview ? std::string_view(state.interaction.subview)
+        : separator == std::string_view::npos
+            ? std::string_view("primary") : context.substr(separator + 1);
     for (auto &control : result) control.bank_id = std::string(bank);
     if (page == "performance") {
         const auto selected = std::find_if(
@@ -482,6 +486,35 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
                         "synth.gain", "synth.pitch"});
         if (!result[0].active)
             set_descriptor_page({"instrument.", "voice.", "synth."});
+    }
+    else if (page == "sequencer" && timing_subview) {
+        const auto assign_timing = [&](std::size_t index, std::string label,
+                                       std::string value, std::string field) {
+            auto &control = result[index];
+            control.label = std::move(label);
+            control.value = std::move(value);
+            control.role = "timing-control";
+            control.active = state.selected_track != 0;
+            control.arguments = {{"property", std::move(field)}};
+        };
+        if (bank == "quantization") {
+            assign_timing(0, "GRID", state.musical_timing.input_grid, "input-grid");
+            assign_timing(1, "STRENGTH",
+                std::to_string(state.musical_timing.input_strength) + "%",
+                "input-strength");
+            assign_timing(2, "INPUT",
+                state.musical_timing.input_quantization ? "On" : "Off",
+                "input-enable");
+            assign_timing(3, "MICRO",
+                std::to_string(state.musical_timing.selected_microtiming),
+                "microtiming");
+        } else {
+            assign_timing(0, "SWING GRID", state.musical_timing.swing_grid,
+                          "swing-grid");
+            assign_timing(1, "SWING",
+                std::to_string(state.musical_timing.swing_amount) + "%",
+                "swing-amount");
+        }
     }
     else if (page == "sequencer" && explicit_bank) {
         static constexpr std::array<std::string_view, 7> properties{

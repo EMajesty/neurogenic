@@ -86,9 +86,24 @@ int main() try {
     std::array<float, 257> left{}, right{};
     engine.process(left, right);
 
+    // Input quantization retains the accepted performance timestamp and only
+    // derives the later ordinary-playback position during prepared publication.
+    auto timing = timeline.edit();
+    std::string error;
+    auto input_timing = pattern(timing.timeline(), 10, 1).timing;
+    input_timing.input_quantization = true;
+    input_timing.input_grid = TimingGrid::sixteenth;
+    input_timing.input_strength = 100;
+    require(timing.set_pattern_timing(10, 1, input_timing, error), error);
+    require(timeline.commit(std::move(timing),
+                            TimelineCommitPolicy::next_audio_callback, error),
+            error);
+    engine.process(left, right);
+
     // Accepted sample-pad input is captured at the production audio dispatch
     // point, while selection-only or modal gestures never reach this path.
     arm_and_start(application, 10, 1);
+    for (int i = 0; i < 10; ++i) engine.process(left, right);
     run(application, "pad.trigger.v1",
         {{"pad", std::int64_t{0}}, {"velocity", 0.61}});
     engine.process(left, right);
@@ -100,6 +115,10 @@ int main() try {
                 std::abs(sample_pattern.events[0].velocity - 0.61F) < 0.001F &&
                 sample_pattern.events[0].duration > 0,
             "sample performance was not recorded faithfully");
+    require(sample_pattern.events[0].timing.quantized &&
+                sample_pattern.events[0].tick !=
+                    effective_event_tick(sample_pattern.events[0], sample_pattern),
+            "input quantization did not retain authored and derived timing");
     require(pattern(snapshot.timeline, 20, 1).events.empty(),
             "recording mutated an unrelated reusable pattern");
 
@@ -155,7 +174,6 @@ int main() try {
     // Scheduler-generated repeat events use the same capture queue exactly
     // once per audible repeat, including the established half-division gate.
     auto clear = timeline.edit();
-    std::string error;
     require(clear.set_pattern_track(10, 1, empty, error),
             "could not clear repeat destination");
     require(timeline.commit(std::move(clear),

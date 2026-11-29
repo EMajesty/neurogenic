@@ -1,5 +1,9 @@
 # Slint UI foundation
 
+The generated Sequencer component exposes authoritative input quantization,
+grid, strength, swing and selected-event microtiming with apply, restore and
+reset callbacks. They invoke the same semantic operations as the controller.
+
 The recording projection includes event source and policy, loop/range, current
 pass, and pending/published counts. During capture the adapter services the
 bounded application-side drain before publishing state; timeline preparation

@@ -1,5 +1,10 @@
 # Architecture
 
+Task 098G timing authority is documented in
+`QUANTIZATION_SWING_AND_MICROTIMING.md`. Authored ticks plus bounded event and
+pattern timing metadata are transformed once during immutable timeline
+preparation; callbacks receive only prepared effective positions.
+
 Live musical recording uses the existing audio dispatch point as a timestamped
 producer and `ApplicationService`/`TimelineService` as the sole mutation and
 history authority. The callback writes only to a bounded SPSC queue; the

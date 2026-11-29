@@ -1,5 +1,10 @@
 # Test and validation audit
 
+Task 098G adds `neurogenic_timing_workflow_tests` for exact quantization math,
+non-cumulative timing, swing/microtiming order, history, persistence, prepared
+scheduler dispatch and PCM onset. Generated-component and controller suites
+retain timing interaction as regression coverage.
+
 Task 098F adds `neurogenic_loop_recording_overdub_tests`: actual coordinator,
 application, timeline, engine, prepared-scheduler next-pass PCM, transport-
 continuing REC stop, session Undo/Redo, scoped replace, rollback, profile

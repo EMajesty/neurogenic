@@ -32,6 +32,14 @@ and tested in software; physical appliance and controller validation is pending.
 | Integration | MIDI input/output and clock, configurable controller profiles, negotiated USB controller protocol, typed application discovery and optional Lua scripting |
 | Projects | Versioned project directories, presets, immutable sample assets, dependency relinking and shared edit history |
 
+See [metronome/count-in behavior](docs/METRONOME_AND_COUNT_IN.md) and the
+[shared functional visual language](docs/VISUAL_LANGUAGE.md).
+Track isolation, recording ownership and emergency silence are documented in
+[Track solo and arm](docs/TRACK_SOLO_AND_ARM.md) and
+[Unified panic](docs/PANIC.md).
+Non-destructive recording/edit timing, swing and microtiming are documented in
+[Quantization, swing and microtiming](docs/QUANTIZATION_SWING_AND_MICROTIMING.md).
+
 ## Build your own instrument
 
 The engine and application services are independent of the presentation layer.

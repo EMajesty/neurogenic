@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 using namespace neurogenic;
@@ -259,9 +260,16 @@ int main() try {
     std::string legacy_text((std::istreambuf_iterator<char>(legacy_input)), {});
     legacy_input.close();
     constexpr std::string_view legacy_header{"NEUROGENIC_TIMELINE "};
-    const auto header = legacy_text.find("NEUROGENIC_TIMELINE 12");
+    const auto header = legacy_text.find("NEUROGENIC_TIMELINE 13");
     require(header == 0, "unexpected timeline persistence header");
     legacy_text.replace(legacy_header.size(), 2, "11");
+    std::istringstream current_lines(legacy_text);
+    std::ostringstream legacy_lines;
+    for (std::string line; std::getline(current_lines, line);)
+        if (!line.starts_with("pattern_timing ") &&
+            !line.starts_with("event_timing "))
+            legacy_lines << line << '\n';
+    legacy_text = legacy_lines.str();
     std::ofstream legacy_output(legacy_path, std::ios::trunc);
     legacy_output << legacy_text;
     legacy_output.close();

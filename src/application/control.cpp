@@ -108,6 +108,20 @@ std::string_view trigger_condition_name(TriggerCondition value) {
         "not-fill"};
     return names[static_cast<std::size_t>(value)];
 }
+std::optional<TimingGrid> parse_timing_grid(std::string_view value) {
+    if (value == "1/8") return TimingGrid::eighth;
+    if (value == "1/16") return TimingGrid::sixteenth;
+    if (value == "1/32") return TimingGrid::thirty_second;
+    if (value == "1/8T") return TimingGrid::eighth_triplet;
+    if (value == "1/16T") return TimingGrid::sixteenth_triplet;
+    if (value == "1/32T") return TimingGrid::thirty_second_triplet;
+    return std::nullopt;
+}
+std::string_view timing_grid_name(TimingGrid value) {
+    static constexpr std::string_view names[]{"1/8", "1/16", "1/32",
+                                               "1/8T", "1/16T", "1/32T"};
+    return names[static_cast<std::size_t>(value)];
+}
 const MusicalPattern *edit_pattern(const Timeline &timeline,
                                    PatternId pattern_id, TrackId track_id) {
     if (pattern_id == 0) {
@@ -688,6 +702,33 @@ ActionRegistry::ActionRegistry() {
                {{"count", ValueType::integer}}));
     add(action("step.trigger-reset.v1", "Reset trigger properties",
                "Sequencer"));
+    add(action("timing.quantization-open.v1", "Open quantization", "Timing"));
+    add(action("timing.swing-open.v1", "Open swing", "Timing"));
+    add(action("timing.configure.v1", "Configure musical timing", "Timing",
+               {{"pattern_id", ValueType::integer},
+                {"track_id", ValueType::integer},
+                {"input_enabled", ValueType::boolean, false},
+                {"input_grid", ValueType::text, false},
+                {"input_strength", ValueType::integer, false},
+                {"swing_grid", ValueType::text, false},
+                {"swing_amount", ValueType::integer, false}}));
+    add(action("timing.quantize.v1", "Apply non-destructive quantization",
+               "Timing", {{"pattern_id", ValueType::integer},
+                            {"track_id", ValueType::integer, false},
+                            {"event_id", ValueType::integer, false},
+                            {"scope", ValueType::text},
+                            {"grid", ValueType::text},
+                            {"strength", ValueType::integer}}));
+    add(action("timing.restore.v1", "Restore original timing", "Timing",
+               {{"pattern_id", ValueType::integer},
+                {"track_id", ValueType::integer, false},
+                {"event_id", ValueType::integer, false},
+                {"scope", ValueType::text}}));
+    add(action("timing.microtiming-set.v1", "Set manual microtiming", "Timing",
+               {{"pattern_id", ValueType::integer},
+                {"track_id", ValueType::integer},
+                {"event_id", ValueType::integer},
+                {"offset", ValueType::integer}}));
     add(action("performance.fill-set.v1", "Set momentary Fill", "Performance",
                {{"active", ValueType::boolean}}));
     add(action("performance.fill-latch.v1", "Toggle latched Fill",
@@ -2062,6 +2103,11 @@ bool ApplicationService::publish_live_event_batch_locked(std::string &error) {
             engine_.end_live_event_capture();
             return false;
         }
+        if (pattern->timing.input_quantization) {
+            event.timing.quantized = true;
+            event.timing.grid = pattern->timing.input_grid;
+            event.timing.strength = pattern->timing.input_strength;
+        }
         const auto duplicate = std::any_of(pattern->events.begin(),
             pattern->events.end(), [&](const auto &existing) {
                 return existing.type == MusicalEventType::note &&
@@ -2188,6 +2234,7 @@ CommandResult ApplicationService::execute_with_history(
          command.action_id != "macro.scene-recall.v1");
     const auto timeline_edit =
         command.action_id.rfind("step.", 0) == 0 ||
+        command.action_id.rfind("timing.", 0) == 0 ||
         (command.action_id.rfind("track.", 0) == 0 &&
          command.action_id.rfind("track.solo", 0) != 0 &&
          command.action_id.rfind("track.record-arm", 0) != 0) ||
@@ -8199,6 +8246,120 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 if (error.empty())
                     changed_locked();
             }
+        } else if (command.action_id == "timing.quantization-open.v1" ||
+                   command.action_id == "timing.swing-open.v1") {
+            state_.interaction.destination = "sequencer";
+            state_.interaction.subview = command.action_id ==
+                    "timing.swing-open.v1" ? "swing" : "quantization";
+            state_.interaction.focus_identity = command.action_id ==
+                    "timing.swing-open.v1" ? "swing-amount" : "quantization-grid";
+            state_.focused_element = state_.interaction.focus_identity;
+            ++state_.interaction.revision;
+            changed_locked();
+        } else if (command.action_id == "timing.configure.v1" ||
+                   command.action_id == "timing.quantize.v1" ||
+                   command.action_id == "timing.restore.v1" ||
+                   command.action_id == "timing.microtiming-set.v1") {
+            if (live_event_recording_ || live_erase_)
+                error = "timing edits are unavailable during recording or live erase";
+            else {
+                const auto pattern_id = static_cast<PatternId>(
+                    *argument<std::int64_t>(command, "pattern_id"));
+                const auto track_arg = argument<std::int64_t>(command, "track_id");
+                const auto track_id = track_arg ? static_cast<TrackId>(*track_arg) : 0;
+                auto transaction = timeline_.edit();
+                if (command.action_id == "timing.configure.v1") {
+                    auto *pattern = transaction.find_edit_pattern(pattern_id, track_id);
+                    if (!pattern)
+                        error = "stable timing destination is unavailable";
+                    else {
+                        auto timing = pattern->timing;
+                        if (const auto value = argument<bool>(command, "input_enabled"))
+                            timing.input_quantization = *value;
+                        if (const auto value = argument<std::string>(command, "input_grid")) {
+                            const auto grid = parse_timing_grid(*value);
+                            if (!grid) error = "unknown input quantization grid";
+                            else timing.input_grid = *grid;
+                        }
+                        if (const auto value = argument<std::int64_t>(command, "input_strength")) {
+                            if (*value < 0 || *value > 100)
+                                error = "input quantization strength must be 0..100";
+                            else timing.input_strength = static_cast<std::uint8_t>(*value);
+                        }
+                        if (const auto value = argument<std::string>(command, "swing_grid")) {
+                            const auto grid = parse_timing_grid(*value);
+                            if (!grid || timing_grid_is_triplet(*grid))
+                                error = "swing requires a straight timing grid";
+                            else timing.swing_grid = *grid;
+                        }
+                        if (const auto value = argument<std::int64_t>(command, "swing_amount")) {
+                            if (*value < 0 || *value > 100)
+                                error = "swing amount must be 0..100";
+                            else timing.swing_amount = static_cast<std::uint8_t>(*value);
+                        }
+                        if (error.empty())
+                            (void)transaction.set_pattern_timing(
+                                pattern_id, track_id, timing, error);
+                    }
+                } else if (command.action_id == "timing.microtiming-set.v1") {
+                    (void)transaction.set_event_microtiming(
+                        pattern_id, track_id,
+                        static_cast<EventId>(*argument<std::int64_t>(command, "event_id")),
+                        static_cast<MusicalTick>(*argument<std::int64_t>(command, "offset")),
+                        error);
+                } else {
+                    const auto scope = *argument<std::string>(command, "scope");
+                    const auto event_arg = argument<std::int64_t>(command, "event_id");
+                    std::optional<TimingGrid> grid;
+                    std::uint8_t strength{};
+                    if (command.action_id == "timing.quantize.v1") {
+                        grid = parse_timing_grid(*argument<std::string>(command, "grid"));
+                        const auto amount = *argument<std::int64_t>(command, "strength");
+                        if (!grid) error = "unknown quantization grid";
+                        else if (amount < 0 || amount > 100)
+                            error = "quantization strength must be 0..100";
+                        else strength = static_cast<std::uint8_t>(amount);
+                    }
+                    std::vector<std::pair<TrackId, EventId>> targets;
+                    const auto add_pattern = [&](TrackId id, MusicalPattern *pattern) {
+                        if (!pattern) return;
+                        for (const auto &event : pattern->events)
+                            if (event.type == MusicalEventType::note)
+                                targets.emplace_back(id, event.id);
+                    };
+                    if (error.empty() && scope == "selection") {
+                        if (!track_id || !event_arg) error = "selection scope requires stable track and event";
+                        else targets.emplace_back(track_id, static_cast<EventId>(*event_arg));
+                    } else if (error.empty() && scope == "track") {
+                        add_pattern(track_id, transaction.find_edit_pattern(pattern_id, track_id));
+                    } else if (error.empty() && scope == "pattern" && pattern_id != 0) {
+                        const auto found = std::find_if(
+                            transaction.timeline().arrangement.patterns.begin(),
+                            transaction.timeline().arrangement.patterns.end(),
+                            [=](const auto &value) { return value.id == pattern_id; });
+                        if (found == transaction.timeline().arrangement.patterns.end())
+                            error = "stable pattern is unavailable";
+                        else for (auto &item : found->tracks)
+                            add_pattern(item.track, &item.pattern);
+                    } else if (error.empty() && scope != "selection" && scope != "track")
+                        error = "unknown or unsupported quantization scope";
+                    if (error.empty() && targets.empty())
+                        error = "timing scope contains no events";
+                    for (const auto &[target_track, event] : targets) {
+                        if (!error.empty()) break;
+                        if (grid)
+                            (void)transaction.set_event_quantization(
+                                pattern_id, target_track, event, *grid, strength, error);
+                        else
+                            (void)transaction.restore_event_timing(
+                                pattern_id, target_track, event, error);
+                    }
+                }
+                if (error.empty() && timeline_.commit(
+                        std::move(transaction),
+                        TimelineCommitPolicy::next_audio_callback, error))
+                    changed_locked();
+            }
         } else if (command.action_id == "step.probability-set.v1" ||
                    command.action_id == "step.condition-set.v1" ||
                    command.action_id == "step.ratchet-set.v1" ||
@@ -8441,7 +8602,8 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 if (!event)
                     error = "selected note event no longer exists";
                 else {
-                    auto tick = event->tick;
+                    const auto tick = event->tick;
+                    auto microtiming = event->timing.microtiming;
                     auto pitch = event->pitch;
                     auto velocity = event->velocity;
                     auto duration = event->duration;
@@ -8477,7 +8639,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                             error = "timing offset must remain within one step "
                                     "and the pattern";
                         else
-                            tick = base + value;
+                            microtiming = value;
                     } else {
                         const auto &property =
                             *argument<std::string>(command, "property");
@@ -8490,14 +8652,17 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                         ? track_targets_[track->id]
                                         : 36;
                         else if (property == "timing")
-                            tick = base;
+                            microtiming = 0;
                         else
                             error = "unknown step property";
                     }
                     if (error.empty() && transaction.modify_note(
                                              state_.selected_pattern,
                                              track->id, event->id, tick, pitch,
-                                             velocity, duration, error)) {
+                                             velocity, duration, error) &&
+                        transaction.set_event_microtiming(
+                            state_.selected_pattern, track->id, event->id,
+                            microtiming, error)) {
                         if (edit_group_) {
                             edit_group_ = std::move(transaction);
                             changed_locked();
@@ -9020,9 +9185,9 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                 std::clamp<int>(event.ratchet_count + direction,
                                                 1, 8));
                         else if (*property == "microtiming") {
-                            const auto offset = event.tick - tick;
-                            event.tick = tick + std::clamp<MusicalTick>(
-                                offset + static_cast<MusicalTick>(delta),
+                            event.timing.microtiming = std::clamp<MusicalTick>(
+                                event.timing.microtiming +
+                                    static_cast<MusicalTick>(delta),
                                 -state_.step_ticks + 1, state_.step_ticks - 1);
                         }
                         else
@@ -12076,6 +12241,19 @@ void ApplicationService::synchronize_locked() const {
         [&](const Track &value) { return value.id == state_.selected_track; });
     const auto *selected_pattern = edit_pattern(
         timeline.timeline, state_.selected_pattern, state_.selected_track);
+    state_.musical_timing = {};
+    if (selected_pattern) {
+        state_.musical_timing.input_grid =
+            timing_grid_name(selected_pattern->timing.input_grid);
+        state_.musical_timing.swing_grid =
+            timing_grid_name(selected_pattern->timing.swing_grid);
+        state_.musical_timing.input_strength =
+            selected_pattern->timing.input_strength;
+        state_.musical_timing.swing_amount =
+            selected_pattern->timing.swing_amount;
+        state_.musical_timing.input_quantization =
+            selected_pattern->timing.input_quantization;
+    }
     if (selected_track != timeline.timeline.tracks.end()) {
         const auto lock_tick = state_.selected_step * state_.step_ticks;
         if (selected_pattern)
@@ -12117,7 +12295,7 @@ void ApplicationService::synchronize_locked() const {
                                        selected->id,
                                        state_.selected_step,
                                        selected->tick,
-                                       selected->tick - base,
+                                       selected->timing.microtiming,
                                        selected->pitch,
                                        selected->velocity,
                                        selected->duration,
@@ -12128,6 +12306,13 @@ void ApplicationService::synchronize_locked() const {
                                        selected->condition_n,
                                        selected->condition_m,
                                        selected->ratchet_count};
+                state_.musical_timing.selected_quantized =
+                    selected->timing.quantized;
+                state_.musical_timing.restore_available =
+                    selected->timing.quantized ||
+                    selected->timing.microtiming != 0;
+                state_.musical_timing.selected_microtiming =
+                    selected->timing.microtiming;
             } else
                 selected_event_id_.reset();
         }
