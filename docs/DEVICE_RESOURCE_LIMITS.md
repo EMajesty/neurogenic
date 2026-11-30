@@ -1,0 +1,20 @@
+# Device resource limits
+
+SDK 0.1 admission is bounded:
+
+- 32 authored instances per graph (raised from 16 because eight instruments
+  with two effects each require 24);
+- four prepared graph slots;
+- 256 events per callback block;
+- 512 parameters, 32 assets and 64 KiB opaque state per instance;
+- 128 device types and 256 aliases;
+- 32 retained immutable assets per prepared asset table.
+
+The 32-instance ceiling bounds callback traversal; it is not an arbitrary graph
+promise. Notes/releases share the event buffer with parameters. Overflow is
+diagnosed, not silently reinterpreted. Segmented, priority-preserving admission
+is required before increasing event capacity.
+
+Delay storage, voices and PCM are prepared outside the callback. Active and
+pending graphs may coexist. Future granular devices need explicit grain, voice
+and asset budgets and cannot assume unbounded PCM retention.

@@ -1,5 +1,8 @@
 # Unified device parameters
 
+SDK descriptors use this validator, mapping, formatting and page resolver.
+Descriptor capabilities automatically feed generic presentation and discovery.
+
 Task 101C2 makes page identity independent of display labels through stable
 `group_id`/`page_id` metadata. Discrete parameters move in declared integral
 steps, and non-finite values are rejected at the application boundary. The same

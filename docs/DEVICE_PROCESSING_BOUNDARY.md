@@ -1,5 +1,8 @@
 # Device processing and event boundary
 
+SDK 0.1 exposes this block/event boundary directly and retains the 256-event
+prepared ceiling. Devices consume host scheduling; they do not add schedulers.
+
 Task 101C routes ordinary timeline note and parameter events into prepared
 generic instances and renders each track chain into the existing mixer path.
 Device events are graph-generation tagged.

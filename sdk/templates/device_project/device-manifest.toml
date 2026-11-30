@@ -1,0 +1,8 @@
+sdk-version = "0.1"
+type-id = "org.example.device.gain"
+display-name = "Example Gain"
+vendor = "Example Developer"
+license = "MIT"
+category = "audio-effect"
+implementation-version = "1.0.0"
+state-format-version = 1

@@ -1,5 +1,14 @@
 # Prepared device asset access
 
+`neurogenic::sdk::PreparedAssets` and `PreparedAsset` are supported aliases for
+this immutable contract. The asset example demonstrates retained ownership;
+filesystem lookup remains outside processing.
+
+`DevicePrepareSpecification::prepared_assets` supplies an optional immutable
+table during control-thread preparation. A processor copies/retains the bounded
+owners it needs; the pointer itself is never persisted or used for discovery in
+the callback.
+
 Task 101F introduces `PreparedDeviceAssets`, the bounded source-level contract
 for immutable sample data consumed by devices. Asset discovery and validation
 occur on the control thread. Each entry contains a stable numeric asset ID, an

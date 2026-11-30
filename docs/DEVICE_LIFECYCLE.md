@@ -1,5 +1,9 @@
 # Prepared device lifecycle
 
+The supported source SDK aliases this lifecycle without wrapping it. Control
+thread and callback ownership rules therefore apply identically to built-in and
+source-linked devices.
+
 Task 101B introduces a provisional, internal source-level lifecycle for devices.
 It is not a public binary ABI and it does not load shared libraries.
 

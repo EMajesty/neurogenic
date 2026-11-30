@@ -1,5 +1,10 @@
 # Task 100 remaining backlog
 
+Task 102 packages the proven native contracts as SDK 0.1. A stable ABI still
+needs a C boundary, allocator/ownership negotiation, crash isolation, evolving
+ports/latency and independently versioned migration. The 32-device/256-event
+ceilings require new evidence before workstation-scale or granular claims.
+
 | ID | Finding | Severity | Dependency / source | Proposed resolution and acceptance | Class |
 |---|---|---:|---|---|---|
 | T100-001 | **Resolved in Task 101A:** mixer, modulation and timeline preparation now has one bounded admission and acknowledged callback activation unit | Resolved | `AudioEngine::publish_prepared_transaction`; `neurogenic_prepared_transaction_tests`; `TASK_101A_VALIDATION.md` | Preserve the transaction boundary when Task 101B adds prepared device graphs; scheduled musical activation remains deliberately distinct | Software |

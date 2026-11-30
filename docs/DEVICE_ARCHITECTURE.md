@@ -1,5 +1,10 @@
 # Unified device architecture specification
 
+SDK 0.1 exposes these existing device-layer contracts directly. External source
+is compiled into the host and invoked by an explicit generated registrar list;
+there is no second registry, processor interface or parameter authority. A
+loadable binary boundary remains future work.
+
 Task 101C parameter and generic-interaction details are specified in
 [`DEVICE_PARAMETERS.md`](DEVICE_PARAMETERS.md) and
 [`GENERIC_DEVICE_INTERACTION.md`](GENERIC_DEVICE_INTERACTION.md).

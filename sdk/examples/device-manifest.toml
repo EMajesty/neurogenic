@@ -1,0 +1,18 @@
+sdk-version = "0.1"
+type-id = "org.neurogenic.sdk-example.balance"
+display-name = "SDK Balance"
+vendor = "NEUROGENIC SDK"
+license = "MIT"
+category = "audio-effect"
+implementation-version = "1.0.0"
+state-format-version = 1
+factory = "register_neurogenic_sdk_examples"
+
+[ports]
+audio-inputs = 2
+audio-outputs = 2
+note-input = false
+
+[resources]
+maximum-events-per-block = 256
+maximum-voices = 0

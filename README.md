@@ -230,3 +230,8 @@ and [device asset access](docs/DEVICE_ASSET_ACCESS.md).
 
 Original NEUROGENIC contributions are MIT-licensed. Dependencies retain their
 own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+<!-- SDK-0.1 -->
+The provisional C++20 source device SDK is documented in
+[`docs/DEVICE_SDK.md`](docs/DEVICE_SDK.md). Installed builds export
+`Neurogenic::neurogenic_device_sdk`; explicit generated registration avoids
+device-specific engine, UI and controller branches.

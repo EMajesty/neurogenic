@@ -1,5 +1,12 @@
 # Device SDK roadmap
 
+SDK 0.1 now packages registry, lifecycle, descriptors, state, assets, examples,
+validation and offline rendering as a provisional source boundary. Task 103
+should implement the shared bounded granular kernel as its first substantial SDK
+consumer: deterministic scheduling, interpolation, windows, bounded grains and
+voices, immutable sources, and offline fixtures. The approved Task 104 granular,
+rolling-buffer, drum and dedicated drone devices remain unchanged.
+
 Task 101C3 establishes the mixed legacy/generic processing bridge, unified
 graph history and stable ordinary automation/modulation destinations needed by
 native migration. Task 101C2 establishes project-owned generic graph persistence and shared

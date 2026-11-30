@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(neurogenic VERSION 0.1.0 LANGUAGES C CXX)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 set(NEUROGENIC_BUILD_COMMIT "" CACHE STRING "Source commit recorded in diagnostics")
 if(NOT NEUROGENIC_BUILD_COMMIT)
@@ -17,6 +19,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(NEUROGENIC_FETCH_DEPENDENCIES "Fetch pinned audio, MIDI, Lua and sol2 dependencies" OFF)
 option(NEUROGENIC_BUILD_TESTS "Build tests" ON)
+option(NEUROGENIC_BUILD_SDK_TOOLS "Build source SDK examples and tools" ON)
 option(NEUROGENIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(NEUROGENIC_ENABLE_GUI "Build the optional SDL3 graphical frontend" ON)
 option(NEUROGENIC_ENABLE_SLINT "Build the optional Slint graphical frontend" OFF)
@@ -24,6 +27,10 @@ option(NEUROGENIC_ENABLE_SLINT_LINUXKMS
   "Enable Slint's LinuxKMS backend with libseat/libinput and software/FemtoVG renderers" OFF)
 option(NEUROGENIC_ENABLE_SLINT_LINUXKMS_GPU
   "Include Slint's FemtoVG EGL/GBM renderer in the LinuxKMS build" ON)
+set(NEUROGENIC_DEVICE_EXTENSION_SOURCES "" CACHE STRING
+  "Semicolon-separated source files for source-linked SDK devices")
+set(NEUROGENIC_DEVICE_EXTENSION_REGISTRARS "" CACHE STRING
+  "Semicolon-separated C++ registrar symbols matching extension sources")
 
 if(NEUROGENIC_ENABLE_SLINT_LINUXKMS)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -54,19 +61,57 @@ endif()
 include(cmake/Dependencies.cmake)
 find_package(Threads REQUIRED)
 
+set(NEUROGENIC_DEVICE_REGISTRAR_DECLARATIONS "")
+set(NEUROGENIC_DEVICE_REGISTRAR_CALLS "")
+foreach(registrar IN LISTS NEUROGENIC_DEVICE_EXTENSION_REGISTRARS)
+  string(APPEND NEUROGENIC_DEVICE_REGISTRAR_DECLARATIONS
+    "bool ${registrar}(neurogenic::DeviceRegistry &, std::string &);\n")
+  string(APPEND NEUROGENIC_DEVICE_REGISTRAR_CALLS
+    "  if (!${registrar}(registry, error)) return false;\n")
+endforeach()
+configure_file(cmake/device_extensions.cpp.in
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/device_extensions.cpp @ONLY)
+
 add_library(neurogenic_engine STATIC
   src/application/control.cpp src/application/device_parameters.cpp src/application/assignment_picker.cpp src/application/controller.cpp src/application/controller_coordinator.cpp src/application/controller_profile_library.cpp src/application/controller_protocol.cpp src/application/controller_v2_protocol.cpp src/application/controller_session.cpp src/application/discovery.cpp src/application/input_gesture.cpp src/application/reference_controller.cpp src/application/parameter_binding.cpp src/application/lifecycle.cpp src/application/performance_macros.cpp src/application/recording_workflow.cpp src/application/tap_tempo.cpp
   src/audio/engine.cpp src/audio/live_loop.cpp src/audio/mixer.cpp src/audio/recording.cpp src/audio/sample.cpp src/audio/sample_analysis.cpp src/audio/sample_manager.cpp src/audio/sample_processing.cpp src/audio/slicing.cpp src/core/command.cpp src/core/control_dispatcher.cpp
-  src/dsp/effect_chain.cpp src/dsp/modulation.cpp src/dsp/voice_modulation.cpp src/dsp/purest_gain.cpp src/dsp/processor.cpp src/dsp/parameter_destination.cpp src/dsp/time_stretch.cpp src/device/registry.cpp src/device/parameters.cpp src/device/lifecycle.cpp src/device/assets.cpp src/instrument/subtractive_synth.cpp src/midi/mapping.cpp src/midi/routing.cpp src/project/project.cpp src/project/preset.cpp
+  src/dsp/effect_chain.cpp src/dsp/modulation.cpp src/dsp/voice_modulation.cpp src/dsp/purest_gain.cpp src/dsp/processor.cpp src/dsp/parameter_destination.cpp src/dsp/time_stretch.cpp src/device/registry.cpp src/device/parameters.cpp src/device/lifecycle.cpp src/device/assets.cpp src/device/sdk_validation.cpp src/instrument/subtractive_synth.cpp src/midi/mapping.cpp src/midi/routing.cpp src/project/project.cpp src/project/preset.cpp
   src/diagnostics/hardware.cpp
   src/performance/monitor.cpp
-  src/sequencer/scheduler.cpp src/sequencer/pattern_adapter.cpp src/scripting/runtime.cpp src/timeline/arrangement.cpp src/timeline/arrangement_recording.cpp src/timeline/edit.cpp src/timeline/io.cpp src/timeline/performance_launching.cpp src/timeline/playback.cpp)
-target_include_directories(neurogenic_engine PUBLIC include)
+  src/sequencer/scheduler.cpp src/sequencer/pattern_adapter.cpp src/scripting/runtime.cpp src/timeline/arrangement.cpp src/timeline/arrangement_recording.cpp src/timeline/edit.cpp src/timeline/io.cpp src/timeline/performance_launching.cpp src/timeline/playback.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/device_extensions.cpp
+  ${NEUROGENIC_DEVICE_EXTENSION_SOURCES})
+target_include_directories(neurogenic_engine PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(neurogenic_engine PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(neurogenic_engine PRIVATE
   NEUROGENIC_VERSION="${PROJECT_VERSION}"
   NEUROGENIC_COMMIT="${NEUROGENIC_BUILD_COMMIT}")
 target_link_libraries(neurogenic_engine PUBLIC Threads::Threads)
+add_library(neurogenic_device_sdk INTERFACE)
+add_library(Neurogenic::DeviceSDK ALIAS neurogenic_device_sdk)
+target_include_directories(neurogenic_device_sdk INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_compile_features(neurogenic_device_sdk INTERFACE cxx_std_20)
+
+if(NEUROGENIC_BUILD_SDK_TOOLS)
+  add_library(neurogenic_sdk_examples STATIC sdk/examples/example_devices.cpp)
+  target_include_directories(neurogenic_sdk_examples PUBLIC sdk/examples)
+  target_link_libraries(neurogenic_sdk_examples PUBLIC
+    neurogenic_device_sdk neurogenic_engine)
+  add_executable(neurogenic_device_validator sdk/tools/device_validator.cpp)
+  target_link_libraries(neurogenic_device_validator PRIVATE neurogenic_sdk_examples)
+  set_target_properties(neurogenic_device_validator PROPERTIES
+    OUTPUT_NAME neurogenic-device-validator)
+  add_executable(neurogenic_offline_renderer sdk/tools/offline_renderer.cpp)
+  target_link_libraries(neurogenic_offline_renderer PRIVATE neurogenic_sdk_examples)
+  set_target_properties(neurogenic_offline_renderer PROPERTIES
+    OUTPUT_NAME neurogenic-offline-renderer)
+endif()
 
 add_library(neurogenic_gui STATIC src/ui/gui.cpp src/ui/sdl_backend.cpp)
 target_include_directories(neurogenic_gui PUBLIC include)
@@ -184,6 +229,26 @@ add_executable(neurogenic_discovery apps/neurogenic_discovery.cpp)
 target_link_libraries(neurogenic_discovery PRIVATE neurogenic_engine)
 set_target_properties(neurogenic_discovery PROPERTIES OUTPUT_NAME neurogenic-discovery)
 install(TARGETS neurogenic neurogenic_diagnostics neurogenic_discovery RUNTIME DESTINATION bin)
+if(NEUROGENIC_BUILD_SDK_TOOLS)
+  install(TARGETS neurogenic_device_validator neurogenic_offline_renderer
+    RUNTIME DESTINATION bin)
+endif()
+install(TARGETS neurogenic_device_sdk EXPORT NeurogenicDeviceSDKTargets)
+install(DIRECTORY include/neurogenic DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY sdk/include/neurogenic DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+configure_package_config_file(cmake/NeurogenicDeviceSDKConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/NeurogenicDeviceSDKConfig.cmake
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/NeurogenicDeviceSDK)
+write_basic_package_version_file(
+  ${CMAKE_CURRENT_BINARY_DIR}/NeurogenicDeviceSDKConfigVersion.cmake
+  VERSION 0.1.0 COMPATIBILITY SameMajorVersion)
+install(EXPORT NeurogenicDeviceSDKTargets NAMESPACE Neurogenic::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/NeurogenicDeviceSDK)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/NeurogenicDeviceSDKConfig.cmake
+  ${CMAKE_CURRENT_BINARY_DIR}/NeurogenicDeviceSDKConfigVersion.cmake
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/NeurogenicDeviceSDK)
+install(DIRECTORY sdk/examples sdk/templates
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/neurogenic/sdk)
 set_target_properties(neurogenic neurogenic_diagnostics neurogenic_discovery
   PROPERTIES INSTALL_RPATH "$ORIGIN/../lib64;$ORIGIN/../lib")
 if(TARGET libremidi)
@@ -201,6 +266,13 @@ install(FILES packaging/neurogenic-appliance.service DESTINATION share/neurogeni
 
 if(NEUROGENIC_BUILD_TESTS)
   enable_testing()
+  if(NEUROGENIC_BUILD_SDK_TOOLS)
+    add_test(NAME neurogenic_sdk_validator COMMAND neurogenic_device_validator
+      ${CMAKE_CURRENT_SOURCE_DIR}/sdk/examples/device-manifest.toml)
+    add_test(NAME neurogenic_sdk_offline_renderer
+      COMMAND neurogenic_offline_renderer
+        ${CMAKE_CURRENT_BINARY_DIR}/sdk-example.wav)
+  endif()
   add_executable(neurogenic_tests tests/tests.cpp)
   target_link_libraries(neurogenic_tests PRIVATE neurogenic_engine neurogenic_gui)
   target_compile_definitions(neurogenic_tests PRIVATE NEUROGENIC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

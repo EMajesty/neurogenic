@@ -1648,6 +1648,8 @@ ApplicationService::ApplicationService(AudioEngine &engine,
     std::string device_error;
     if (!register_builtin_devices(device_registry_, device_error))
         throw std::logic_error(device_error);
+    if (!register_source_linked_devices(device_registry_, device_error))
+        throw std::logic_error(device_error);
     register_proof_device_factories(device_registry_, device_error);
     if (!device_error.empty()) throw std::logic_error(device_error);
     engine_.set_project_generation(project_generation_);

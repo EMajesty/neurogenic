@@ -1,5 +1,8 @@
 # Versioned device state foundations
 
+SDK 0.1 uses NDS2 identity-owned values and the existing migration callback.
+It does not define another preset or project format.
+
 Project format 6 adds bounded `devices.ngd` graph configuration using the NDS2
 identity-owned state envelope. Missing implementations preserve configuration
 and opaque state; instruments are silent and effects bypass until the exact

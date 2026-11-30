@@ -173,5 +173,7 @@ class DeviceRegistry {
 
 [[nodiscard]] bool register_builtin_devices(DeviceRegistry &,
                                             std::string &error);
+[[nodiscard]] bool register_source_linked_devices(DeviceRegistry &,
+                                                  std::string &error);
 
 } // namespace neurogenic

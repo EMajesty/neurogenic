@@ -1,5 +1,9 @@
 # Implementation status
 
+Task 102 adds provisional source SDK 0.1, explicit source-linked registration,
+installed CMake metadata, examples, validation and offline rendering. Dynamic
+loading and a stable binary ABI remain deferred.
+
 Task 101D registers Gain, Low-pass Filter, Saturation and Stereo Delay as
 functional common device factories, adds stable track/group/aux/master effect
 routing, and migrates unambiguous legacy chains plus their stable destinations

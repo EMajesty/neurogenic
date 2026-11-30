@@ -1,0 +1,13 @@
+#include "neurogenic/device/registry.hpp"
+#include <string>
+
+@NEUROGENIC_DEVICE_REGISTRAR_DECLARATIONS@
+
+namespace neurogenic {
+bool register_source_linked_devices(DeviceRegistry &registry, std::string &error) {
+  (void)registry;
+@NEUROGENIC_DEVICE_REGISTRAR_CALLS@
+  error.clear();
+  return true;
+}
+} // namespace neurogenic

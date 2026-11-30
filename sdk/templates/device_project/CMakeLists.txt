@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(example_neurogenic_device LANGUAGES CXX)
+find_package(NeurogenicDeviceSDK 0.1 REQUIRED CONFIG)
+add_library(example_neurogenic_device STATIC device.cpp)
+target_link_libraries(example_neurogenic_device PUBLIC Neurogenic::neurogenic_device_sdk)
+target_compile_features(example_neurogenic_device PUBLIC cxx_std_20)

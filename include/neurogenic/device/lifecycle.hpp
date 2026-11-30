@@ -12,6 +12,7 @@
 
 namespace neurogenic {
 class Mixer;
+class PreparedDeviceAssets;
 
 enum class DeviceEventType : std::uint8_t {
     note_off,
@@ -53,6 +54,9 @@ struct DevicePrepareSpecification {
     std::uint32_t maximum_block_size{2048};
     std::uint8_t audio_inputs{}, audio_outputs{2};
     std::uint16_t maximum_events{256};
+    // Optional control-thread prepared immutable assets. The processor retains
+    // owners it needs during prepare; the callback never performs discovery.
+    const PreparedDeviceAssets *prepared_assets{};
 };
 
 struct DeviceInstanceState {
@@ -107,7 +111,7 @@ struct DeviceInstanceConfiguration {
 };
 
 struct DeviceGraphConfiguration {
-    static constexpr std::size_t maximum_instances = 16;
+    static constexpr std::size_t maximum_instances = 32;
     std::vector<DeviceInstanceConfiguration> instances;
 };
 
