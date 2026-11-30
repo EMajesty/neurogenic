@@ -41,3 +41,7 @@ output.wav` uses deliberately non-divisible 127-frame blocks.
 
 Compiled descriptors are authoritative. TOML is build/distribution metadata;
 the validator rejects SDK/type disagreements. Dynamic loading is unsupported.
+
+Task 103's experimental granular reference is the first substantial external-
+style SDK consumer. It uses the same lifecycle, timed events, descriptors and
+prepared assets; see [`GRANULAR_DSP.md`](GRANULAR_DSP.md).

@@ -1,0 +1,209 @@
+#include "granular_reference.hpp"
+#include "neurogenic/audio/sample.hpp"
+#include "neurogenic/device/assets.hpp"
+#include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/dsp/granular.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+void require(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
+
+neurogenic::granular::SourceView source_view(const std::vector<float> &data,
+                                             std::uint32_t rate = 1000,
+                                             std::uint16_t channels = 1) {
+    return {{1}, 7, data.data(), data.size() / channels, channels, rate,
+            0, data.size() / channels};
+}
+
+std::vector<float> render_partition(std::span<const std::size_t> blocks,
+                                    std::uint64_t seed) {
+    std::vector<float> source(257);
+    for (std::size_t i = 0; i < source.size(); ++i)
+        source[i] = std::sin(static_cast<float>(i) * 0.071F);
+    neurogenic::granular::Kernel kernel(1000, seed);
+    kernel.set_source(source_view(source));
+    neurogenic::granular::Parameters parameters;
+    parameters.duration_ms = 31; parameters.density = 73;
+    parameters.density_variation = 0.7F; parameters.position = 0.5F;
+    parameters.position_spray = 0.4F; parameters.pitch_variation = 3;
+    parameters.reverse_probability = 0.35F; parameters.stereo_spread = 1;
+    parameters.interpolation = neurogenic::granular::Interpolation::cubic;
+    parameters.boundary = neurogenic::granular::Boundary::wrap;
+    kernel.set_parameters(parameters); require(kernel.note_on(0), "note on");
+    std::vector<float> output;
+    for (auto count : blocks) {
+        const auto offset = output.size(); output.resize(offset + count);
+        std::vector<float> right(count);
+        kernel.process({output.data() + offset, count}, right);
+    }
+    return output;
+}
+} // namespace
+
+int main() {
+    using namespace neurogenic;
+    using namespace neurogenic::granular;
+    try {
+        require(std::abs(Kernel::evaluate_window(Window::hann, 0, 101)) < 1e-6F,
+                "hann begins at zero");
+        require(std::abs(Kernel::evaluate_window(Window::hann, 100, 101)) < 1e-6F,
+                "hann ends at zero");
+        require(std::abs(Kernel::evaluate_window(Window::hann, 25, 101) -
+                         Kernel::evaluate_window(Window::hann, 75, 101)) < 1e-6F,
+                "hann symmetry");
+        require(Kernel::evaluate_window(Window::rectangular, 0, 10) == 1.0F,
+                "rectangular endpoint");
+        require(Kernel::evaluate_window(Window::triangle, 50, 101) == 1.0F,
+                "triangle peak");
+        require(Kernel::evaluate_window(Window::tukey, 50, 101, 0.5F) == 1.0F,
+                "tukey plateau");
+        Kernel missing(48000, 1);
+        require(!missing.trigger(0) && missing.diagnostics().rejected == 1,
+                "missing source rejects trigger");
+
+        const std::vector<float> curve{0.0F, 1.0F, 4.0F, 9.0F};
+        const auto interpolate = [&](Interpolation interpolation) {
+            Kernel kernel(1000, 7); kernel.set_source(source_view(curve));
+            Parameters p; p.density = 0; p.position = 0.5F; p.duration_ms = 5;
+            p.amplitude = 1; p.output_gain = 1; p.window = Window::rectangular;
+            p.boundary = Boundary::clamp; p.interpolation = interpolation;
+            kernel.set_parameters(p); require(kernel.trigger(0), "interpolation trigger");
+            std::array<float, 1> l{}, r{}; kernel.process(l, r); return l[0];
+        };
+        const auto pan_gain = std::sqrt(0.5F);
+        require(std::abs(interpolate(Interpolation::linear) - 2.5F * pan_gain) < 1e-5F,
+                "linear fractional interpolation");
+        require(std::abs(interpolate(Interpolation::cubic) - 2.25F * pan_gain) < 1e-5F,
+                "cubic fractional interpolation");
+
+        Kernel reverse(1000, 8); reverse.set_source(source_view(curve));
+        Parameters reverse_parameters; reverse_parameters.density = 0;
+        reverse_parameters.position = 1; reverse_parameters.duration_ms = 5;
+        reverse_parameters.amplitude = 1; reverse_parameters.window = Window::rectangular;
+        reverse_parameters.boundary = Boundary::clamp;
+        reverse_parameters.reverse_probability = 1;
+        reverse.set_parameters(reverse_parameters); require(reverse.trigger(0), "reverse trigger");
+        std::array<float, 3> reverse_left{}, reverse_right{};
+        reverse.process(reverse_left, reverse_right);
+        require(reverse_left[0] > reverse_left[1] && reverse_left[1] > reverse_left[2],
+                "reverse signed playback");
+
+        std::array<float, 16> old_source{}; old_source.fill(1.0F);
+        std::array<float, 16> replacement_source{};
+        Kernel retained(1000, 9);
+        retained.set_source({{3}, 1, old_source.data(), old_source.size(), 1,
+                             1000, 0, old_source.size()});
+        reverse_parameters.reverse_probability = 0; reverse_parameters.position = 0;
+        reverse_parameters.boundary = Boundary::wrap;
+        retained.set_parameters(reverse_parameters); require(retained.trigger(0), "old source trigger");
+        retained.set_source({{3}, 2, replacement_source.data(), replacement_source.size(), 1,
+                             1000, 0, replacement_source.size()});
+        std::array<float, 2> retained_left{}, retained_right{};
+        retained.process(retained_left, retained_right);
+        require(retained_left[0] > 0, "active grain retains immutable source version");
+
+        const std::array<float, 8> stereo_source{1, 0, 1, 0, 1, 0, 1, 0};
+        Kernel stereo(1000, 10);
+        stereo.set_source({{4}, 1, stereo_source.data(), 4, 2, 1000, 0, 4});
+        stereo.set_parameters(reverse_parameters); require(stereo.trigger(0), "stereo trigger");
+        std::array<float, 1> stereo_left{}, stereo_right{};
+        stereo.process(stereo_left, stereo_right);
+        require(stereo_left[0] > 0 && stereo_right[0] == 0,
+                "stereo source channels preserved");
+
+        std::vector<float> constant(2000, 1.0F);
+        Kernel schedule(1000, 42); schedule.set_source(source_view(constant));
+        Parameters periodic; periodic.density = 100; periodic.duration_ms = 5;
+        periodic.window = Window::rectangular; periodic.boundary = Boundary::wrap;
+        schedule.set_parameters(periodic); require(schedule.note_on(0), "periodic note");
+        std::array<float, 101> left{}, right{};
+        schedule.process(left, right);
+        require(schedule.diagnostics().started == 11, "exact periodic starts");
+
+        const std::array<std::size_t, 1> one{4096};
+        const std::array<std::size_t, 7> divided{31, 257, 3, 1024, 511, 2000, 270};
+        const auto contiguous = render_partition(one, 99);
+        const auto partitioned = render_partition(divided, 99);
+        require(contiguous == partitioned, "callback partition independent output");
+        require(render_partition(one, 100) != contiguous, "seed changes output");
+
+        std::array<float, 1> single_source{0.75F};
+        Kernel boundaries(48000, 1);
+        boundaries.set_source({{2}, 1, single_source.data(), 1, 1, 48000, 0, 1});
+        Parameters edge; edge.density = 0; edge.duration_ms = 5;
+        edge.window = Window::rectangular; edge.boundary = Boundary::wrap;
+        edge.pitch_semitones = 48; boundaries.set_parameters(edge);
+        require(boundaries.trigger(0), "single-frame trigger");
+        std::array<float, 64> edge_left{}, edge_right{};
+        boundaries.process(edge_left, edge_right);
+        require(std::all_of(edge_left.begin(), edge_left.end(), [](float value) {
+            return std::isfinite(value);
+        }), "single-frame boundary finite");
+
+        Kernel pressure(48000, 2); pressure.set_source(source_view(constant, 48000));
+        edge.duration_ms = 1000; pressure.set_parameters(edge);
+        std::size_t accepted{};
+        for (std::size_t i = 0; i < Kernel::maximum_grains + 10; ++i)
+            accepted += pressure.trigger(0) ? 1 : 0;
+        require(accepted == Kernel::maximum_grains, "bounded grain pool");
+        require(pressure.diagnostics().rejected == 10, "pressure diagnostics");
+        pressure.reset(); require(pressure.diagnostics().active_grains == 0, "panic reset");
+
+        DeviceRegistry registry; std::string error;
+        require(register_neurogenic_granular_reference(registry, error), "register wrapper");
+        const auto *descriptor = registry.resolve(neurogenic_granular_reference_type);
+        require(descriptor && descriptor->parameters.size() == 10, "reference descriptor");
+        auto sample = std::make_shared<Sample>(); sample->sample_rate = 48000;
+        sample->channels = 1; sample->interleaved.resize(2048);
+        for (std::size_t i = 0; i < sample->interleaved.size(); ++i)
+            sample->interleaved[i] = std::sin(static_cast<float>(i) * 0.03F);
+        PreparedSampleAsset prepared{{9}, 3, sample}; PreparedDeviceAssets assets;
+        require(assets.prepare({&prepared, 1}, 48000, error), "prepare asset");
+        DeviceInstanceState state; state.type = descriptor->type; state.instance = {88};
+        state.audio_outputs = 2; state.assets = {{9}};
+        for (const auto &parameter : descriptor->parameters)
+            state.parameter_values.push_back({parameter.id, parameter.default_value});
+        DevicePrepareSpecification specification; specification.prepared_assets = &assets;
+        auto processor = descriptor->source_factory();
+        require(processor->prepare(specification, state, error), "prepare wrapper");
+        processor->activate();
+        std::array<float, 512> wrapper_left{}, wrapper_right{}, input{};
+        const DeviceEvent note{DeviceEventType::note_on, 17, 0, {88}, {1, 1, 1}, 1, 60};
+        const std::array<DeviceEvent, 1> events{note};
+        DeviceProcessContext context{input, input, wrapper_left, wrapper_right,
+                                     events, {}, {88}, 48000};
+        processor->process(context);
+        require(std::any_of(wrapper_left.begin() + 17, wrapper_left.end(),
+                            [](float value) { return std::abs(value) > 1e-7F; }),
+                "wrapper audible after sample-offset note");
+        DeviceInstanceState captured;
+        require(processor->capture_state(captured, error) &&
+                validate_device_state(captured, error), "wrapper state round trip");
+        processor->reset(); processor->deactivate();
+
+        DeviceGraphConfiguration graph_configuration;
+        DeviceInstanceConfiguration instance;
+        instance.state = state; instance.category = DeviceCategory::instrument;
+        instance.track = {1}; graph_configuration.instances.push_back(instance);
+        PreparedDeviceGraph graph;
+        require(graph.prepare(graph_configuration, registry, specification, error),
+                "prepare ordinary device graph");
+        graph.activate(); wrapper_left.fill(0); wrapper_right.fill(0);
+        graph.process(wrapper_left, wrapper_right, events, {}, nullptr);
+        require(std::any_of(wrapper_left.begin() + 17, wrapper_left.end(),
+                            [](float value) { return std::abs(value) > 1e-7F; }),
+                "ordinary graph audible granular PCM");
+        graph.reset(); graph.deactivate();
+        std::cout << "neurogenic.granular-tests.v1 passed grains="
+                  << Kernel::maximum_grains << '\n';
+    } catch (const std::exception &exception) {
+        std::cerr << exception.what() << '\n'; return 1;
+    }
+}

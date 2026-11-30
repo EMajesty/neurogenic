@@ -1,5 +1,9 @@
 # Implementation status
 
+Task 103 implements the first shared creative DSP library: a deterministic,
+fixed-pool granular kernel plus an experimental SDK reference device. Production
+granular instrument/effect/live-buffer workflows remain Tasks 104A–104C.
+
 Task 102 adds provisional source SDK 0.1, explicit source-linked registration,
 installed CMake metadata, examples, validation and offline rendering. Dynamic
 loading and a stable binary ABI remain deferred.

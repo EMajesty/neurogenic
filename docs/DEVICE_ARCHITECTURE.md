@@ -1,5 +1,10 @@
 # Unified device architecture specification
 
+The Task 103 granular library is a DSP consumer of the common lifecycle rather
+than a new device category. Immutable sample owners remain prepared resources;
+the kernel receives bounded numeric source views and internal grain scheduling
+does not create another host scheduler.
+
 SDK 0.1 exposes these existing device-layer contracts directly. External source
 is compiled into the host and invoked by an explicit generated registrar list;
 there is no second registry, processor interface or parameter authority. A

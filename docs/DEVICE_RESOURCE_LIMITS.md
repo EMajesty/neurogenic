@@ -18,3 +18,8 @@ is required before increasing event capacity.
 Delay storage, voices and PCM are prepared outside the callback. Active and
 pending graphs may coexist. Future granular devices need explicit grain, voice
 and asset budgets and cannot assume unbounded PCM retention.
+
+The Task 103 kernel provides 16 parent voices, 256 active grains and at most 16
+starts per sample. Duration is at most 1000 ms and density at most 1000
+grains/second. Pool pressure rejects new grains and increments diagnostics; it
+never steals existing grains or expands the host event buffer.

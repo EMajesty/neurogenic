@@ -61,6 +61,13 @@ endif()
 include(cmake/Dependencies.cmake)
 find_package(Threads REQUIRED)
 
+add_library(neurogenic_granular STATIC src/dsp/granular.cpp)
+target_include_directories(neurogenic_granular PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_compile_features(neurogenic_granular PUBLIC cxx_std_20)
+target_compile_options(neurogenic_granular PRIVATE -Wall -Wextra -Wpedantic)
+
 set(NEUROGENIC_DEVICE_REGISTRAR_DECLARATIONS "")
 set(NEUROGENIC_DEVICE_REGISTRAR_CALLS "")
 foreach(registrar IN LISTS NEUROGENIC_DEVICE_EXTENSION_REGISTRARS)
@@ -89,7 +96,7 @@ target_compile_options(neurogenic_engine PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(neurogenic_engine PRIVATE
   NEUROGENIC_VERSION="${PROJECT_VERSION}"
   NEUROGENIC_COMMIT="${NEUROGENIC_BUILD_COMMIT}")
-target_link_libraries(neurogenic_engine PUBLIC Threads::Threads)
+target_link_libraries(neurogenic_engine PUBLIC Threads::Threads neurogenic_granular)
 add_library(neurogenic_device_sdk INTERFACE)
 add_library(Neurogenic::DeviceSDK ALIAS neurogenic_device_sdk)
 target_include_directories(neurogenic_device_sdk INTERFACE
@@ -97,9 +104,11 @@ target_include_directories(neurogenic_device_sdk INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(neurogenic_device_sdk INTERFACE cxx_std_20)
+target_link_libraries(neurogenic_device_sdk INTERFACE neurogenic_granular)
 
 if(NEUROGENIC_BUILD_SDK_TOOLS)
-  add_library(neurogenic_sdk_examples STATIC sdk/examples/example_devices.cpp)
+  add_library(neurogenic_sdk_examples STATIC sdk/examples/example_devices.cpp
+    sdk/examples/granular_reference.cpp)
   target_include_directories(neurogenic_sdk_examples PUBLIC sdk/examples)
   target_link_libraries(neurogenic_sdk_examples PUBLIC
     neurogenic_device_sdk neurogenic_engine)
@@ -233,7 +242,9 @@ if(NEUROGENIC_BUILD_SDK_TOOLS)
   install(TARGETS neurogenic_device_validator neurogenic_offline_renderer
     RUNTIME DESTINATION bin)
 endif()
-install(TARGETS neurogenic_device_sdk EXPORT NeurogenicDeviceSDKTargets)
+install(TARGETS neurogenic_device_sdk neurogenic_granular
+  EXPORT NeurogenicDeviceSDKTargets
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/neurogenic DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY sdk/include/neurogenic DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 configure_package_config_file(cmake/NeurogenicDeviceSDKConfig.cmake.in
@@ -272,6 +283,9 @@ if(NEUROGENIC_BUILD_TESTS)
     add_test(NAME neurogenic_sdk_offline_renderer
       COMMAND neurogenic_offline_renderer
         ${CMAKE_CURRENT_BINARY_DIR}/sdk-example.wav)
+    add_test(NAME neurogenic_granular_offline_renderer
+      COMMAND neurogenic_offline_renderer
+        ${CMAKE_CURRENT_BINARY_DIR}/granular-example.wav granular)
   endif()
   add_executable(neurogenic_tests tests/tests.cpp)
   target_link_libraries(neurogenic_tests PRIVATE neurogenic_engine neurogenic_gui)
@@ -345,6 +359,11 @@ if(NEUROGENIC_BUILD_TESTS)
                         PRIVATE neurogenic_engine)
   add_test(NAME neurogenic_device_parameter_tests
            COMMAND neurogenic_device_parameter_tests)
+  add_executable(neurogenic_granular_tests tests/granular_tests.cpp)
+  target_include_directories(neurogenic_granular_tests PRIVATE sdk/examples)
+  target_link_libraries(neurogenic_granular_tests PRIVATE
+    neurogenic_sdk_examples neurogenic_engine)
+  add_test(NAME neurogenic_granular_tests COMMAND neurogenic_granular_tests)
   add_executable(neurogenic_gui_smoke tests/gui_smoke.cpp)
   target_link_libraries(neurogenic_gui_smoke PRIVATE neurogenic_engine neurogenic_gui)
   add_test(NAME neurogenic_gui_smoke COMMAND neurogenic_gui_smoke)
@@ -646,6 +665,8 @@ if(NEUROGENIC_BUILD_TESTS)
   add_test(NAME neurogenic_benchmark_schema COMMAND neurogenic_benchmark --iterations 100)
   set_tests_properties(neurogenic_benchmark_schema PROPERTIES
     PASS_REGULAR_EXPRESSION "neurogenic.benchmark.summary.v1" TIMEOUT 30)
+  add_executable(neurogenic_granular_benchmark benchmarks/granular_benchmark.cpp)
+  target_link_libraries(neurogenic_granular_benchmark PRIVATE neurogenic_engine)
   if(NEUROGENIC_FETCH_DEPENDENCIES AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME neurogenic_alsa_runtime_link COMMAND ${CMAKE_COMMAND}
       -DNEUROGENIC_EXECUTABLE=$<TARGET_FILE:neurogenic>

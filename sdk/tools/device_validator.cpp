@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
         std::cerr << error << '\n'; return 1;
     }
     const auto snapshot = registry.snapshot();
-    if (snapshot.devices.size() != 3) return 2;
+    if (snapshot.devices.size() != 4) return 2;
     for (const auto &descriptor : snapshot.devices) {
         const auto report = neurogenic::sdk::validate(descriptor);
         if (!report.valid) { std::cerr << report.message << '\n'; return 3; }
@@ -69,5 +69,5 @@ int main(int argc, char **argv) {
             std::cerr << "manifest and compiled descriptor disagree\n"; return 6;
         }
     }
-    std::cout << "neurogenic.device-sdk-validation.v1 devices=3 passed\n";
+    std::cout << "neurogenic.device-sdk-validation.v1 devices=4 passed\n";
 }

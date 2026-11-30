@@ -20,6 +20,10 @@ The proposed extensible native/CLAP/VST3 host is specified in
 [`docs/DEVICE_ARCHITECTURE.md`](docs/DEVICE_ARCHITECTURE.md); it is a roadmap,
 not an implemented public device ABI.
 
+The provisional source SDK now includes a reusable bounded granular DSP kernel
+and experimental prepared-asset reference device; see
+[`docs/GRANULAR_DSP.md`](docs/GRANULAR_DSP.md).
+
 # NEUROGENIC
 
 **An open-source platform for building your own electronic musical instrument.**

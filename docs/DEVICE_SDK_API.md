@@ -24,6 +24,10 @@ Continuous generators are proposed, not API 0.1. Their future capability needs
 explicit activation, silent project load, mixer mute/solo, automation, reset
 and PANIC without synthetic held notes.
 
+The granular kernel accepts `granular::SourceView`, a non-owning prepared PCM
+view. SDK processors retain the corresponding `PreparedAsset` owner for the
+complete grain lifetime; the view is not an asset-discovery or filesystem API.
+
 A future binary boundary should be a negotiated, sized C function table with
 opaque handles, fixed-width fields, pointer/count spans, explicit allocators,
 ownership and error codes. C++ virtual tables, STL and exceptions will not

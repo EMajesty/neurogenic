@@ -2,6 +2,7 @@
 #include "neurogenic/device/assets.hpp"
 #include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/device/registry.hpp"
+#include "neurogenic/dsp/granular.hpp"
 #include "neurogenic/sdk/version.hpp"
 
 namespace neurogenic::sdk {

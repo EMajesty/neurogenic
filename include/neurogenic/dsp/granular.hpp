@@ -1,0 +1,130 @@
+#pragma once
+
+#include "neurogenic/device/registry.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace neurogenic::granular {
+
+enum class Window : std::uint8_t { hann, triangle, tukey, rectangular };
+enum class Interpolation : std::uint8_t { linear, cubic };
+enum class Boundary : std::uint8_t { stop, wrap, clamp };
+
+struct SourceView {
+    using Reader = float (*)(const void *, std::size_t, std::uint16_t) noexcept;
+    DeviceAssetId identity{};
+    std::uint64_t version{};
+    const float *interleaved{};
+    std::size_t frames{};
+    std::uint16_t channels{};
+    std::uint32_t sample_rate{};
+    std::size_t region_begin{};
+    std::size_t region_end{};
+    const void *reader_context{};
+    Reader reader{};
+
+    [[nodiscard]] bool valid() const noexcept;
+    [[nodiscard]] float sample(std::size_t frame, std::uint16_t channel) const noexcept;
+};
+
+struct Parameters {
+    float position{};                 // normalized region position [0, 1]
+    float position_spray{};           // normalized region radius [0, 1]
+    float duration_ms{80.0F};          // [5, 1000]
+    float duration_variation{};        // [0, 1]
+    float density{12.0F};              // grains/second [0, 1000]
+    float density_variation{};         // [0, 1]
+    float pitch_semitones{};           // [-48, 48]
+    float pitch_variation{};           // semitones [0, 24]
+    float reverse_probability{};       // [0, 1]
+    float amplitude{0.25F};             // [0, 1]
+    float amplitude_variation{};        // [0, 1]
+    float stereo_spread{};              // [0, 1]
+    float output_gain{1.0F};            // [0, 4]
+    float tukey_alpha{0.5F};            // [0, 1]
+    Window window{Window::hann};
+    Interpolation interpolation{Interpolation::linear};
+    Boundary boundary{Boundary::stop};
+};
+
+struct Diagnostics {
+    std::uint64_t started{};
+    std::uint64_t rejected{};
+    std::uint64_t retired{};
+    std::uint16_t active_grains{};
+    std::uint16_t active_voices{};
+};
+
+struct Trigger {
+    std::uint32_t frame_offset{};
+    std::uint32_t voice{};
+};
+
+class Kernel {
+  public:
+    static constexpr std::size_t maximum_grains = 256;
+    static constexpr std::size_t maximum_voices = 16;
+    static constexpr std::size_t maximum_starts_per_frame = 16;
+
+    explicit Kernel(std::uint32_t sample_rate = 48000,
+                    std::uint64_t seed = 0x4e4752414e554c41ULL) noexcept;
+
+    void set_source(SourceView) noexcept;
+    void set_parameters(Parameters) noexcept;
+    [[nodiscard]] const Parameters &parameters() const noexcept { return parameters_; }
+    [[nodiscard]] bool note_on(std::uint32_t voice, float pitch_semitones = 0.0F) noexcept;
+    void note_off(std::uint32_t voice) noexcept;
+    [[nodiscard]] bool trigger(std::uint32_t voice) noexcept;
+    void process(std::span<float> left, std::span<float> right,
+                 std::span<const Trigger> triggers = {}) noexcept;
+    void reset() noexcept;
+    [[nodiscard]] Diagnostics diagnostics() const noexcept;
+
+    [[nodiscard]] static float evaluate_window(Window, std::uint32_t age,
+                                               std::uint32_t duration,
+                                               float tukey_alpha = 0.5F) noexcept;
+
+  private:
+    static constexpr std::size_t window_table_size = 1024;
+    static const std::array<float, window_table_size> hann_table_;
+    struct Voice {
+        bool active{};
+        float pitch{};
+        double frames_until_spawn{};
+        std::uint64_t random_state{};
+    };
+    struct Grain {
+        bool active{};
+        std::uint16_t voice{};
+        SourceView source{};
+        double position{};
+        double increment{1.0};
+        std::uint32_t duration{}, age{};
+        Window window{Window::hann};
+        Boundary boundary{Boundary::stop};
+        Interpolation interpolation{Interpolation::linear};
+        float amplitude{}, left_gain{}, right_gain{}, tukey_alpha{};
+    };
+
+    [[nodiscard]] bool spawn(std::uint32_t voice) noexcept;
+    [[nodiscard]] float random(Voice &) noexcept;
+    [[nodiscard]] double next_interval(Voice &) noexcept;
+    [[nodiscard]] float read(const Grain &, std::uint16_t channel) const noexcept;
+    [[nodiscard]] static float grain_window(const Grain &) noexcept;
+    [[nodiscard]] static std::size_t map_index(const SourceView &, std::int64_t,
+                                               Boundary) noexcept;
+    [[nodiscard]] static bool position_valid(const SourceView &, double,
+                                             Boundary) noexcept;
+
+    std::uint32_t sample_rate_{};
+    std::uint64_t seed_{};
+    SourceView source_{};
+    Parameters parameters_{};
+    std::array<Voice, maximum_voices> voices_{};
+    std::array<Grain, maximum_grains> grains_{};
+    Diagnostics diagnostics_{};
+};
+
+} // namespace neurogenic::granular

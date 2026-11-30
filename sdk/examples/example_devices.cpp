@@ -1,4 +1,5 @@
 #include "example_devices.hpp"
+#include "granular_reference.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -185,5 +186,6 @@ bool register_neurogenic_sdk_examples(neurogenic::DeviceRegistry &registry,
     asset.capabilities = DeviceCapability::audio_output | DeviceCapability::note_input |
                          DeviceCapability::assets | DeviceCapability::state;
     asset.asset_requirements = {"prepared immutable sample"}; asset.state_supported = true;
-    return registry.register_device(asset, {}, error);
+    if (!registry.register_device(asset, {}, error)) return false;
+    return register_neurogenic_granular_reference(registry, error);
 }
