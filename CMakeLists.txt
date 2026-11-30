@@ -539,19 +539,23 @@ if(NEUROGENIC_BUILD_TESTS)
     WILL_FAIL TRUE TIMEOUT 10)
   if(NEUROGENIC_ENABLE_SLINT AND NOT NEUROGENIC_ENABLE_SLINT_LINUXKMS)
     add_test(NAME neurogenic_slint_missing_display
-      COMMAND neurogenic --frontend slint --headless --run-for 0.05)
+      COMMAND ${CMAKE_COMMAND}
+        -DNEUROGENIC_FRONTEND_EXECUTABLE=$<TARGET_FILE:neurogenic>
+        -DNEUROGENIC_EXPECTED_DIAGNOSTIC=Slint.desktop.backend.requires
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyFrontendFailure.cmake)
     set_tests_properties(neurogenic_slint_missing_display PROPERTIES
-      WILL_FAIL TRUE TIMEOUT 10 ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY="
-      PASS_REGULAR_EXPRESSION
-        "Slint desktop backend requires an available Wayland or X11 display")
+      TIMEOUT 10)
   endif()
   if(NEUROGENIC_ENABLE_SLINT_LINUXKMS)
     add_test(NAME neurogenic_slint_missing_drm
-      COMMAND neurogenic --frontend slint --headless --run-for 0.05)
+      COMMAND ${CMAKE_COMMAND}
+        -DNEUROGENIC_FRONTEND_EXECUTABLE=$<TARGET_FILE:neurogenic>
+        -DNEUROGENIC_EXPECTED_DIAGNOSTIC=no.DRM.card.found
+        -DNEUROGENIC_BACKEND=linuxkms-software
+        -DNEUROGENIC_DRM_FIXTURE=${CMAKE_CURRENT_BINARY_DIR}/missing-drm-fixture
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyFrontendFailure.cmake)
     set_tests_properties(neurogenic_slint_missing_drm PROPERTIES
-      WILL_FAIL TRUE TIMEOUT 10
-      ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY=;SLINT_BACKEND=linuxkms-software"
-      PASS_REGULAR_EXPRESSION "no DRM card found under /dev/dri")
+      TIMEOUT 10)
   endif()
   if(NEUROGENIC_ENABLE_SLINT)
     add_executable(neurogenic_slint_rendered_tests

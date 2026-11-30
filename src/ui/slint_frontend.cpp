@@ -851,10 +851,13 @@ int run_slint_frontend(ApplicationService &application,
         (capabilities.linuxkms_software || capabilities.linuxkms_femtovg) &&
         (!selected || !*selected ||
          std::string_view(selected).starts_with("linuxkms"));
-    if (linuxkms_selected) {
+    const auto linuxfb = std::getenv("SLINT_BACKEND_LINUXFB");
+    if (linuxkms_selected && (!linuxfb || !*linuxfb)) {
         std::error_code filesystem_error;
         bool drm_card_available{};
-        const std::filesystem::path drm_directory{"/dev/dri"};
+        const auto drm_override = std::getenv("NEUROGENIC_DRM_DIRECTORY");
+        const std::filesystem::path drm_directory =
+            drm_override && *drm_override ? drm_override : "/dev/dri";
         for (std::filesystem::directory_iterator entry(
                  drm_directory, filesystem_error), end;
              !filesystem_error && entry != end;
@@ -867,7 +870,7 @@ int run_slint_frontend(ApplicationService &application,
         }
         if (!drm_card_available) {
             error = "Slint LinuxKMS backend cannot start: no DRM card found "
-                    "under /dev/dri";
+                    "under " + drm_directory.string();
             return 1;
         }
     }
