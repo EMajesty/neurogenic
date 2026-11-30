@@ -163,6 +163,44 @@ int main() {
                 "configured grain admission limit");
         pressure.reset(); require(pressure.diagnostics().active_grains == 0, "panic reset");
 
+        SharedAdmission shared{3};
+        Kernel cloud_a(48000, 31), cloud_b(48000, 32);
+        cloud_a.set_source(source_view(constant, 48000));
+        cloud_b.set_source(source_view(constant, 48000));
+        cloud_a.set_parameters(edge); cloud_b.set_parameters(edge);
+        cloud_a.set_shared_admission(&shared); cloud_b.set_shared_admission(&shared);
+        require(cloud_a.trigger(0) && cloud_b.trigger(0) && cloud_a.trigger(0),
+                "shared budget accepts first three grains");
+        require(!cloud_b.trigger(0) && shared.active == 3 && shared.rejected == 1,
+                "clouds compete deterministically for final shared slot");
+        cloud_a.set_grain_limit(0); // disabling A retains its two active grains
+        shared.limit = 1;           // reducing below active permits natural retirement only
+        require(!cloud_b.trigger(0) && shared.active == 3,
+                "over-budget retirement state blocks admission");
+        cloud_a.reset();
+        require(shared.active == 1 && !cloud_b.trigger(0),
+                "disabled-cloud retirement remains shared-accounted");
+        cloud_b.reset();
+        require(shared.active == 0 && cloud_b.trigger(0),
+                "admission recovers after natural retirement");
+
+        Kernel generation_reference(48000, 77), generation_reuse(48000, 77);
+        for (auto *kernel : {&generation_reference, &generation_reuse}) {
+            kernel->set_source(source_view(constant, 48000));
+            kernel->set_parameters(edge);
+            require(kernel->note_on(0), "generation note on");
+            kernel->set_voice_gain(0, 0.25F);
+            require(kernel->trigger(0), "generation old grain");
+        }
+        require(generation_reuse.note_on(0), "reuse voice slot");
+        generation_reuse.set_voice_gain(0, 1.0F);
+        std::array<float, 32> generation_ref_left{}, generation_ref_right{};
+        std::array<float, 32> generation_reuse_left{}, generation_reuse_right{};
+        generation_reference.process(generation_ref_left, generation_ref_right);
+        generation_reuse.process(generation_reuse_left, generation_reuse_right);
+        require(generation_ref_left == generation_reuse_left,
+                "surviving grain does not inherit reused-slot envelope");
+
         DeviceRegistry registry; std::string error;
         require(register_neurogenic_granular_reference(registry, error), "register wrapper");
         const auto *descriptor = registry.resolve(neurogenic_granular_reference_type);
@@ -259,6 +297,64 @@ int main() {
         require(production_processor->capture_state(production_captured, error) &&
                     production_captured.assets == production_state.assets,
                 "production state retains independent assets");
+
+        // Audio traversal is runtime-only: it must not rewrite the authored
+        // source-position value captured into project state.
+        const auto position_index = std::find_if(production_state.parameter_values.begin(),
+            production_state.parameter_values.end(), [](const auto &value) {
+                return value.id.value == "cloud-a-position";
+            });
+        const auto scan_index = std::find_if(production_state.parameter_values.begin(),
+            production_state.parameter_values.end(), [](const auto &value) {
+                return value.id.value == "cloud-a-scan-speed";
+            });
+        require(position_index != production_state.parameter_values.end() &&
+                    scan_index != production_state.parameter_values.end(),
+                "production traversal descriptors");
+        const auto position_runtime = static_cast<std::uint32_t>(
+            position_index - production_state.parameter_values.begin());
+        const auto scan_runtime = static_cast<std::uint32_t>(
+            scan_index - production_state.parameter_values.begin());
+        const std::array<DeviceEvent, 2> traversal_events{{
+            {DeviceEventType::parameter, 0, position_runtime, {104}, {}, 0.25F},
+            {DeviceEventType::parameter, 0, scan_runtime, {104}, {}, 2.0F}}};
+        production_context.events = traversal_events;
+        production_processor->process(production_context);
+        require(production_processor->capture_state(production_captured, error),
+                "capture after traversal");
+        require(std::find_if(production_captured.parameter_values.begin(),
+                    production_captured.parameter_values.end(), [](const auto &value) {
+                        return value.id.value == "cloud-a-position" && value.value == 0.25F;
+                    }) != production_captured.parameter_values.end(),
+                "runtime traversal does not mutate authored position");
+
+        // Asset slots are structural identities, not a compact list. An empty
+        // Cloud A slot must not shift Cloud B's binding into Cloud A.
+        auto cloud_b_state = production_state;
+        cloud_b_state.instance = {105};
+        cloud_b_state.assets = {{0}, {10}};
+        for (auto &value : cloud_b_state.parameter_values) {
+            if (value.id.value == "cloud-balance") value.value = 1.0F;
+            if (value.id.value == "cloud-a-enabled") value.value = 0.0F;
+        }
+        auto cloud_b_processor = production->source_factory();
+        require(cloud_b_processor->prepare(production_spec, cloud_b_state, error),
+                "prepare Cloud-B-only stable asset slot");
+        cloud_b_processor->activate();
+        std::array<float, 1024> cloud_b_left{}, cloud_b_right{};
+        const std::array<DeviceEvent, 1> cloud_b_events{{
+            {DeviceEventType::note_on, 0, 0, {105}, {1, 8, 1}, 1.0F, 60}}};
+        DeviceProcessContext cloud_b_context{silence, silence, cloud_b_left,
+            cloud_b_right, cloud_b_events, {}, {105}, 48000};
+        cloud_b_processor->process(cloud_b_context);
+        require(std::any_of(cloud_b_left.begin(), cloud_b_left.end(),
+                    [](float value) { return std::abs(value) > 1e-7F; }),
+                "Cloud B remains audible with empty Cloud A slot");
+        DeviceInstanceState cloud_b_captured;
+        require(cloud_b_processor->capture_state(cloud_b_captured, error) &&
+                    cloud_b_captured.assets == cloud_b_state.assets,
+                "empty Cloud A slot survives state capture");
+        cloud_b_processor->deactivate();
         production_processor->reset();
         production_left.fill(0); production_right.fill(0);
         const std::array<DeviceEvent, 1> no_events{{}};

@@ -24,9 +24,10 @@ starts per sample. Duration is at most 1000 ms and density at most 1000
 grains/second. Pool pressure rejects new grains and increments diagnostics; it
 never steals existing grains or expands the host event buffer.
 
-`synth.granular.v1` applies one 1–256 grain budget across its two clouds
-(default 64). With both enabled the split is deterministic and near-equal;
-disabling one cloud assigns the admitted budget to the other. It reserves one
+`synth.granular.v1` applies one strict 1–256 grain budget across its two clouds
+(default 64). Active retiring grains remain charged; enabled clouds borrow idle
+capacity, and a reduced over-budget pool admits nothing until natural
+retirement restores capacity. It reserves one
 kernel voice for explicit continuous generation and admits up to fifteen note
 voices (default eight). These are desktop-validated engineering limits, not
 G10 performance guarantees.

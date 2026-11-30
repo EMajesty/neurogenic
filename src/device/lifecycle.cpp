@@ -418,8 +418,12 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
         for (const auto &parameter : state.parameter_values)
             if (const auto index = parameter_index(parameter.id.value);
                 index < values_.size()) values_[index] = parameter.value;
+        effective_values_ = values_;
+        runtime_position_[0] = values_[base(0) + 5];
+        runtime_position_[1] = values_[base(1) + 5];
         kernels_[0] = std::make_unique<granular::Kernel>(sample_rate_, seed(0));
         kernels_[1] = std::make_unique<granular::Kernel>(sample_rate_, seed(1));
+        for (auto &kernel : kernels_) kernel->set_shared_admission(&shared_admission_);
         for (std::size_t cloud = 0; cloud < 2; ++cloud) {
             if (cloud < state.assets.size() && spec.prepared_assets) {
                 if (const auto *asset = spec.prepared_assets->find(state.assets[cloud])) {
@@ -454,12 +458,10 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
             std::span<float> right{context.output_right.data() + frame, 1};
             kernels_[0]->process(left, right);
             kernels_[1]->process(left, right);
-            const auto drive = values_[7];
-            const auto output = values_[8];
+            const auto drive = effective_values_[7];
+            const auto output = effective_values_[8];
             auto shape = [&](float input, float &filter) {
-                const auto cutoff = std::clamp(values_[5], 20.0F, 20000.0F);
-                const auto coefficient = 1.0F - std::exp(-6.2831853F * cutoff / sample_rate_);
-                filter += coefficient * (input - filter);
+                filter += filter_coefficient_ * (input - filter);
                 const auto driven = std::tanh(filter * (1.0F + drive * 7.0F));
                 return std::isfinite(driven) ? driven * output : 0.0F;
             };
@@ -473,6 +475,7 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
         continuous_active_ = false;
         panic_latched_ = true;
         filter_ = {};
+        shared_admission_ = {};
     }
     void deactivate() noexcept override { reset(); }
     bool capture_state(DeviceInstanceState &state, std::string &error) const override {
@@ -486,7 +489,12 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
 
   private:
     enum class EnvelopeStage : std::uint8_t { off, attack, sustain, release };
-    struct Voice { NoteIdentity note{}; EnvelopeStage stage{}; float level{}, velocity{}; };
+    struct Voice {
+        NoteIdentity note{};
+        EnvelopeStage stage{};
+        float level{}, velocity{};
+        std::array<std::uint64_t, 2> generation{};
+    };
     static std::uint64_t seed(std::size_t cloud) noexcept {
         return 0x4752414e554c4152ULL ^ (0x9e3779b97f4a7c15ULL * (cloud + 1));
     }
@@ -514,45 +522,51 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
         return parameter_count;
     }
     void apply_configuration() noexcept {
-        const auto total = static_cast<std::uint16_t>(std::clamp(values_[2], 1.0F, 256.0F));
-        const bool a = values_[base(0)] >= 0.5F, b = values_[base(1)] >= 0.5F;
-        kernels_[0]->set_grain_limit(a ? (b ? (total + 1) / 2 : total) : 0);
-        kernels_[1]->set_grain_limit(b ? (a ? total / 2 : total) : 0);
+        const auto total = static_cast<std::uint16_t>(std::clamp(effective_values_[2], 1.0F, 256.0F));
+        shared_admission_.limit = total;
+        const bool a = effective_values_[base(0)] >= 0.5F;
+        const bool b = effective_values_[base(1)] >= 0.5F;
+        // Both clouds may borrow idle capacity. A is processed first and wins
+        // the final simultaneous slot deterministically.
+        kernels_[0]->set_grain_limit(a ? total : 0);
+        kernels_[1]->set_grain_limit(b ? total : 0);
         for (std::size_t cloud = 0; cloud < 2; ++cloud) {
             const auto offset = base(cloud);
             auto source = sources_[cloud];
             if (source.valid()) {
                 const auto frames = source.frames;
                 source.region_begin = std::min<std::size_t>(frames - 1,
-                    static_cast<std::size_t>(values_[offset + 3] * (frames - 1)));
+                    static_cast<std::size_t>(effective_values_[offset + 3] * (frames - 1)));
                 source.region_end = std::max(source.region_begin + 1,
                     std::min(frames, static_cast<std::size_t>(
-                        values_[offset + 4] * frames)));
+                        effective_values_[offset + 4] * frames)));
             }
             kernels_[cloud]->set_source(source);
             granular::Parameters p;
-            p.position = values_[offset + 5];
-            p.position_spray = values_[offset + 8];
-            p.duration_ms = values_[offset + 9];
-            p.density = values_[offset + 10];
-            p.density_variation = values_[offset + 11];
-            p.duration_variation = values_[offset + 12];
-            p.pitch_semitones = values_[offset + 13];
-            p.pitch_variation = values_[offset + 14];
-            p.reverse_probability = values_[offset + 15];
-            p.stereo_spread = values_[offset + 16];
-            const auto balance = std::clamp(values_[9], -1.0F, 1.0F);
+            p.position = runtime_position_[cloud];
+            p.position_spray = effective_values_[offset + 8];
+            p.duration_ms = effective_values_[offset + 9];
+            p.density = effective_values_[offset + 10];
+            p.density_variation = effective_values_[offset + 11];
+            p.duration_variation = effective_values_[offset + 12];
+            p.pitch_semitones = effective_values_[offset + 13];
+            p.pitch_variation = effective_values_[offset + 14];
+            p.reverse_probability = effective_values_[offset + 15];
+            p.stereo_spread = effective_values_[offset + 16];
+            const auto balance = std::clamp(effective_values_[9], -1.0F, 1.0F);
             const auto balance_gain = cloud == 0 ? (1.0F - balance) * 0.5F
                                                  : (1.0F + balance) * 0.5F;
-            p.amplitude = values_[offset + 1] * balance_gain * 0.5F;
-            p.window = static_cast<granular::Window>(std::clamp<int>(values_[offset + 17], 0, 3));
-            p.interpolation = static_cast<granular::Interpolation>(std::clamp<int>(values_[offset + 18], 0, 1));
-            p.boundary = static_cast<granular::Boundary>(std::clamp<int>(values_[offset + 19], 0, 2));
+            p.amplitude = effective_values_[offset + 1] * balance_gain * 0.5F;
+            p.window = static_cast<granular::Window>(std::clamp<int>(effective_values_[offset + 17], 0, 3));
+            p.interpolation = static_cast<granular::Interpolation>(std::clamp<int>(effective_values_[offset + 18], 0, 1));
+            p.boundary = static_cast<granular::Boundary>(std::clamp<int>(effective_values_[offset + 19], 0, 2));
             kernels_[cloud]->set_parameters(p);
         }
+        const auto cutoff = std::clamp(effective_values_[5], 20.0F, 20000.0F);
+        filter_coefficient_ = 1.0F - std::exp(-6.2831853F * cutoff / sample_rate_);
     }
     void start_continuous_if_enabled() noexcept {
-        if (values_[0] < 0.5F || panic_latched_ || continuous_active_) return;
+        if (effective_values_[0] < 0.5F || panic_latched_ || continuous_active_) return;
         continuous_active_ = true;
         for (auto &kernel : kernels_) (void)kernel->note_on(15, 0.0F);
         for (auto &kernel : kernels_) kernel->set_voice_gain(15, 1.0F);
@@ -560,9 +574,14 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
     void handle_event(const DeviceEvent &event) noexcept {
         if (event.type == DeviceEventType::parameter ||
             event.type == DeviceEventType::modulation) {
-            if (event.runtime_parameter < values_.size()) {
-                const auto old_continuous = values_[0];
-                values_[event.runtime_parameter] = event.value;
+            if (event.runtime_parameter < values_.size() && std::isfinite(event.value)) {
+                const auto old_continuous = effective_values_[0];
+                effective_values_[event.runtime_parameter] = event.value;
+                if (event.type == DeviceEventType::parameter)
+                    values_[event.runtime_parameter] = event.value;
+                for (std::size_t cloud = 0; cloud < 2; ++cloud)
+                    if (event.runtime_parameter == base(cloud) + 5)
+                        runtime_position_[cloud] = std::clamp(event.value, 0.0F, 1.0F);
                 apply_configuration();
                 if (event.runtime_parameter == 0) {
                     if (event.value < 0.5F) {
@@ -574,17 +593,19 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
             return;
         }
         if (event.type == DeviceEventType::note_on) {
-            const auto limit = static_cast<std::size_t>(std::clamp(values_[1], 1.0F, 15.0F));
+            const auto limit = static_cast<std::size_t>(std::clamp(effective_values_[1], 1.0F, 15.0F));
             auto slot = std::find_if(voices_.begin(), voices_.begin() + limit,
                                      [](const Voice &v) { return v.stage == EnvelopeStage::off; });
             if (slot == voices_.begin() + limit) slot = voices_.begin();
             const auto index = static_cast<std::size_t>(slot - voices_.begin());
+            for (auto &kernel : kernels_) kernel->note_off(index);
             *slot = {event.note, EnvelopeStage::attack, 0.0F,
-                     std::clamp(event.value, 0.0F, 1.0F)};
+                     std::clamp(event.value, 0.0F, 1.0F), {}};
             for (std::size_t cloud = 0; cloud < 2; ++cloud) {
-                const auto root = values_[base(cloud) + 2];
+                const auto root = effective_values_[base(cloud) + 2];
                 (void)kernels_[cloud]->note_on(index,
                     static_cast<float>(event.pitch) - root);
+                slot->generation[cloud] = kernels_[cloud]->voice_generation(index);
             }
         } else if (event.type == DeviceEventType::note_off) {
             for (auto &voice : voices_)
@@ -593,8 +614,8 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
         }
     }
     void update_envelopes() noexcept {
-        const auto attack_frames = std::max(1.0F, values_[3] * sample_rate_);
-        const auto release_frames = std::max(1.0F, values_[4] * sample_rate_);
+        const auto attack_frames = std::max(1.0F, effective_values_[3] * sample_rate_);
+        const auto release_frames = std::max(1.0F, effective_values_[4] * sample_rate_);
         for (std::size_t index = 0; index < voices_.size(); ++index) {
             auto &voice = voices_[index];
             if (voice.stage == EnvelopeStage::attack) {
@@ -613,10 +634,15 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
     void update_traversal() noexcept {
         for (std::size_t cloud = 0; cloud < 2; ++cloud) {
             const auto offset = base(cloud);
-            if (values_[offset + 6] < 0.5F) {
-                values_[offset + 5] = std::clamp(values_[offset + 5] +
-                    values_[offset + 7] / sample_rate_, 0.0F, 1.0F);
-                auto p = kernels_[cloud]->parameters(); p.position = values_[offset + 5];
+            if (effective_values_[offset + 6] < 0.5F) {
+                auto next = runtime_position_[cloud] + effective_values_[offset + 7] / sample_rate_;
+                const auto boundary = static_cast<int>(effective_values_[offset + 19]);
+                if (boundary == static_cast<int>(granular::Boundary::wrap)) {
+                    next -= std::floor(next);
+                    if (next < 0.0F) next += 1.0F;
+                } else next = std::clamp(next, 0.0F, 1.0F);
+                runtime_position_[cloud] = next;
+                auto p = kernels_[cloud]->parameters(); p.position = next;
                 kernels_[cloud]->set_parameters(p);
             }
         }
@@ -624,11 +650,15 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
 
     DeviceInstanceState state_;
     std::array<float, parameter_count> values_{};
+    std::array<float, parameter_count> effective_values_{};
     std::array<std::unique_ptr<granular::Kernel>, 2> kernels_;
     std::array<std::shared_ptr<const Sample>, 2> owners_;
     std::array<granular::SourceView, 2> sources_;
     std::array<Voice, 15> voices_{};
     std::array<float, 2> filter_{};
+    std::array<float, 2> runtime_position_{};
+    granular::SharedAdmission shared_admission_{};
+    float filter_coefficient_{1.0F};
     std::uint32_t sample_rate_{48000};
     bool continuous_active_{}, panic_latched_{};
 };

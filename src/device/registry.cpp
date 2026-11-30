@@ -301,6 +301,13 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     add("cutoff", "Cutoff", "Hz", 20, 20000, 18000, "overview", 0,
         DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
     add("resonance", "Resonance", "%", 0, 0.95F, 0.1F, "overview", 0);
+    // Reserved for the production resonant tone stage. The current processor
+    // is deliberately one-pole; do not advertise a no-op destination.
+    granular.parameters.back().available = false;
+    granular.parameters.back().read_only = true;
+    granular.parameters.back().automatable = false;
+    granular.parameters.back().modulatable = false;
+    granular.parameters.back().lockable = false;
     add("drive", "Drive", "%", 0, 1, 0, "overview", 0);
     add("output", "Output", "x", 0, 2, 0.7F, "overview", 0);
     add("cloud-balance", "Cloud Balance", "%", -1, 1, 0, "overview", 0);

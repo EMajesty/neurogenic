@@ -9,6 +9,13 @@ dedicated activity UI and portable listening presets remain open, so full
 Task 104A acceptance is not claimed. Granular effect/live-buffer workflows
 remain Tasks 104B–104C.
 
+Task 104A2 hardens that milestone with strict cross-cloud grain admission,
+generation-owned grains, authored/runtime traversal separation, fixed cloud
+asset slots, unavailable marking for the unimplemented resonance control and a
+production-processor benchmark. TEST-001–009 are staged in
+`TEST_INFRASTRUCTURE_ROADMAP.md`; full ADSR, synchronization, pitch modes,
+authored seeds, presets and visualization remain Task 104A3.
+
 Task 102 adds provisional source SDK 0.1, explicit source-linked registration,
 installed CMake metadata, examples, validation and offline rendering. Dynamic
 loading and a stable binary ABI remain deferred.

@@ -57,6 +57,17 @@ struct Diagnostics {
     std::uint16_t active_voices{};
 };
 
+// One callback-owned counter can coordinate several kernels without sharing
+// either kernel's grain pool. Lowering limit never retires an audible grain;
+// admission resumes only after natural retirement brings active below limit.
+struct SharedAdmission {
+    std::uint16_t limit{256};
+    std::uint16_t active{};
+    std::uint64_t started{};
+    std::uint64_t rejected{};
+    std::uint64_t retired{};
+};
+
 struct Trigger {
     std::uint32_t frame_offset{};
     std::uint32_t voice{};
@@ -74,7 +85,9 @@ class Kernel {
     void set_source(SourceView) noexcept;
     void set_parameters(Parameters) noexcept;
     void set_grain_limit(std::uint16_t limit) noexcept;
+    void set_shared_admission(SharedAdmission *admission) noexcept;
     void set_voice_gain(std::uint32_t voice, float gain) noexcept;
+    [[nodiscard]] std::uint64_t voice_generation(std::uint32_t voice) const noexcept;
     [[nodiscard]] const Parameters &parameters() const noexcept { return parameters_; }
     [[nodiscard]] bool note_on(std::uint32_t voice, float pitch_semitones = 0.0F) noexcept;
     void note_off(std::uint32_t voice) noexcept;
@@ -97,10 +110,12 @@ class Kernel {
         double frames_until_spawn{};
         std::uint64_t random_state{};
         float gain{1.0F};
+        std::uint64_t generation{};
     };
     struct Grain {
         bool active{};
         std::uint16_t voice{};
+        std::uint64_t voice_generation{};
         SourceView source{};
         double position{};
         double increment{1.0};
@@ -108,7 +123,7 @@ class Kernel {
         Window window{Window::hann};
         Boundary boundary{Boundary::stop};
         Interpolation interpolation{Interpolation::linear};
-        float amplitude{}, left_gain{}, right_gain{}, tukey_alpha{};
+        float amplitude{}, left_gain{}, right_gain{}, tukey_alpha{}, detached_gain{1.0F};
     };
 
     [[nodiscard]] bool spawn(std::uint32_t voice) noexcept;
@@ -129,6 +144,8 @@ class Kernel {
     std::array<Grain, maximum_grains> grains_{};
     Diagnostics diagnostics_{};
     std::uint16_t grain_limit_{maximum_grains};
+    std::uint16_t active_grains_{};
+    SharedAdmission *shared_admission_{};
 };
 
 } // namespace neurogenic::granular

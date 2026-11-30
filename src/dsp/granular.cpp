@@ -39,9 +39,17 @@ void Kernel::set_grain_limit(std::uint16_t limit) noexcept {
     grain_limit_ = std::min<std::uint16_t>(limit, maximum_grains);
 }
 
+void Kernel::set_shared_admission(SharedAdmission *admission) noexcept {
+    shared_admission_ = admission;
+}
+
 void Kernel::set_voice_gain(std::uint32_t index, float gain) noexcept {
     if (index < voices_.size())
         voices_[index].gain = finite_clamp(gain, 0.0F, 1.0F, 0.0F);
+}
+
+std::uint64_t Kernel::voice_generation(std::uint32_t index) const noexcept {
+    return index < voices_.size() ? voices_[index].generation : 0;
 }
 
 void Kernel::set_parameters(Parameters value) noexcept {
@@ -65,6 +73,13 @@ void Kernel::set_parameters(Parameters value) noexcept {
 bool Kernel::note_on(std::uint32_t index, float pitch) noexcept {
     if (index >= voices_.size()) return false;
     auto &voice = voices_[index];
+    // Grains from the preceding occupant keep the last gain they heard. They
+    // remain window-bounded but can never follow this slot's new envelope.
+    for (auto &grain : grains_)
+        if (grain.active && grain.voice == index &&
+            grain.voice_generation == voice.generation)
+            grain.detached_gain = voice.gain;
+    if (++voice.generation == 0) ++voice.generation;
     voice.active = true;
     voice.pitch = finite_clamp(pitch, -48.0F, 48.0F, 0.0F);
     voice.frames_until_spawn = 0.0;
@@ -101,9 +116,12 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     if (!source_.valid() || voice_index >= voices_.size()) {
         ++diagnostics_.rejected; return false;
     }
-    const auto active = std::count_if(grains_.begin(), grains_.end(),
-                                      [](const Grain &g) { return g.active; });
-    if (active >= grain_limit_) { ++diagnostics_.rejected; return false; }
+    if (active_grains_ >= grain_limit_ ||
+        (shared_admission_ && shared_admission_->active >= shared_admission_->limit)) {
+        ++diagnostics_.rejected;
+        if (shared_admission_) ++shared_admission_->rejected;
+        return false;
+    }
     auto slot = std::find_if(grains_.begin(), grains_.end(), [](const Grain &g) { return !g.active; });
     if (slot == grains_.end()) { ++diagnostics_.rejected; return false; }
     auto &voice = voices_[voice_index];
@@ -130,11 +148,16 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     const auto pan = std::clamp(bipolar(parameters_.stereo_spread), -1.0F, 1.0F);
     const auto left_gain = std::sqrt(0.5F * (1.0F - pan));
     const auto right_gain = std::sqrt(0.5F * (1.0F + pan));
-    *slot = {true, static_cast<std::uint16_t>(voice_index), source_,
+    *slot = {true, static_cast<std::uint16_t>(voice_index), voice.generation, source_,
              start, increment, duration, 0, parameters_.window,
              parameters_.boundary, parameters_.interpolation, amplitude,
-             left_gain, right_gain, parameters_.tukey_alpha};
+             left_gain, right_gain, parameters_.tukey_alpha, voice.gain};
+    ++active_grains_;
     ++diagnostics_.started;
+    if (shared_admission_) {
+        ++shared_admission_->active;
+        ++shared_admission_->started;
+    }
     return true;
 }
 
@@ -236,15 +259,23 @@ void Kernel::process(std::span<float> left, std::span<float> right,
         for (auto &grain : grains_) {
             if (!grain.active) continue;
             if (grain.age >= grain.duration || !position_valid(grain.source, grain.position, grain.boundary)) {
-                grain.active = false; ++diagnostics_.retired; continue;
+                grain.active = false; --active_grains_; ++diagnostics_.retired;
+                if (shared_admission_) { --shared_admission_->active; ++shared_admission_->retired; }
+                continue;
             }
+            const auto &owner = voices_[grain.voice];
+            const auto voice_gain = owner.generation == grain.voice_generation
+                                      ? owner.gain : grain.detached_gain;
             const auto envelope = grain_window(grain) * grain.amplitude *
-                                  voices_[grain.voice].gain;
+                                  voice_gain;
             sum_left += read(grain, 0) * envelope * grain.left_gain;
             sum_right += read(grain, grain.source.channels == 1 ? 0 : 1) * envelope * grain.right_gain;
             grain.position += grain.increment;
             ++grain.age;
-            if (grain.age >= grain.duration) { grain.active = false; ++diagnostics_.retired; }
+            if (grain.age >= grain.duration) {
+                grain.active = false; --active_grains_; ++diagnostics_.retired;
+                if (shared_admission_) { --shared_admission_->active; ++shared_admission_->retired; }
+            }
         }
         const auto safe = [&](float value) {
             value *= parameters_.output_gain;
@@ -256,12 +287,19 @@ void Kernel::process(std::span<float> left, std::span<float> right,
 }
 
 void Kernel::reset() noexcept {
+    if (shared_admission_) {
+        shared_admission_->active = static_cast<std::uint16_t>(
+            shared_admission_->active >= active_grains_
+                ? shared_admission_->active - active_grains_ : 0);
+        shared_admission_->retired += active_grains_;
+    }
     grains_ = {}; voices_ = {}; diagnostics_ = {};
+    active_grains_ = 0;
 }
 
 Diagnostics Kernel::diagnostics() const noexcept {
     auto result = diagnostics_;
-    result.active_grains = static_cast<std::uint16_t>(std::count_if(grains_.begin(), grains_.end(), [](const Grain &g) { return g.active; }));
+    result.active_grains = active_grains_;
     result.active_voices = static_cast<std::uint16_t>(std::count_if(voices_.begin(), voices_.end(), [](const Voice &v) { return v.active; }));
     return result;
 }

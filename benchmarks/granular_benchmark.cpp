@@ -1,5 +1,10 @@
 #include "neurogenic/dsp/granular.hpp"
+#include "neurogenic/audio/sample.hpp"
+#include "neurogenic/device/assets.hpp"
+#include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/device/registry.hpp"
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -60,4 +65,69 @@ int main() {
     std::cout << "neurogenic.granular-benchmark.v1 interpolation=linear instances=4"
               << " grains_per_instance=64 block=128 ns_per_host_block="
               << multi_elapsed / multi_iterations << '\n';
+
+    // Measure the registered production processor, including two-cloud
+    // scheduling, voice envelopes, traversal and the tone/output stage.
+    neurogenic::DeviceRegistry registry; std::string error;
+    if (!neurogenic::register_builtin_devices(registry, error)) return 2;
+    const auto *descriptor = registry.resolve("synth.granular.v1");
+    auto sample = std::make_shared<neurogenic::Sample>();
+    sample->sample_rate = 48000; sample->channels = 2; sample->interleaved = source;
+    const std::array<neurogenic::PreparedSampleAsset, 1> prepared{{{{1}, 1, sample}}};
+    neurogenic::PreparedDeviceAssets assets;
+    if (!assets.prepare(prepared, 48000, error)) return 3;
+    for (const auto clouds : {1U, 2U})
+        for (const auto budget : {64U, 128U, 256U})
+            for (const auto block : {64U, 128U, 256U})
+                for (const auto quality : {0U, 1U}) {
+                    neurogenic::DeviceInstanceState state;
+                    state.type = descriptor->type; state.instance = {900};
+                    state.implementation_version = descriptor->implementation_version;
+                    state.state_format = descriptor->state_format;
+                    state.audio_outputs = 2; state.assets = {{1}, {1}};
+                    for (const auto &parameter : descriptor->parameters) {
+                        auto value = parameter.default_value;
+                        if (parameter.id.value == "grain-budget") value = budget;
+                        if (parameter.id.value == "cloud-b-enabled") value = clouds == 2;
+                        if (parameter.id.value.ends_with("density")) value = 1000;
+                        if (parameter.id.value.ends_with("duration")) value = 1000;
+                        if (parameter.id.value.ends_with("interpolation")) value = quality;
+                        state.parameter_values.push_back({parameter.id, value});
+                    }
+                    neurogenic::DevicePrepareSpecification spec;
+                    spec.maximum_block_size = 256; spec.prepared_assets = &assets;
+                    auto processor = descriptor->source_factory();
+                    if (!processor->prepare(spec, state, error)) return 4;
+                    processor->activate();
+                    std::vector<float> in(block), out_l(block), out_r(block);
+                    const std::array<neurogenic::DeviceEvent, 4> notes{{
+                        {neurogenic::DeviceEventType::note_on, 0, 0, {900}, {1,1,1}, 1, 48},
+                        {neurogenic::DeviceEventType::note_on, 0, 0, {900}, {1,1,2}, 1, 55},
+                        {neurogenic::DeviceEventType::note_on, 0, 0, {900}, {1,1,3}, 1, 60},
+                        {neurogenic::DeviceEventType::note_on, 0, 0, {900}, {1,1,4}, 1, 67}}};
+                    neurogenic::DeviceProcessContext context{in, in, out_l, out_r,
+                        notes, {}, {900}, 48000};
+                    for (unsigned warm = 0; warm < 8; ++warm) {
+                        processor->process(context); context.events = {};
+                    }
+                    std::vector<long long> samples; samples.reserve(96);
+                    unsigned overruns{};
+                    for (unsigned iteration = 0; iteration < 96; ++iteration) {
+                        const auto begin = std::chrono::steady_clock::now();
+                        processor->process(context);
+                        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - begin).count();
+                        samples.push_back(ns);
+                        overruns += ns > static_cast<long long>(block) * 1000000000LL / 48000;
+                    }
+                    std::sort(samples.begin(), samples.end());
+                    std::cout << "neurogenic.granular-production-benchmark.v1 clouds=" << clouds
+                              << " budget=" << budget << " block=" << block
+                              << " interpolation=" << (quality ? "cubic" : "linear")
+                              << " median_ns=" << samples[samples.size()/2]
+                              << " p95_ns=" << samples[samples.size()*95/100]
+                              << " peak_ns=" << samples.back()
+                              << " deadline_overruns=" << overruns << '\n';
+                    processor->deactivate();
+                }
 }

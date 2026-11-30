@@ -9,6 +9,9 @@ tempo/pitch-mode and richer visualization gates remain open. Tasks 104B–104C
 build the granular effect and rolling buffer; Task 104D drone and Task 104E
 drum synthesis remain independent.
 
+Task 104A2 establishes strict shared admission and generation-aware ownership.
+The TEST-001–004 harness foundation should precede Task 104A3 musical expansion.
+
 Task 101C3 establishes the mixed legacy/generic processing bridge, unified
 graph history and stable ordinary automation/modulation destinations needed by
 native migration. Task 101C2 establishes project-owned generic graph persistence and shared

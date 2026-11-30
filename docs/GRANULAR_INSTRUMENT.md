@@ -14,27 +14,35 @@ voice, while `NoteIdentity` owns release; overlapping notes of equal pitch are
 not conflated. Fifteen note voices are available and slot 15 is reserved for
 explicit continuous generation. Default authored polyphony is eight.
 
-The per-instance grain budget is 1–256 (default 64). When both clouds are
-enabled, A receives the odd extra slot and B receives the remaining half. A
-disabled cloud admits no new grains and the enabled cloud receives the whole
-budget. Existing grains finish normally. Pressure rejects new grains without
-stealing an audible grain. Kernel start limits remain bounded at 16 starts per
-sample per cloud.
+The per-instance grain budget is 1–256 (default 64). A callback-owned shared
+counter includes active and retiring grains from both kernels. Enabled clouds
+may borrow all idle capacity; because A is processed first, A wins a genuinely
+simultaneous request for the final slot deterministically. Disabling a cloud
+blocks its new starts but its tails remain counted. Reducing the budget below
+the active count permits natural retirement and rejects every new start until
+the count is below the new limit. No audible grain is stolen.
 
-Attack and release are applied per musical voice. New grains continue during
-release and voice generation stops when the bounded release reaches zero;
-existing grains then finish within the 1000 ms maximum duration. PANIC/reset
+Attack and release are applied per musical voice. Grain ownership records the
+voice-slot generation, so a surviving grain cannot inherit a newly stolen
+slot's envelope. Voice stealing is deterministic (first admitted slot when all
+are occupied), and stale note-off identity cannot release its replacement.
+PANIC/reset
 clears all voices and grains and latches continuous generation off. Continuous
 generation can only resume after its authored switch is toggled off and on (or
 a newly activated project explicitly enables it).
 
-Each cloud persists its own asset reference, root note, region, position,
+Each cloud persists its own fixed asset slot, root note, region, position,
 freeze, signed scan speed, spray, duration, density and variation, pitch and
 variation, reverse probability, stereo width, window, interpolation and
 boundary policy. Freeze stops traversal, not grain production; authoring the
 position while frozen remains valid. Pitch and scan speed are independent.
-Active grains retain their spawn-time immutable source view when a prepared
+An empty A slot is represented explicitly and never shifts B into A. Active
+grains retain their spawn-time immutable source view when a prepared
 asset version changes.
+
+Authored position is separate from the callback traversal cursor. Manual
+position events reset the cursor; freeze holds it; unfreeze resumes from it;
+capture/save persists the authored position, not transient playback progress.
 
 The output stage provides a smoothed one-pole low-pass tone control, drive and
 level. Density/polyphony gain management is deliberately conservative and no
@@ -58,8 +66,8 @@ following requested production refinements remain explicit follow-up work:
   or traversal are not yet exposed;
 - seed authoring and pan/amplitude variation remain kernel-level rather than
   production descriptors;
-- the resonant component of the requested filter is not yet implemented (the
-  current tone stage is a stable one-pole low-pass); and
+- resonance is explicitly unavailable/non-assignable until a bounded resonant
+  tone stage replaces the current stable one-pole low-pass; and
 - the generic Sound UI is authoritative; a bounded dual-waveform/activity
   visualization and portable asset-bearing factory presets are not included.
 
