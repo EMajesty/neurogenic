@@ -43,6 +43,12 @@ prepared off-thread; exact fixtures prove tails and voices survive unrelated
 compatible edits. Shared/per-voice-modulated synth configurations and the
 sampler retain their proven legacy owners. See `DEVICE_RUNTIME_TRANSFER.md`.
 
+Task 101F precomputes compatible transfer plans on the control thread. Callback
+activation validates only the expected source graph generation, bounded source
+entry index and numeric instance identity. `sample.main` uses a host-rendered
+adapter: the existing AudioEngine voice/version service renders once into the
+track buffer, then the prepared chain consumes that buffer.
+
 ## Missing implementations
 
 Missing device configuration retains stable type/instance identity and bounded

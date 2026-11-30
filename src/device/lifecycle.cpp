@@ -45,6 +45,40 @@ class MissingDevice final : public DeviceProcessor {
     bool effect_{};
 };
 
+// The production sampler's voices and immutable sample versions remain owned
+// by AudioEngine. This lifecycle adapter represents that already-rendered
+// source in a prepared track chain without introducing a second voice pool.
+class NativeSamplerAdapter final : public DeviceProcessor {
+  public:
+    bool prepare(const DevicePrepareSpecification &spec,
+                 const DeviceInstanceState &state, std::string &error) override {
+        if (spec.audio_inputs != 2 || spec.audio_outputs != 2) {
+            error = "host-rendered sampler adapter requires stereo input";
+            return false;
+        }
+        state_ = state;
+        error.clear();
+        return true;
+    }
+    void activate() noexcept override {}
+    void process(DeviceProcessContext &context) noexcept override {
+        std::copy(context.input_left.begin(), context.input_left.end(),
+                  context.output_left.begin());
+        std::copy(context.input_right.begin(), context.input_right.end(),
+                  context.output_right.begin());
+    }
+    void reset() noexcept override {}
+    void deactivate() noexcept override {}
+    bool capture_state(DeviceInstanceState &state,
+                       std::string &error) const override {
+        state = state_;
+        error.clear();
+        return true;
+    }
+  private:
+    DeviceInstanceState state_;
+};
+
 class ProofInstrument final : public DeviceProcessor {
   public:
     bool prepare(const DevicePrepareSpecification &spec,
@@ -295,7 +329,7 @@ class NativeSubtractiveSynthDevice final : public DeviceProcessor {
             error = "subtractive synth requires note input and stereo output";
             return false;
         }
-        synth_ = std::make_unique<SubtractiveSynth>(spec.sample_rate, 16);
+        synth_ = std::make_unique<SubtractiveSynth>(spec.sample_rate, 32);
         state_ = state;
         constexpr std::array<std::string_view, 12> identities{
             "waveform", "attack", "decay", "sustain", "release", "cutoff",
@@ -426,6 +460,9 @@ std::unique_ptr<DeviceProcessor> native_saturation_device_factory() {
 std::unique_ptr<DeviceProcessor> native_subtractive_synth_device_factory() {
     return std::make_unique<NativeSubtractiveSynthDevice>();
 }
+std::unique_ptr<DeviceProcessor> native_sampler_adapter_factory() {
+    return std::make_unique<NativeSamplerAdapter>();
+}
 
 struct PreparedDeviceGraph::Runtime {
     struct Entry {
@@ -436,6 +473,8 @@ struct PreparedDeviceGraph::Runtime {
         DeviceRoutingId routing{};
         std::vector<DeviceParameterDescriptor> parameters;
         std::unique_ptr<DeviceProcessor> processor;
+        std::uint8_t transfer_source{0xff};
+        bool host_rendered_source{};
         bool transferred{};
     };
     DevicePrepareSpecification specification;
@@ -443,6 +482,7 @@ struct PreparedDeviceGraph::Runtime {
     std::vector<float> a_left, a_right, b_left, b_right;
     std::array<DeviceEvent, maximum_events_per_block> filtered{};
     std::uint64_t generation{};
+    std::uint64_t transfer_source_generation{};
     std::atomic<bool> active{};
 };
 
@@ -520,6 +560,8 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
             }
             entry.category = descriptor->category;
             entry.parameters = descriptor->parameters;
+            entry.host_rendered_source =
+                prepared_state.type.value == sample_instrument_id;
             if (prepared_state.parameter_values.empty()) {
                 if (prepared_state.parameters.size() > descriptor->parameters.size()) {
                     error = "legacy positional parameter state is oversized";
@@ -576,7 +618,7 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
             }
             // A new instrument begins a separate bounded track-local chain.
             has_source = true;
-            instance_spec.audio_inputs = 0;
+            instance_spec.audio_inputs = entry.host_rendered_source ? 2 : 0;
             active_track = entry.track;
         } else if (entry.category == DeviceCategory::audio_effect) {
             // An effect-only chain consumes the existing track buffer. This is
@@ -606,9 +648,42 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
     runtime_ = std::move(candidate); error.clear(); return true;
 }
 
+void PreparedDeviceGraph::prepare_processor_transfers_from(
+    const PreparedDeviceGraph &previous) noexcept {
+    if (!runtime_ || !previous.runtime_) return;
+    runtime_->transfer_source_generation = previous.runtime_->generation;
+    for (auto &next : runtime_->entries) {
+        next.transfer_source = 0xff;
+        for (std::size_t index = 0; index < previous.runtime_->entries.size();
+             ++index) {
+            const auto &old = previous.runtime_->entries[index];
+            // Parameters are intentionally excluded. Accepted authored values
+            // are reconciled by ordinary bounded events and must not force a
+            // voice/tail reset during an unrelated structural edit.
+            if (old.state.instance == next.state.instance &&
+                old.state.type == next.state.type &&
+                old.state.implementation_version ==
+                    next.state.implementation_version &&
+                old.state.state_format == next.state.state_format &&
+                old.state.audio_inputs == next.state.audio_inputs &&
+                old.state.audio_outputs == next.state.audio_outputs &&
+                old.state.assets == next.state.assets &&
+                old.state.opaque == next.state.opaque &&
+                old.category == next.category && old.track == next.track &&
+                old.routing_scope == next.routing_scope &&
+                old.routing == next.routing &&
+                old.host_rendered_source == next.host_rendered_source) {
+                next.transfer_source = static_cast<std::uint8_t>(index);
+                break;
+            }
+        }
+    }
+}
+
 std::size_t PreparedDeviceGraph::transfer_compatible_processors_from(
     PreparedDeviceGraph &previous) noexcept {
     if (!runtime_ || !previous.runtime_ ||
+        runtime_->transfer_source_generation != previous.runtime_->generation ||
         runtime_->specification.sample_rate !=
             previous.runtime_->specification.sample_rate ||
         runtime_->specification.maximum_block_size !=
@@ -618,25 +693,13 @@ std::size_t PreparedDeviceGraph::transfer_compatible_processors_from(
         return 0;
     std::size_t transferred{};
     for (auto &next : runtime_->entries) {
-        const auto found = std::find_if(
-            previous.runtime_->entries.begin(), previous.runtime_->entries.end(),
-            [&](const auto &old) {
-                return old.state.instance == next.state.instance &&
-                       old.state.type == next.state.type &&
-                       old.state.implementation_version ==
-                           next.state.implementation_version &&
-                       old.state.state_format == next.state.state_format &&
-                       old.state.audio_inputs == next.state.audio_inputs &&
-                       old.state.audio_outputs == next.state.audio_outputs &&
-                       old.state.parameter_values == next.state.parameter_values &&
-                       old.state.assets == next.state.assets &&
-                       old.state.opaque == next.state.opaque &&
-                       old.category == next.category && old.track == next.track &&
-                       old.routing_scope == next.routing_scope &&
-                       old.routing == next.routing;
-            });
-        if (found == previous.runtime_->entries.end()) continue;
-        std::swap(next.processor, found->processor);
+        if (next.transfer_source >= previous.runtime_->entries.size()) continue;
+        auto &old = previous.runtime_->entries[next.transfer_source];
+        // The source generation and prepared numeric index make this callback
+        // check bounded. Numeric instance identity prevents accidental reuse
+        // if a malformed plan is ever presented.
+        if (old.state.instance != next.state.instance) continue;
+        std::swap(next.processor, old.processor);
         next.transferred = true;
         ++transferred;
     }
@@ -705,7 +768,18 @@ void PreparedDeviceGraph::process(std::span<float> left,
         }
         if (entry.category == DeviceCategory::instrument) {
             has_chain = true;
-            replaces_track = false;
+            if (entry.host_rendered_source && mixer) {
+                auto legacy_left = mixer->mutable_track_left(entry.track);
+                auto legacy_right = mixer->mutable_track_right(entry.track);
+                if (legacy_left.size() != left.size() ||
+                    legacy_right.size() != right.size())
+                    continue;
+                input_left = legacy_left;
+                input_right = legacy_right;
+                replaces_track = true;
+            } else {
+                replaces_track = false;
+            }
         } else if (!has_chain) {
             if (!mixer) continue;
             auto legacy_left = mixer->mutable_track_left(entry.track);

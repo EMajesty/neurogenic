@@ -38,5 +38,6 @@ version-1 decoding. Unambiguous old effect chains migrate to identity-owned
 state; ambiguous shared-instance chains remain on the compatibility rack.
 Task 101C3 history stores the same value-owned configuration and never runtime
 pointers. Task 101E adds conservative identity-owned synth migration while
-retaining shared/per-voice compatibility configurations. Task 101F must add the
-sampler migration before T100-002/T100-003 can close.
+retaining shared/per-voice compatibility configurations. Task 101F adds stable
+sampler instance and asset references for eligible projects; shared sampler
+voices and retained synth paths keep T100-002/T100-003 partially open.

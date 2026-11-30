@@ -199,6 +199,10 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     auto sample = instrument(sample_instrument_id, "Sample Instrument",
                              DeviceCapability::assets |
                                  DeviceCapability::parameters);
+    sample.factory = DeviceFactoryBoundary::source_factory_reserved;
+    sample.source_factory = &native_sampler_adapter_factory;
+    sample.ports = {2, 2, 2, 2, true, false};
+    sample.capabilities = sample.capabilities | DeviceCapability::audio_input;
     sample.parameters = {
         make_parameter("gain", "Gain", "x", 0, 2, 1),
         make_parameter("pitch", "Pitch", "st", -48, 48, 0),

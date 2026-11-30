@@ -30,8 +30,11 @@ processor. Transferred processors are not activated twice. The retiring graph
 is marked by the callback and deactivated, reclaimed and destroyed only by the
 control thread.
 
-The operation is bounded by the 16-instance prepared graph limit. It performs
-no allocation, destruction, locking, discovery or persistent string lookup.
+Task 101F precomputes compatibility on the control thread. Activation validates
+an expected source graph generation plus bounded numeric entry/instance IDs.
+The operation is bounded by the 16-instance prepared graph limit and performs
+no allocation, destruction, locking, discovery, persistent string lookup or
+parameter/asset/opaque-state comparison.
 Cancellation before activation performs no transfer. Project-generation
 validation remains the prepared-transaction admission and activation guard.
 PANIC resets the active graph and deliberately ends retained voices and tails.

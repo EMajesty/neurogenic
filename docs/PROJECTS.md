@@ -1,5 +1,11 @@
 # Project persistence
 
+Task 101F atomically migrates eligible single-owner `sample.main` tracks to
+stable device instance state containing project sample-slot asset references.
+Slice/pad metadata and PCM assets retain their existing project ownership.
+Shared sampler configurations or admission failures retain the complete legacy
+representation; repeated save/reopen is non-destructive and idempotent.
+
 Timeline format 12 persists named project-owned Performance banks, their
 primary/secondary parameter and action layers, typed arguments, labels and
 launcher-pad references. Pre-12 explicit logical pad positions migrate

@@ -3,7 +3,9 @@
 Task 100 consolidates 096-099 acceptance and specifies the next architecture.
 The migration is split into 101A registry identities, 101B prepared lifecycle
 and state, 101C generic descriptors/presentation, and 101D-101F native effect,
-synth and sampler migrations. Task 102 delivers a source-level SDK; Tasks
+synth and sampler migrations. The owner reports the G10 reference mini PC is
+available and its display is pending OS-002 bring-up. Task 102 delivers a
+source-level SDK; Tasks
 103-106 cover the granular kernel, native creative devices, CLAP, then VST3.
 No public ABI or plugin host is implemented by Task 100.
 

@@ -1,5 +1,9 @@
 # Slint UI foundation
 
+Task 101F retains the production Sample and Slice screens as the rich asset
+interface. Waveform, slice, boundary and recording actions continue through
+shared application services rather than a UI-owned device model.
+
 The generated Sound and FX views consume the copied `generic_devices`
 application snapshot. Registered instruments, selected instances, effect
 chains, descriptor pages, formatted values, bypass and missing-device state are

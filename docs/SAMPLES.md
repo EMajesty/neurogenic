@@ -1,5 +1,10 @@
 # Live sample management
 
+The registered `sample.main` lifecycle is a host-rendered adapter. SampleManager
+and AudioEngine's immutable version slots remain authoritative for loading,
+replacement and active-voice retention. See `DEVICE_ASSET_ACCESS.md` and
+`NATIVE_SAMPLER_MIGRATION.md`.
+
 Arrangement audio clips reuse immutable sample versions and the sample voice
 pool. Active clips retain old versions across replacement; new activations use
 the current audio-active slot. See [AUDIO_CLIPS.md](AUDIO_CLIPS.md).

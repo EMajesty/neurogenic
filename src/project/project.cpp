@@ -427,6 +427,60 @@ void migrate_native_synth(Project &project) {
     if (migrate_native_synth_candidate(candidate))
         project = std::move(candidate);
 }
+
+bool migrate_native_sampler_candidate(Project &project) {
+    std::map<InstrumentInstanceId, TrackId> owners;
+    bool shared{};
+    for (const auto &track : project.timeline.tracks) {
+        if (track.instrument_id != sample_instrument_id) continue;
+        const auto [owner, inserted] = owners.emplace(
+            track.instrument_instance_id, track.id);
+        if (!inserted && owner->second != track.id) shared = true;
+    }
+    if (owners.empty()) return true;
+    // The production voice pool and pad map are intentionally shared. A
+    // shared authored sampler instance therefore remains entirely on the
+    // compatibility path until a graph instance can address multiple tracks.
+    if (shared || project.devices.instances.size() + owners.size() >
+                      DeviceGraphConfiguration::maximum_instances ||
+        project.samples.sample_paths.size() > DeviceInstanceState::maximum_assets)
+        return false;
+    std::set<std::uint64_t> identities;
+    for (const auto &entry : project.devices.instances)
+        identities.insert(entry.state.instance.value);
+    for (const auto &[instance, track] : owners) {
+        if (!instance || instance > maximum_instrument_instances ||
+            identities.contains(instance))
+            return false;
+        identities.insert(instance);
+        DeviceInstanceConfiguration device;
+        device.category = DeviceCategory::instrument;
+        device.track = track;
+        device.routing_scope = DeviceRoutingScope::track;
+        device.routing.value = track;
+        device.missing_allowed = false;
+        device.state.type.value = sample_instrument_id;
+        device.state.instance.value = instance;
+        device.state.implementation_version = {1, 0, 0};
+        device.state.state_format.value = 1;
+        device.state.audio_outputs = 2;
+        device.state.parameter_values = {
+            {{"gain"}, 1.0F}, {{"pitch"}, 0.0F},
+            {{"start"}, 0.0F}, {{"end"}, 1.0F}};
+        for (const auto &[slot, path] : project.samples.sample_paths) {
+            (void)path;
+            device.state.assets.push_back({slot});
+        }
+        project.devices.instances.push_back(std::move(device));
+    }
+    return true;
+}
+
+void migrate_native_sampler(Project &project) {
+    Project candidate = project;
+    if (migrate_native_sampler_candidate(candidate))
+        project = std::move(candidate);
+}
 std::optional<ParameterDestination> resolve_project_device_parameter(
     const DeviceGraphConfiguration &devices, std::string_view id) {
     if (!id.starts_with("device.")) return std::nullopt;
@@ -1492,6 +1546,7 @@ Project load_project(const std::filesystem::path &directory,
             throw std::runtime_error("too many project parameters");
     }
     migrate_native_synth(result);
+    migrate_native_sampler(result);
     if (metrics) {
         metrics->elapsed_microseconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(

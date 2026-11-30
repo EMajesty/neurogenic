@@ -222,6 +222,10 @@ See [implementation status](docs/STATUS.md),
 | Interfaces | [Slint](docs/SLINT_UI.md), [controllers](docs/CONTROLLERS.md), [MIDI](docs/MIDI.md) |
 | Development and hardware | [Benchmarks](docs/BENCHMARKS.md), [hardware testing](docs/HARDWARE_TESTING.md), [CI](docs/CI.md) |
 
+The production sampler lifecycle boundary and prepared immutable asset contract
+are documented in [native sampler migration](docs/NATIVE_SAMPLER_MIGRATION.md)
+and [device asset access](docs/DEVICE_ASSET_ACCESS.md).
+
 ## License
 
 Original NEUROGENIC contributions are MIT-licensed. Dependencies retain their

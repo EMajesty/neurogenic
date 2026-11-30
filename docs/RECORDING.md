@@ -1,5 +1,9 @@
 # Audio recording and internal resampling
 
+Task 101F does not introduce a device recorder. Audio/sample recording,
+resampling and live-loop finalization continue publishing immutable samples via
+the recording coordinator and SampleManager.
+
 Musical-event input quantization is non-destructive and disabled by default.
 Live monitoring retains the accepted trigger time; application-thread batch
 publication attaches the destination pattern's grid and strength to the

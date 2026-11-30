@@ -1,5 +1,9 @@
 # Application history and content transactions
 
+Sampler migration does not copy PCM into history. Sample assignment, slice and
+recording edits retain stable asset/version references; prepared runtime
+resources never enter an undo snapshot.
+
 Generic graph publication adopts project state only after engine
 acknowledgement. Task 101C3 adds value-owned structural and parameter history;
 Undo/Redo republishes the graph through that same acknowledged path.

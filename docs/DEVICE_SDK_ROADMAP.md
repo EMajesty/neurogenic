@@ -18,6 +18,10 @@ author implements lifecycle, processing, parameters, bounded state and tests;
 they do not modify the sequencer, application service, Slint pages or controller
 firmware.
 
+Task 101F's bounded `PreparedDeviceAssets` contract is the source-level asset
+foundation for sampler, granular and live-buffer examples. The precise Task 102
+entry gate is recorded in `docs/audit/task-100/DEVICE_SDK_READINESS.md`.
+
 Tooling should validate IDs, descriptor ranges, port layouts, state migration,
 maximum block/event capacities, NaN/denormal behaviour, allocation/lock probes,
 determinism, preset round-trips and malformed-state recovery. Standalone offline

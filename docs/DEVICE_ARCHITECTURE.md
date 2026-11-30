@@ -17,14 +17,16 @@ Task 101C2 persists the authored generic graph in project format 6 and admits
 structural edits through acknowledged prepared transactions. Runtime resources
 remain separate from authored configuration. Native-effect compatibility
 migration and independent synth migration are implemented; shared/per-voice
-synth compatibility and sampler migration remain explicit next gates.
+synth compatibility remains explicit. Task 101F registers `sample.main` through
+a host-rendered lifecycle adapter and adds bounded immutable asset access while
+retaining the proven shared sampler voice/version authority.
 
 Status: Task 100 design specification with Tasks 101A/101B foundations
 implemented. Stable registry metadata, coordinated prepared publication, an
 internal source factory, prepared graph lifecycle, bounded block/event boundary,
 and versioned state envelope now exist. Generic proof devices and migrated
-native effects/synth traverse ordinary engine audio. The sampler is not yet
-migrated. This is not
+native effects/synth traverse ordinary engine audio. Eligible sampler tracks
+now participate in the graph through the host-rendered adapter. This is not
 a public ABI or claim of external plug-in support.
 
 ## Current source inventory

@@ -1,5 +1,6 @@
 #include "neurogenic/audio/engine.hpp"
 #include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/device/assets.hpp"
 #include "neurogenic/dsp/effect_chain.hpp"
 #include "neurogenic/project/project.hpp"
 #include <array>
@@ -193,27 +194,27 @@ int main() {
          DeviceCategory::instrument},
         {state(proof_effect_type, 102, 2.0F), true,
          DeviceCategory::audio_effect}};
-    AudioEngine engine;
+    auto engine = std::make_unique<AudioEngine>();
     std::uint8_t graph{};
-    require(engine.prepare_device_graph(configuration, registry, 1, graph, error),
+    require(engine->prepare_device_graph(configuration, registry, 1, graph, error),
             error);
     std::uint64_t transaction{};
     ModulationConfiguration modulation;
-    require(engine.publish_prepared_transaction(
+    require(engine->publish_prepared_transaction(
                 timeline(), mixer(1), modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
             error);
     const NoteIdentity owner{1, 2, 3};
-    require(engine.queue_device_event(
+    require(engine->queue_device_event(
                 {DeviceEventType::note_on, 4, 0, {101}, owner, 0.5F, 60}) &&
-                engine.queue_device_event(
+                engine->queue_device_event(
                 {DeviceEventType::parameter, 8, 0, {102}, {}, 1.0F, 0}) &&
-                engine.queue_device_event(
+                engine->queue_device_event(
                 {DeviceEventType::note_off, 12, 0, {101}, owner, 0.0F, 60}),
             "device event queue rejected bounded fixture");
     std::array<float, 16> left{}, right{};
-    engine.process(left, right);
-    require(engine.active_device_instance_count() == 2,
+    engine->process(left, right);
+    require(engine->active_device_instance_count() == 2,
             "prepared graph did not activate through ordinary engine callback");
     for (std::size_t i = 0; i < left.size(); ++i) {
         // The ordinary master path applies its default 0.8 gain after the
@@ -226,7 +227,7 @@ int main() {
             require(false, "generic instrument/effect PCM or sample-offset timing mismatch");
         }
     }
-    require(engine.finalize_prepared_transaction(transaction),
+    require(engine->finalize_prepared_transaction(transaction),
             "graph transaction acknowledgement was not consumable");
 
     DeviceGraphConfiguration direct_graph;
@@ -315,44 +316,100 @@ int main() {
             "generic effect did not process the existing legacy track buffer");
     bridge_graph.deactivate();
 
+    // Device-facing asset preparation retains immutable versions without
+    // callback discovery or PCM copies. Replacing the control-thread owner
+    // cannot invalidate an already prepared version.
+    auto asset_sample = std::make_shared<Sample>();
+    asset_sample->sample_rate = 48000;
+    asset_sample->channels = 1;
+    asset_sample->interleaved = {0.25F, -0.25F};
+    PreparedDeviceAssets prepared_assets;
+    const PreparedSampleAsset prepared_asset{{77}, 9, asset_sample};
+    require(prepared_assets.prepare({&prepared_asset, 1}, 48000, error), error);
+    asset_sample.reset();
+    require(prepared_assets.find({77}) &&
+                prepared_assets.find({77})->version == 9 &&
+                prepared_assets.find({77})->sample()->interleaved[0] == 0.25F,
+            "prepared immutable device asset did not retain its version");
+
+    // The sampler lifecycle adapter consumes the existing engine-rendered
+    // track buffer. It does not create a second sampler voice pool.
+    DeviceInstanceState sampler_state;
+    sampler_state.type.value = sample_instrument_id;
+    sampler_state.instance.value = 77;
+    sampler_state.implementation_version = {1, 0, 0};
+    sampler_state.state_format.value = 1;
+    sampler_state.audio_outputs = 2;
+    sampler_state.parameter_values = {{{"gain"}, 1.0F}, {{"pitch"}, 0.0F},
+                                      {{"start"}, 0.0F}, {{"end"}, 1.0F}};
+    DeviceGraphConfiguration sampler_bridge;
+    sampler_bridge.instances.push_back(
+        {sampler_state, false, DeviceCategory::instrument, 77});
+    PreparedDeviceGraph sampler_graph;
+    require(sampler_graph.prepare(sampler_bridge, registry, specification,
+                                  error), error);
+    Mixer sampler_mixer;
+    auto sampler_mixer_configuration = mixer(77);
+    sampler_mixer_configuration.track_count = 1;
+    sampler_mixer_configuration.tracks[0].track = 77;
+    require(sampler_mixer.prepare(sampler_mixer_configuration, error), error);
+    sampler_mixer.activate_prepared(sampler_mixer_configuration);
+    sampler_mixer.begin_prepared_block(8);
+    for (std::size_t frame = 0; frame < 8; ++frame)
+        require(sampler_mixer.add_track(77, frame, 0.3F, -0.2F),
+                "sampler adapter source fixture was rejected");
+    sampler_graph.activate();
+    std::array<float, 8> sampler_left{}, sampler_right{};
+    sampler_graph.process(sampler_left, sampler_right, {}, {}, &sampler_mixer);
+    require(std::all_of(sampler_mixer.track_left(0).begin(),
+                        sampler_mixer.track_left(0).end(), [](float value) {
+                            return std::fabs(value - 0.3F) < 1e-6F;
+                        }) &&
+                std::all_of(sampler_mixer.track_right(0).begin(),
+                            sampler_mixer.track_right(0).end(), [](float value) {
+                            return std::fabs(value + 0.2F) < 1e-6F;
+                        }),
+            "host-rendered sampler adapter duplicated or lost track PCM");
+    sampler_graph.deactivate();
+
     // Unadmitted prepared resources have explicit bounded reclamation.
-    AudioEngine pressure_engine;
+    auto pressure_engine = std::make_unique<AudioEngine>();
     std::array<std::uint8_t, 4> pressure_slots{};
     for (auto &slot : pressure_slots)
-        require(pressure_engine.prepare_device_graph(legacy_bridge, registry, 1,
+        require(pressure_engine->prepare_device_graph(legacy_bridge, registry, 1,
                                                      slot, error), error);
     std::uint8_t overflow_slot{};
-    require(!pressure_engine.prepare_device_graph(legacy_bridge, registry, 1,
+    require(!pressure_engine->prepare_device_graph(legacy_bridge, registry, 1,
                                                   overflow_slot, error),
             "prepared graph capacity did not reject pressure");
     for (const auto slot : pressure_slots)
-        require(pressure_engine.release_prepared_device_graph(slot),
+        require(pressure_engine->release_prepared_device_graph(slot),
                 "unadmitted prepared graph could not be released");
-    require(pressure_engine.prepare_device_graph(legacy_bridge, registry, 1,
+    require(pressure_engine->prepare_device_graph(legacy_bridge, registry, 1,
                                                  overflow_slot, error),
             "prepared graph capacity did not recover after release");
-    require(pressure_engine.release_prepared_device_graph(overflow_slot),
+    require(pressure_engine->release_prepared_device_graph(overflow_slot),
             "recovered prepared graph could not be released");
 
     DeviceGraphConfiguration missing;
     missing.instances = {
         {state("org.example.missing.instrument", 201, 0.5F), true}};
-    require(engine.prepare_device_graph(missing, registry, 1, graph, error), error);
-    require(engine.publish_prepared_transaction(
+    require(engine->prepare_device_graph(missing, registry, 1, graph, error), error);
+    require(engine->publish_prepared_transaction(
                 timeline(), mixer(2), modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
             error);
-    left.fill(0); right.fill(0); engine.process(left, right);
-    require(engine.finalize_prepared_transaction(transaction),
+    left.fill(0); right.fill(0); engine->process(left, right);
+    require(engine->finalize_prepared_transaction(transaction),
             "replacement graph acknowledgement failed");
-    require(engine.queue_device_event(
+    require(engine->queue_device_event(
                 {DeviceEventType::note_on, 0, 0, {201}, owner, 1.0F, 60}),
             "missing-device event fixture was rejected");
-    left.fill(0); right.fill(0); engine.process(left, right);
+    left.fill(0); right.fill(0); engine->process(left, right);
     require(std::all_of(left.begin(), left.end(),
                         [](float value) { return value == 0.0F; }),
             "missing instrument was not safely silent");
-    engine.reclaim_retired_device_graphs();
+    engine->reclaim_retired_device_graphs();
 
     DeviceGraphConfiguration missing_effect;
     missing_effect.instances = {
@@ -360,31 +417,31 @@ int main() {
          DeviceCategory::instrument},
         {state("org.example.missing.effect", 302, 1.0F), true,
          DeviceCategory::audio_effect}};
-    require(engine.prepare_device_graph(missing_effect, registry, 1, graph,
+    require(engine->prepare_device_graph(missing_effect, registry, 1, graph,
                                         error), error);
-    require(engine.publish_prepared_transaction(
+    require(engine->publish_prepared_transaction(
                 timeline(), mixer(3), modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
             error);
-    left.fill(0); right.fill(0); engine.process(left, right);
-    require(engine.finalize_prepared_transaction(transaction),
+    left.fill(0); right.fill(0); engine->process(left, right);
+    require(engine->finalize_prepared_transaction(transaction),
             "missing-effect graph acknowledgement failed");
-    require(engine.queue_device_event(
+    require(engine->queue_device_event(
                 {DeviceEventType::note_on, 0, 0, {301}, owner, 0.5F, 60}),
             "missing-effect event fixture was rejected");
-    left.fill(0); right.fill(0); engine.process(left, right);
+    left.fill(0); right.fill(0); engine->process(left, right);
     require(std::all_of(left.begin(), left.end(), [](float value) {
                 return std::fabs(value - 0.1F) < 1e-6F;
             }),
             "missing effect did not bypass its input");
-    engine.panic(); engine.process(left, right);
-    left.fill(0); right.fill(0); engine.process(left, right);
+    engine->panic(); engine->process(left, right);
+    left.fill(0); right.fill(0); engine->process(left, right);
     require(std::all_of(left.begin(), left.end(),
                         [](float value) { return value == 0.0F; }),
             "PANIC did not reset generic device ownership");
 
     // Ordinary timeline -> scheduler -> track-local generic chains -> mixer.
-    AudioEngine musical_engine;
+    auto musical_engine = std::make_unique<AudioEngine>();
     DeviceGraphConfiguration musical_graph;
     musical_graph.instances = {
         {state(proof_instrument_type, 401, 0.25F), true,
@@ -393,7 +450,7 @@ int main() {
          DeviceCategory::audio_effect, 11},
         {state(proof_instrument_type, 403, 0.5F), true,
          DeviceCategory::instrument, 12}};
-    require(musical_engine.prepare_device_graph(musical_graph, registry, 1,
+    require(musical_engine->prepare_device_graph(musical_graph, registry, 1,
                                                 graph, error), error);
     Timeline musical_timeline;
     Track first;
@@ -419,13 +476,13 @@ int main() {
     musical_mixer.track_count = 2;
     musical_mixer.tracks[0].track = 11;
     musical_mixer.tracks[1].track = 12;
-    require(musical_engine.publish_prepared_transaction(
+    require(musical_engine->publish_prepared_transaction(
                 musical_timeline, musical_mixer, modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, transaction, error, {}, graph),
             error);
     std::array<float, 64> scheduled_left{}, scheduled_right{};
-    musical_engine.process(scheduled_left, scheduled_right);
-    require(musical_engine.finalize_prepared_transaction(transaction),
+    musical_engine->process(scheduled_left, scheduled_right);
+    require(musical_engine->finalize_prepared_transaction(transaction),
             "ordinary generic timeline transaction was not acknowledged");
     const auto expected = 0.8F * (0.5F * 0.25F + 0.5F * 0.5F);
     if (std::fabs(scheduled_left[0] - expected) >= 1e-5F)
@@ -448,18 +505,18 @@ int main() {
     std::filesystem::remove_all(path);
     save_project(persisted, path);
     const auto restored = load_project(path);
-    AudioEngine fresh_engine;
+    auto fresh_engine = std::make_unique<AudioEngine>();
     std::uint8_t fresh_graph{};
-    require(fresh_engine.prepare_device_graph(restored.devices, registry, 1,
+    require(fresh_engine->prepare_device_graph(restored.devices, registry, 1,
                                               fresh_graph, error), error);
     std::uint64_t fresh_transaction{};
-    require(fresh_engine.publish_prepared_transaction(
+    require(fresh_engine->publish_prepared_transaction(
                 restored.timeline, restored.mixer, modulation, 1, 0,
                 VoiceTransitionPolicy::preserve, fresh_transaction, error, {},
                 fresh_graph), error);
     std::array<float, 64> fresh_left{}, fresh_right{};
-    fresh_engine.process(fresh_left, fresh_right);
-    require(fresh_engine.finalize_prepared_transaction(fresh_transaction) &&
+    fresh_engine->process(fresh_left, fresh_right);
+    require(fresh_engine->finalize_prepared_transaction(fresh_transaction) &&
                 fresh_left == scheduled_left && fresh_right == scheduled_right,
             "fresh-engine project reopen changed generic-device PCM");
     std::filesystem::remove_all(path);
@@ -531,8 +588,8 @@ int main() {
     DeviceGraphConfiguration scheduled_synth_configuration;
     scheduled_synth_configuration.instances.push_back(
         {scheduled_synth_state, false, DeviceCategory::instrument, 71});
-    AudioEngine scheduled_synth_engine;
-    require(scheduled_synth_engine.prepare_device_graph(
+    auto scheduled_synth_engine = std::make_unique<AudioEngine>();
+    require(scheduled_synth_engine->prepare_device_graph(
                 scheduled_synth_configuration, registry, 1, graph, error), error);
     Timeline scheduled_synth_timeline;
     Track scheduled_synth_track;
@@ -547,14 +604,14 @@ int main() {
     scheduled_synth_mixer.revision = 1;
     scheduled_synth_mixer.track_count = 1;
     scheduled_synth_mixer.tracks[0].track = 71;
-    require(scheduled_synth_engine.publish_prepared_transaction(
+    require(scheduled_synth_engine->publish_prepared_transaction(
                 scheduled_synth_timeline, scheduled_synth_mixer, modulation, 1,
                 0, VoiceTransitionPolicy::preserve, transaction, error, {},
                 graph), error);
     std::array<float, 64> scheduled_synth_left{}, scheduled_synth_right{};
-    scheduled_synth_engine.process(scheduled_synth_left,
+    scheduled_synth_engine->process(scheduled_synth_left,
                                    scheduled_synth_right);
-    require(scheduled_synth_engine.finalize_prepared_transaction(transaction),
+    require(scheduled_synth_engine->finalize_prepared_transaction(transaction),
             "scheduled production synth graph was not acknowledged");
     PreparedDeviceGraph scheduled_synth_reference;
     require(scheduled_synth_reference.prepare(scheduled_synth_configuration,
@@ -584,20 +641,20 @@ int main() {
     std::filesystem::remove_all(synth_project_path);
     save_project(scheduled_synth_project, synth_project_path);
     const auto reopened_synth_project = load_project(synth_project_path);
-    AudioEngine reopened_synth_engine;
+    auto reopened_synth_engine = std::make_unique<AudioEngine>();
     std::uint8_t reopened_synth_graph{};
-    require(reopened_synth_engine.prepare_device_graph(
+    require(reopened_synth_engine->prepare_device_graph(
                 reopened_synth_project.devices, registry, 1,
                 reopened_synth_graph, error), error);
     std::uint64_t reopened_synth_transaction{};
-    require(reopened_synth_engine.publish_prepared_transaction(
+    require(reopened_synth_engine->publish_prepared_transaction(
                 reopened_synth_project.timeline, reopened_synth_project.mixer,
                 modulation, 1, 0, VoiceTransitionPolicy::preserve,
                 reopened_synth_transaction, error, {}, reopened_synth_graph),
             error);
     std::array<float, 64> reopened_synth_left{}, reopened_synth_right{};
-    reopened_synth_engine.process(reopened_synth_left, reopened_synth_right);
-    require(reopened_synth_engine.finalize_prepared_transaction(
+    reopened_synth_engine->process(reopened_synth_left, reopened_synth_right);
+    require(reopened_synth_engine->finalize_prepared_transaction(
                 reopened_synth_transaction) &&
                 reopened_synth_left == scheduled_synth_left &&
                 reopened_synth_right == scheduled_synth_right,
@@ -638,10 +695,13 @@ int main() {
     std::array<float, 64> reference_first{}, reference_right{}, active_first{},
         active_right{};
     reference_first[0] = active_first[0] = 1.0F;
+    const DeviceEvent live_feedback{DeviceEventType::parameter, 9, 1, {990}, {},
+                                    0.55F, 0};
     uninterrupted.process_effects(DeviceRoutingScope::master, {}, reference_first,
-                                  reference_right, {}, {});
+                                  reference_right, {&live_feedback, 1}, {});
     active_delay.process_effects(DeviceRoutingScope::master, {}, active_first,
-                                 active_right, {}, {});
+                                 active_right, {&live_feedback, 1}, {});
+    replacement.prepare_processor_transfers_from(active_delay);
     require(replacement.transfer_compatible_processors_from(active_delay) == 1,
             "compatible delay runtime ownership was not transferred");
     replacement.activate();
@@ -682,12 +742,16 @@ int main() {
     synth_active.activate();
     const DeviceEvent sustained_note{DeviceEventType::note_on, 0, 0, {9},
                                      {71, 7001, 1}, 0.81F, 55};
+    const DeviceEvent live_cutoff{DeviceEventType::parameter, 17, 5, {9}, {},
+                                  2400.0F, 0};
+    const std::array live_synth_events{sustained_note, live_cutoff};
     std::array<float, 64> synth_reference_first{}, synth_reference_first_r{},
         synth_active_first{}, synth_active_first_r{};
     synth_uninterrupted.process(synth_reference_first, synth_reference_first_r,
-                                {&sustained_note, 1}, {});
+                                live_synth_events, {});
     synth_active.process(synth_active_first, synth_active_first_r,
-                         {&sustained_note, 1}, {});
+                         live_synth_events, {});
+    synth_replacement.prepare_processor_transfers_from(synth_active);
     require(synth_replacement.transfer_compatible_processors_from(synth_active) ==
                 1,
             "compatible synth runtime ownership was not transferred");

@@ -121,6 +121,9 @@ class PreparedDeviceGraph {
 
     bool prepare(const DeviceGraphConfiguration &, const DeviceRegistry &,
                  const DevicePrepareSpecification &, std::string &);
+    // Control-thread preparation. Resolves all persistent identities and
+    // unbounded state comparisons into bounded source entry indices.
+    void prepare_processor_transfers_from(const PreparedDeviceGraph &) noexcept;
     // Callback-bound activation helper. Compatible processors are moved from
     // the active graph by swapping ownership with already-prepared processors;
     // no allocation, destruction, copying, or shared mutable ownership occurs.
@@ -169,6 +172,8 @@ void register_proof_device_factories(DeviceRegistry &, std::string &);
 [[nodiscard]] std::unique_ptr<DeviceProcessor> native_saturation_device_factory();
 [[nodiscard]] std::unique_ptr<DeviceProcessor>
 native_subtractive_synth_device_factory();
+[[nodiscard]] std::unique_ptr<DeviceProcessor>
+native_sampler_adapter_factory();
 
 inline constexpr std::string_view proof_instrument_type =
     "org.neurogenic.proof.instrument.v1";

@@ -4493,6 +4493,47 @@ void test_unified_project_persistence() {
                   ParameterTarget::subtractive_synth,
           "shared legacy synth ownership retained its compatibility path");
 
+    auto sampler_project = project;
+    sampler_project.timeline.tracks[0].instrument_id =
+        std::string(sample_instrument_id);
+    sampler_project.timeline.tracks[0].instrument_instance_id = 3;
+    for (auto &event : sampler_project.timeline.tracks[0].pattern.events)
+        if (event.parameter_destination.starts_with("synth."))
+            event.parameter_destination.clear();
+    sampler_project.modulation = {};
+    sampler_project.performance_macros = {};
+    const auto sampler_path = root / "sampler-migration";
+    save_project(sampler_project, sampler_path);
+    const auto sampler_reopened = load_project(sampler_path);
+    const auto migrated_sampler = std::find_if(
+        sampler_reopened.devices.instances.begin(),
+        sampler_reopened.devices.instances.end(), [](const auto &entry) {
+            return entry.state.type.value == sample_instrument_id;
+        });
+    check(migrated_sampler != sampler_reopened.devices.instances.end() &&
+              migrated_sampler->state.instance.value == 3 &&
+              migrated_sampler->track == 77 &&
+              migrated_sampler->state.assets.size() == 1 &&
+              migrated_sampler->state.assets[0].value == 3 &&
+              sampler_reopened.samples.slices.size() == 1 &&
+              sampler_reopened.samples.pads[5] == 501,
+          "native sampler migration did not preserve asset and slice ownership");
+
+    auto shared_sampler = sampler_project;
+    auto second_sample_track = shared_sampler.timeline.tracks.front();
+    second_sample_track.id = 79;
+    shared_sampler.timeline.tracks.push_back(std::move(second_sample_track));
+    const auto shared_sampler_path = root / "shared-sampler-migration";
+    save_project(shared_sampler, shared_sampler_path);
+    const auto shared_sampler_reopened = load_project(shared_sampler_path);
+    check(std::none_of(shared_sampler_reopened.devices.instances.begin(),
+                       shared_sampler_reopened.devices.instances.end(),
+                       [](const auto &entry) {
+                           return entry.state.type.value == sample_instrument_id;
+                       }) &&
+              shared_sampler_reopened.timeline.tracks.size() == 2,
+          "shared sampler ownership was not retained on compatibility path");
+
     const auto invalid_target = root / "not-a-directory";
     {
         std::ofstream file(invalid_target);
@@ -7667,10 +7708,14 @@ void test_mixer_and_routing() {
               restored.mixer.groups[1].destination_group == 100 &&
               restored.mixer.tracks[0].destination_group == 100 &&
               restored.mixer.effects.instance_count == 0 &&
-              restored.devices.instances.size() == 1 &&
-              restored.devices.instances[0].routing_scope ==
-                  DeviceRoutingScope::group &&
-              restored.devices.instances[0].routing.value == 100 &&
+              std::any_of(restored.devices.instances.begin(),
+                          restored.devices.instances.end(), [](const auto &entry) {
+                              return entry.category ==
+                                         DeviceCategory::audio_effect &&
+                                     entry.routing_scope ==
+                                         DeviceRoutingScope::group &&
+                                     entry.routing.value == 100;
+                          }) &&
               restored.modulation.modulators[0].owner_kind ==
                   ModulatorOwnerKind::group &&
               restored.modulation.routes[0].destination.instance == 100 &&

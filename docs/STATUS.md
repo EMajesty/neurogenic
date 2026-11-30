@@ -100,7 +100,9 @@ LinuxKMS, libseat/libinput, software and FemtoVG renderers. The desktop default,
 headless and SDL packages remain separate. `neurogenic-kms` explicitly selects
 `linuxkms-software` unless another KMS renderer is requested. The OS workstream
 documents minimal NixOS, Buildroot/Yocto feasibility, immutable storage,
-comparative measurement and G10 bring-up. Builds are software evidence only;
+comparative measurement and G10 bring-up. The owner reports that the G10 mini
+PC is available and the reference display is pending; use
+`docs/os/OS_002_BRINGUP_CHECKLIST.md`. Builds are software evidence only;
 all physical DRM, touch, audio and latency results remain **NOT RUN**.
 
 ## Task 097D production acceptance closure

@@ -771,6 +771,12 @@ bool AudioEngine::prepare_device_graph(
     DevicePrepareSpecification specification;
     specification.sample_rate = sample_rate();
     if (!graph->prepare(configuration, registry, specification, error)) return false;
+    for (const auto &candidate : device_graph_slots_)
+        if (candidate.state.load(std::memory_order_acquire) ==
+                DeviceGraphState::active && candidate.graph) {
+            graph->prepare_processor_transfers_from(*candidate.graph);
+            break;
+        }
     auto &target = device_graph_slots_[available];
     target.graph = std::move(graph);
     target.project_generation = project_generation;

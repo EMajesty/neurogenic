@@ -1,5 +1,9 @@
 # Reference Controller V2 interaction design
 
+The sampler migration adds no wire IDs. Pad, repeat, held-step, Sample/Slice
+context and RGB feedback remain compatible with protocol 1.3 and negotiated
+1.4.
+
 For a selected generic device, P1-P8 resolve from the shared stable descriptor
 page and dispatch `device.parameter-adjust.v1`. Fine adjustment and discrete
 stepping use the descriptor domain. Protocol 1.4 RGB consumes the same

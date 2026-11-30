@@ -53,7 +53,8 @@ int main() {
                             const auto expected =
                                 device.category == DeviceCategory::audio_effect ||
                                         device.type.value ==
-                                            subtractive_instrument_id
+                                            subtractive_instrument_id ||
+                                        device.type.value == sample_instrument_id
                                     ? DeviceFactoryBoundary::source_factory_reserved
                                     : DeviceFactoryBoundary::legacy_adapter;
                             return device.backend == DeviceBackend::native &&
@@ -74,6 +75,7 @@ int main() {
                 subtractive->parameters[10].kind == DeviceParameterKind::boolean,
             "production subtractive synth factory or descriptors are incomplete");
     require(registry.resolve("sample.main") != nullptr &&
+                registry.resolve("sample.main")->source_factory &&
                 registry.resolve("sample.instrument.v1") ==
                     registry.resolve("sample.main"),
             "stable identity or compatibility alias lookup failed");
