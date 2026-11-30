@@ -19,9 +19,9 @@ instance ID.
 
 Generic parameter timeline events use that same sample-offset path. Control
 clients use `DeviceParameterService`, resolving identities outside the callback
-and submitting numeric indices. Bypassed effects continue consuming parameter
-events while the host substitutes dry audio, so accepted changes are present
-when bypass ends.
+and submitting numeric indices. Bypassed effects consume parameter events
+through a zero-frame control call while the host substitutes dry audio; DSP
+tail state is frozen and accepted values are present when bypass ends.
 
 Descriptors generate stable pages of up to eight parameters for Slint and the
 reference controller. The semantic registry includes browser, instance/page
@@ -32,8 +32,9 @@ dispatch branch or parameter page.
 
 ## Migration boundary
 
-The production sampler, subtractive synth and native effects retain legacy
-persistence and dedicated screens until Tasks 101D–101F. Full project graph
+The production sampler and subtractive synth retain legacy persistence and
+dedicated screens until Tasks 101E–101F. Task 101D effects use the registry
+catalogue, common parameter pages and stable scoped routing. Full project graph
 authoring, polished generated-Slint browsing, and complete legacy
 automation/macro/controller adapters remain explicit migration work. Arbitrary
 graphs, public binary loading and external plugins remain out of scope.

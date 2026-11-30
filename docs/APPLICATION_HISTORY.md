@@ -169,3 +169,9 @@ Timeline state and graph state restore coherently for instrument identity while
 unrelated musical content is preserved. Pending graph-history activation
 rejects conflicting authoring operations rather than speculatively changing
 visible state.
+
+Task 101D native effects use this same value-owned graph history after legacy
+project migration. Runtime delay buffers are never placed in history. Undo or
+Redo prepares authored device state and routing through acknowledged graph
+publication; structural restoration currently constructs replacement
+processors and therefore resets their tails.

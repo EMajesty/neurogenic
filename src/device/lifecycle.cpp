@@ -1,5 +1,6 @@
 #include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/audio/mixer.hpp"
+#include "neurogenic/dsp/effect_chain.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -141,6 +142,149 @@ class ProofEffect final : public DeviceProcessor {
     float gain_{1.0F};
 };
 
+class NativeEffectDevice final : public DeviceProcessor {
+  public:
+    explicit NativeEffectDevice(EffectProcessorType type) : type_(type) {}
+
+    bool prepare(const DevicePrepareSpecification &spec,
+                 const DeviceInstanceState &state, std::string &error) override {
+        if (spec.audio_inputs == 0 || spec.audio_outputs != 2 ||
+            spec.maximum_block_size == 0) {
+            error = "native effect requires audio input and stereo output";
+            return false;
+        }
+        sample_rate_ = std::max(1U, spec.sample_rate);
+        state_ = state;
+        const auto descriptors = effect_parameter_descriptors(type_);
+        parameter_count_ = descriptors.size();
+        parameters_.fill(0.0F);
+        for (std::size_t index = 0; index < descriptors.size(); ++index)
+            parameters_[index] = parameter_value(
+                state, descriptors[index].stable_id,
+                descriptors[index].default_value);
+        wet_ = parameter_value(state, "wet", 1.0F);
+        if (!std::isfinite(wet_) || wet_ < 0.0F || wet_ > 1.0F) {
+            error = "invalid native effect wet value";
+            return false;
+        }
+        if (type_ == EffectProcessorType::stereo_delay) {
+            const auto frames = static_cast<std::size_t>(sample_rate_) * 2 + 1;
+            delay_left_.assign(frames, 0.0F);
+            delay_right_.assign(frames, 0.0F);
+        } else {
+            delay_left_.clear();
+            delay_right_.clear();
+        }
+        reset();
+        error.clear();
+        return true;
+    }
+
+    void activate() noexcept override {}
+
+    void process(DeviceProcessContext &context) noexcept override {
+        std::size_t cursor{};
+        const auto render = [&](std::size_t end) {
+            for (; cursor < end; ++cursor) {
+                const auto dry_left = context.input_left[cursor];
+                const auto dry_right = context.input_right[cursor];
+                auto left = dry_left;
+                auto right = dry_right;
+                if (type_ == EffectProcessorType::gain) {
+                    left *= parameters_[0];
+                    right *= parameters_[0];
+                } else if (type_ == EffectProcessorType::stereo_delay) {
+                    const auto delay = std::clamp<std::size_t>(
+                        static_cast<std::size_t>(parameters_[0] * sample_rate_),
+                        1, delay_left_.size() - 1);
+                    const auto read =
+                        (delay_cursor_ + delay_left_.size() - delay) %
+                        delay_left_.size();
+                    const auto delayed_left = delay_left_[read];
+                    const auto delayed_right = delay_right_[read];
+                    delay_left_[delay_cursor_] =
+                        left + delayed_right * parameters_[1];
+                    delay_right_[delay_cursor_] =
+                        right + delayed_left * parameters_[1];
+                    left = left * (1.0F - parameters_[2]) +
+                           delayed_left * parameters_[2];
+                    right = right * (1.0F - parameters_[2]) +
+                            delayed_right * parameters_[2];
+                    delay_cursor_ = (delay_cursor_ + 1) % delay_left_.size();
+                } else if (type_ == EffectProcessorType::low_pass_filter) {
+                    const auto coefficient = std::clamp(
+                        2.0F * std::sin(3.14159265358979323846F *
+                                        std::min(parameters_[0],
+                                                 sample_rate_ * 0.45F) /
+                                        sample_rate_),
+                        0.0001F, 0.99F);
+                    const auto damping = 2.0F - 1.9F * parameters_[1];
+                    filter_band_left_ += coefficient *
+                        (left - filter_left_ - damping * filter_band_left_);
+                    filter_left_ += coefficient * filter_band_left_;
+                    filter_band_right_ += coefficient *
+                        (right - filter_right_ - damping * filter_band_right_);
+                    filter_right_ += coefficient * filter_band_right_;
+                    left = filter_left_;
+                    right = filter_right_;
+                } else {
+                    const auto normal =
+                        std::max(0.0001F, std::tanh(parameters_[0]));
+                    const auto saturated_left =
+                        std::tanh(left * parameters_[0]) / normal;
+                    const auto saturated_right =
+                        std::tanh(right * parameters_[0]) / normal;
+                    left += (saturated_left - left) * parameters_[1];
+                    right += (saturated_right - right) * parameters_[1];
+                }
+                context.output_left[cursor] =
+                    dry_left + (left - dry_left) * wet_;
+                context.output_right[cursor] =
+                    dry_right + (right - dry_right) * wet_;
+            }
+        };
+        for (const auto &event : context.events) {
+            render(std::min<std::size_t>(event.frame_offset,
+                                         context.output_left.size()));
+            if (event.type != DeviceEventType::parameter &&
+                event.type != DeviceEventType::modulation)
+                continue;
+            if (event.runtime_parameter < parameter_count_)
+                parameters_[event.runtime_parameter] = event.value;
+            else if (event.runtime_parameter == parameter_count_)
+                wet_ = std::clamp(event.value, 0.0F, 1.0F);
+        }
+        render(context.output_left.size());
+    }
+
+    void reset() noexcept override {
+        filter_left_ = filter_right_ = 0.0F;
+        filter_band_left_ = filter_band_right_ = 0.0F;
+        delay_cursor_ = 0;
+        std::fill(delay_left_.begin(), delay_left_.end(), 0.0F);
+        std::fill(delay_right_.begin(), delay_right_.end(), 0.0F);
+    }
+    void deactivate() noexcept override {}
+    bool capture_state(DeviceInstanceState &state,
+                       std::string &error) const override {
+        state = state_;
+        error.clear();
+        return true;
+    }
+
+  private:
+    EffectProcessorType type_;
+    DeviceInstanceState state_;
+    std::array<float, maximum_effect_parameters> parameters_{};
+    std::size_t parameter_count_{};
+    std::uint32_t sample_rate_{48000};
+    float wet_{1.0F};
+    float filter_left_{}, filter_right_{};
+    float filter_band_left_{}, filter_band_right_{};
+    std::vector<float> delay_left_, delay_right_;
+    std::size_t delay_cursor_{};
+};
+
 std::unique_ptr<DeviceProcessor> proof_instrument_factory() {
     return std::make_unique<ProofInstrument>();
 }
@@ -189,11 +333,26 @@ bool read_float(std::span<const std::uint8_t> in, std::size_t &cursor,
 }
 } // namespace
 
+std::unique_ptr<DeviceProcessor> native_gain_device_factory() {
+    return std::make_unique<NativeEffectDevice>(EffectProcessorType::gain);
+}
+std::unique_ptr<DeviceProcessor> native_delay_device_factory() {
+    return std::make_unique<NativeEffectDevice>(EffectProcessorType::stereo_delay);
+}
+std::unique_ptr<DeviceProcessor> native_low_pass_device_factory() {
+    return std::make_unique<NativeEffectDevice>(EffectProcessorType::low_pass_filter);
+}
+std::unique_ptr<DeviceProcessor> native_saturation_device_factory() {
+    return std::make_unique<NativeEffectDevice>(EffectProcessorType::saturation);
+}
+
 struct PreparedDeviceGraph::Runtime {
     struct Entry {
         DeviceInstanceState state;
         DeviceCategory category{DeviceCategory::instrument};
         TrackId track{};
+        DeviceRoutingScope routing_scope{DeviceRoutingScope::track};
+        DeviceRoutingId routing{};
         std::vector<DeviceParameterDescriptor> parameters;
         std::unique_ptr<DeviceProcessor> processor;
     };
@@ -322,9 +481,17 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
         }
         entry.state = std::move(prepared_state);
         entry.track = configuration_entry.track;
+        entry.routing_scope = configuration_entry.routing_scope;
+        entry.routing = configuration_entry.routing.value
+                            ? configuration_entry.routing
+                            : DeviceRoutingId{configuration_entry.track};
         DevicePrepareSpecification instance_spec = spec;
         instance_spec.audio_inputs = has_source ? 2 : 0;
         if (entry.category == DeviceCategory::instrument) {
+            if (entry.routing_scope != DeviceRoutingScope::track) {
+                error = "instruments require track routing";
+                return false;
+            }
             // A new instrument begins a separate bounded track-local chain.
             has_source = true;
             instance_spec.audio_inputs = 0;
@@ -332,13 +499,16 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
         } else if (entry.category == DeviceCategory::audio_effect) {
             // An effect-only chain consumes the existing track buffer. This is
             // the migration bridge for legacy sampler/synth sources.
-            if (!entry.track && !has_source) {
+            if (entry.routing_scope == DeviceRoutingScope::track &&
+                !entry.track && !has_source) {
                 error = "track-local device effect has no track";
                 return false;
             }
-            if (!has_source) instance_spec.audio_inputs = 2;
+            if (!has_source || entry.routing_scope != DeviceRoutingScope::track)
+                instance_spec.audio_inputs = 2;
             has_source = true;
-            entry.track = active_track;
+            if (entry.routing_scope == DeviceRoutingScope::track)
+                entry.track = active_track;
         } else { error = "unsupported device category in graph"; return false; }
         if (descriptor &&
             (instance_spec.audio_inputs < descriptor->ports.minimum_audio_inputs ||
@@ -400,6 +570,8 @@ void PreparedDeviceGraph::process(std::span<float> left,
         }
     };
     for (auto &entry : runtime_->entries) {
+        if (entry.routing_scope != DeviceRoutingScope::track)
+            continue;
         if (entry.track != active_track) {
             mix_chain();
             input_left = {};
@@ -459,9 +631,11 @@ void PreparedDeviceGraph::process(std::span<float> left,
                 found->value = quantize_device_parameter(descriptor, event.value);
         }
         if (entry.state.bypass && entry.category == DeviceCategory::audio_effect) {
-            // The processor consumes parameter/modulation events and advances
-            // bounded tail state, then the host substitutes dry audio.
-            entry.processor->process(context);
+            // Consume controls without advancing filter/delay state.
+            DeviceProcessContext controls{{}, {}, {}, {}, context.events,
+                                          context.transport, context.instance,
+                                          context.sample_rate};
+            entry.processor->process(controls);
             std::copy(input_left.begin(), input_left.end(), output_left.begin());
             std::copy(input_right.begin(), input_right.end(), output_right.begin());
         } else entry.processor->process(context);
@@ -473,6 +647,58 @@ void PreparedDeviceGraph::process(std::span<float> left,
                              : std::span<float>(runtime_->b_right).first(right.size());
     }
     mix_chain();
+}
+
+void PreparedDeviceGraph::process_effects(
+    DeviceRoutingScope scope, DeviceRoutingId routing, std::span<float> left,
+    std::span<float> right, std::span<const DeviceEvent> events,
+    const DeviceTransportView &transport) noexcept {
+    if (!runtime_ || left.size() > runtime_->specification.maximum_block_size ||
+        right.size() != left.size())
+        return;
+    std::span<const float> input_left = left, input_right = right;
+    auto output_left = std::span<float>(runtime_->a_left).first(left.size());
+    auto output_right = std::span<float>(runtime_->a_right).first(right.size());
+    bool use_a{true}, processed{};
+    for (auto &entry : runtime_->entries) {
+        if (entry.category != DeviceCategory::audio_effect ||
+            entry.routing_scope != scope || entry.routing != routing)
+            continue;
+        std::size_t count{};
+        for (const auto &event : events)
+            if ((!event.graph_generation ||
+                 event.graph_generation == runtime_->generation) &&
+                event.target == entry.state.instance &&
+                count < runtime_->filtered.size())
+                runtime_->filtered[count++] = event;
+        DeviceProcessContext context{input_left, input_right, output_left,
+                                     output_right,
+                                     {runtime_->filtered.data(), count},
+                                     transport, entry.state.instance,
+                                     runtime_->specification.sample_rate};
+        if (entry.state.bypass) {
+            DeviceProcessContext controls{{}, {}, {}, {}, context.events,
+                                          context.transport, context.instance,
+                                          context.sample_rate};
+            entry.processor->process(controls);
+            std::copy(input_left.begin(), input_left.end(), output_left.begin());
+            std::copy(input_right.begin(), input_right.end(), output_right.begin());
+        } else {
+            entry.processor->process(context);
+        }
+        input_left = output_left;
+        input_right = output_right;
+        processed = true;
+        use_a = !use_a;
+        output_left = use_a ? std::span<float>(runtime_->a_left).first(left.size())
+                            : std::span<float>(runtime_->b_left).first(left.size());
+        output_right = use_a ? std::span<float>(runtime_->a_right).first(right.size())
+                             : std::span<float>(runtime_->b_right).first(right.size());
+    }
+    if (processed) {
+        std::copy(input_left.begin(), input_left.end(), left.begin());
+        std::copy(input_right.begin(), input_right.end(), right.begin());
+    }
 }
 
 void PreparedDeviceGraph::reset() noexcept {

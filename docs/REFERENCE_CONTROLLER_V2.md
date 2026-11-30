@@ -592,3 +592,8 @@ later overwritten. Generic live notes retain instance/note ownership across
 focus changes; PANIC and project replacement clear that bounded ownership.
 Protocol 1.3 remains functional and protocol 1.4 feedback uses the same
 normalized descriptors. No new wire identity is introduced.
+
+Task 101D production effects resolve through these same pages. P1-P8, fine
+adjustment, parameter locks, macro destinations and negotiated RGB feedback use
+the common stable descriptors, including the outer wet/dry control; no
+effect-specific wire identity or encoder table was added.

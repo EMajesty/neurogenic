@@ -19,6 +19,10 @@ Bypassed effects copy input to output. Missing instruments write silence and
 missing effects bypass. Output is added once to the existing master/mixer path;
 legacy DSP is not duplicated.
 
+Task 101D additionally invokes effect-only chains at stable mixer-owned track,
+group, auxiliary and master boundaries. The mixer supplies the existing bus
+buffers; the device graph neither discovers routes nor performs routing.
+
 The prepared graph accepts variable block sizes up to its admitted maximum.
 Latency and tail declarations remain descriptor metadata in this foundation;
 latency compensation and tail scheduling are future work.

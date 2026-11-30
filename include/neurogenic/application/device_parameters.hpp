@@ -11,6 +11,8 @@ struct GenericDeviceInstanceSnapshot {
     DeviceInstanceId instance;
     DeviceCategory category{DeviceCategory::instrument};
     TrackId track{};
+    DeviceRoutingScope routing_scope{DeviceRoutingScope::track};
+    DeviceRoutingId routing{};
     bool bypass{}, missing{};
     std::vector<DeviceInstanceState::ParameterValue> parameters;
 };

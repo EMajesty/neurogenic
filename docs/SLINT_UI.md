@@ -516,3 +516,8 @@ the controller. Native and generic positions are authored independently and
 presented as one track chain. The structural fingerprint includes generic graph
 and inventory revisions, so callback acknowledgement refreshes the generated
 component rather than leaving stale presentation state.
+
+Task 101D production effects use that same registry insertion and common
+descriptor panel. Stable routing ownership exposes track, group, auxiliary and
+master chains without device-specific panels. Legacy entries are shown only
+when a compatibility chain could not be migrated safely.

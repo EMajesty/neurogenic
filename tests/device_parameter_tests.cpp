@@ -60,6 +60,14 @@ int main() {
     stepped.default_value = 7;
     require(!validate_device_parameter_descriptor(stepped, error),
             "misaligned discrete default was accepted");
+    DeviceParameterDescriptor continuous = stepped;
+    continuous.kind = DeviceParameterKind::continuous;
+    continuous.minimum = 0;
+    continuous.maximum = 1;
+    continuous.default_value = 0.5F;
+    continuous.step = 0.01F;
+    require(quantize_device_parameter(continuous, 0.625F) == 0.625F,
+            "continuous authored values were destructively step-quantized");
 
     DeviceDescriptor page_device;
     page_device.type.value = "org.neurogenic.test.pages";

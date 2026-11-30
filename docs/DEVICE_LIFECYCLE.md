@@ -36,11 +36,12 @@ master processing through registry factories and the prepared graph; neither
 has an `EffectProcessorType` value or a type-specific engine dispatch branch.
 They are architectural fixtures, not polished user devices.
 
-The sampler, subtractive synthesizer, and native effects still use their proven
-legacy owners. Registry metadata for those devices remains compatible, but
-their factories are deliberately not claimed as migrated. Tasks 101D-101F own
-those DSP migrations. Task 101C owns common parameter descriptors and generic
-UI/controller discovery.
+Task 101D moves gain, low-pass, saturation and stereo delay to common prepared
+factories. Delay storage is prepared off-thread and all four process through
+the bounded block/event contract. The sampler and subtractive synth still use
+their proven legacy owners. Structural graph edits currently construct new
+processors and can reset an unrelated delay tail; mutable runtime transfer is
+not claimed until acknowledged ownership transfer is proven.
 
 ## Missing implementations
 

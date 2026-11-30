@@ -146,6 +146,12 @@ ordinary master-path PCM without device-specific engine branches. Existing
 sampler, subtractive synth and native rack processing remain legacy-owned until
 their bounded migrations.
 
+Task 101D promotes Gain, Low-pass Filter, Saturation and Stereo Delay to
+functional common factories. Stable routing scope/identity places prepared
+effect chains at the existing track, group, aux and master mixer boundaries.
+Old unambiguous chains migrate to identity-owned state on load and are removed
+from the compatibility rack, preventing duplicate processing.
+
 ## Modulation authoring boundary
 
 `ApplicationService` owns the editable `ModulationConfiguration` and

@@ -8,8 +8,9 @@ and processing, plus the unified parameter model in
 Task 101C3 completes the generic native-migration gate with mixed
 legacy/generic track processing, acknowledged unified history, stable
 automation/lock/macro destinations and registry-driven FX browsing. Task 101C2 adds project-owned generic graph persistence and shared Sound/FX and
-controller parameter pages. Production native devices remain on legacy paths
-until their staged migrations.
+controller parameter pages. Task 101D moves the four production native effects
+to common factories and scoped routing with backward-compatible project
+migration; synth and sampler migrations and safe delay-tail transfer remain.
 
 The current acceptance summary is
 [`docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md`](docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md).

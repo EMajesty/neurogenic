@@ -133,6 +133,11 @@ The optional mixer file stores track/input/master channels, two aux buses and
 physical assignments. Older projects without it receive unity channels derived
 from timeline IDs. Unavailable outputs remain assigned and silent rather than
 being redirected.
+Task 101D loads unambiguous enum-based native-effect chains into `devices.ngd`
+version 2, which stores stable type/instance/parameter and routing identities.
+The corresponding compatibility rack chain is cleared, so saving and reopening
+does not migrate or process it twice. Ambiguous shared-instance chains and
+routing Scene snapshots retain their legacy mixer decoder.
 Mixer metadata v2 adds external-loop mappings and latency while retaining v1
 loading. The optional scene index names up to 32 stable routing snapshots, each
 stored in the same validated mixer format. Older generations load with no

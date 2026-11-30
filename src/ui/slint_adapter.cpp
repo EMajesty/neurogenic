@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -1739,7 +1740,8 @@ bool SlintFrontendAdapter::refresh() {
         if (device.category == DeviceCategory::audio_effect)
             next.fx.device_types.push_back(
                 {device.type.value, device.display_name,
-                 "Experimental " + device.vendor,
+                 (device.type.value.starts_with("org.neurogenic.proof." )
+                      ? "Experimental " : "") + device.vendor,
                  false, device.source_factory != nullptr});
     for (std::size_t i = 0; i < configuration.track_count; ++i) {
         const auto id = configuration.tracks[i].track;
@@ -1803,11 +1805,22 @@ bool SlintFrontendAdapter::refresh() {
                 instance->bypass, false});
         }
     }
-    if (next.fx.owner_kind == "track" && next.fx.owner_index >= 0 &&
-        static_cast<std::size_t>(next.fx.owner_index) < configuration.track_count) {
-        const auto track = configuration.tracks[next.fx.owner_index].track;
+    if (!next.fx.owner_kind.empty()) {
+        const auto owner_scope = next.fx.owner_kind == "group"
+            ? DeviceRoutingScope::group
+            : next.fx.owner_kind == "aux" ? DeviceRoutingScope::auxiliary
+            : next.fx.owner_kind == "master" ? DeviceRoutingScope::master
+                                               : DeviceRoutingScope::track;
+        std::uint64_t owner_routing{};
+        if (owner_scope == DeviceRoutingScope::track && next.fx.owner_index >= 0 &&
+            static_cast<std::size_t>(next.fx.owner_index) < configuration.track_count)
+            owner_routing = configuration.tracks[next.fx.owner_index].track;
+        else if (next.fx.owner_index >= 0)
+            owner_routing = static_cast<std::uint64_t>(next.fx.owner_index);
         for (const auto &generic : snapshot.generic_devices.instances) {
-            if (generic.track != track ||
+            const auto routing = generic.routing.value
+                                     ? generic.routing.value : generic.track;
+            if (generic.routing_scope != owner_scope || routing != owner_routing ||
                 generic.category != DeviceCategory::audio_effect) continue;
             const auto descriptor = std::find_if(
                 snapshot.generic_devices.devices.begin(),
@@ -1895,15 +1908,24 @@ bool SlintFrontendAdapter::refresh() {
              numeric_value(parameter.minimum), numeric_value(parameter.maximum), false});
     }
     for (const auto &parameter : next.fx.parameters)
-        if (parameter.modulatable && next.fx.selected_effect < next.fx.effects.size())
+        if (parameter.modulatable && next.fx.selected_effect < next.fx.effects.size()) {
+            const auto &selected = next.fx.effects[next.fx.selected_effect];
+            const auto generic = std::any_of(
+                snapshot.generic_devices.instances.begin(),
+                snapshot.generic_devices.instances.end(), [&](const auto &entry) {
+                    return entry.instance.value == selected.id;
+                });
             next.fx.destinations.push_back(
-                {"fx." + std::to_string(next.fx.effects[next.fx.selected_effect].id) +
-                     "." + std::to_string(parameter.id),
-                 next.fx.effects[next.fx.selected_effect].name + " / " +
+                {(generic ? "device." + std::to_string(selected.id) + "." +
+                                parameter.stable_id
+                          : "fx." + std::to_string(selected.id) + "." +
+                                std::to_string(parameter.id)),
+                 selected.name + " / " +
                      parameter.name,
                  format_value(parameter.minimum) + ".." +
                      format_value(parameter.maximum) + " " + parameter.unit,
                  parameter.minimum, parameter.maximum, false});
+        }
     if (next.fx.selected_destination >= next.fx.destinations.size())
         next.fx.selected_destination = 0;
     if (!next.fx.destinations.empty())
@@ -4692,33 +4714,58 @@ bool SlintFrontendAdapter::select_effect(std::size_t index) {
 
 bool SlintFrontendAdapter::add_effect(std::string type) {
     const auto snapshot = application_.snapshot();
-    if (type.starts_with("org.")) {
-        if (state_.fx.owner_kind != "track" || state_.fx.owner_index < 0 ||
-            static_cast<std::size_t>(state_.fx.owner_index) >=
-                snapshot.mixer.configuration.track_count) {
-            last_error_ = "Generic effects currently require a track owner";
-            return false;
-        }
+    const auto registered = std::find_if(
+        snapshot.generic_devices.devices.begin(),
+        snapshot.generic_devices.devices.end(), [&](const auto &device) {
+            return device.type.value == type && device.source_factory;
+        });
+    if (registered != snapshot.generic_devices.devices.end()) {
         std::uint64_t instance = 1;
         for (const auto &entry : snapshot.generic_devices.instances)
             instance = std::max(instance, entry.instance.value + 1);
-        const auto track = snapshot.mixer.configuration
-                               .tracks[state_.fx.owner_index].track;
+        for (std::size_t index = 0;
+             index < snapshot.mixer.configuration.effects.instance_count;
+             ++index)
+            instance = std::max<std::uint64_t>(
+                instance,
+                snapshot.mixer.configuration.effects.instances[index].id + 1ULL);
+        TrackId track{};
+        if (state_.fx.owner_kind == "track") {
+            if (state_.fx.owner_index < 0 ||
+                static_cast<std::size_t>(state_.fx.owner_index) >=
+                    snapshot.mixer.configuration.track_count) {
+                last_error_ = "Selected track owner is unavailable";
+                return false;
+            }
+            track = snapshot.mixer.configuration
+                        .tracks[state_.fx.owner_index].track;
+        }
         return execute({"device.effect-insert.v1",
                         {{"track_id", static_cast<std::int64_t>(track)},
                          {"type_id", std::move(type)},
-                         {"instance_id", static_cast<std::int64_t>(instance)}},
+                         {"instance_id", static_cast<std::int64_t>(instance)},
+                         {"routing_scope", state_.fx.owner_kind},
+                         {"routing_id", state_.fx.owner_index}},
                         {}, 0});
     }
     EffectInstanceId id = 1;
     for (std::size_t i = 0; i < snapshot.mixer.configuration.effects.instance_count; ++i)
         id = std::max(id, snapshot.mixer.configuration.effects.instances[i].id + 1);
+    for (const auto &entry : snapshot.generic_devices.instances)
+        if (entry.instance.value < std::numeric_limits<EffectInstanceId>::max())
+            id = std::max<EffectInstanceId>(
+                id, static_cast<EffectInstanceId>(entry.instance.value) + 1);
     if (!execute({"effect.create.v1",
                   {{"id", static_cast<std::int64_t>(id)}, {"type", std::move(type)}}, {}, 0}))
         return false;
     const auto native_position = static_cast<std::int64_t>(std::count_if(
         state_.fx.effects.begin(), state_.fx.effects.end(),
-        [](const auto &effect) { return !effect.type.starts_with("org."); }));
+        [&](const auto &effect) {
+            return std::none_of(snapshot.generic_devices.instances.begin(),
+                snapshot.generic_devices.instances.end(), [&](const auto &entry) {
+                    return entry.instance.value == effect.id;
+                });
+        }));
     return execute({"effect.insert.v1",
                     {{"id", static_cast<std::int64_t>(id)},
                      {"chain", state_.fx.owner_kind},
@@ -4733,7 +4780,12 @@ bool SlintFrontendAdapter::edit_effect(std::string operation) {
                          {"bypass", !state_.fx.chain_bypass}}, {}, 0});
     if (state_.fx.selected_effect >= state_.fx.effects.size()) return false;
     const auto effect = state_.fx.effects[state_.fx.selected_effect];
-    const auto generic = effect.type.starts_with("org.");
+    const auto snapshot = application_.snapshot();
+    const auto generic = std::any_of(
+        snapshot.generic_devices.instances.begin(),
+        snapshot.generic_devices.instances.end(), [&](const auto &entry) {
+            return entry.instance.value == effect.id;
+        });
     if (operation == "bypass" && generic)
         return execute({"device.effect-bypass-set.v1",
                         {{"instance_id", static_cast<std::int64_t>(effect.id)},
@@ -4783,7 +4835,13 @@ bool SlintFrontendAdapter::adjust_effect_parameter(double steps) {
         !std::isfinite(steps)) return false;
     const auto &effect = state_.fx.effects[state_.fx.selected_effect];
     const auto &parameter = state_.fx.parameters[state_.fx.selected_parameter];
-    if (effect.type.starts_with("org."))
+    const auto snapshot = application_.snapshot();
+    const auto generic = std::any_of(
+        snapshot.generic_devices.instances.begin(),
+        snapshot.generic_devices.instances.end(), [&](const auto &entry) {
+            return entry.instance.value == effect.id;
+        });
+    if (generic)
         return execute({"device.parameter-adjust.v1",
                         {{"instance_id", static_cast<std::int64_t>(effect.id)},
                          {"parameter_id", parameter.stable_id},

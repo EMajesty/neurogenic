@@ -6,10 +6,14 @@ Task 101C parameter and generic-interaction details are specified in
 
 Task 101C3 adds mixed legacy-source/generic-effect processing, acknowledged
 generic history and stable automation/modulation destination resolution.
+Task 101D registers the four production native effects as common source
+factories and adds stable track/group/aux/master routing identities. See
+[`NATIVE_EFFECT_MIGRATION.md`](NATIVE_EFFECT_MIGRATION.md).
 Task 101C2 persists the authored generic graph in project format 6 and admits
 structural edits through acknowledged prepared transactions. Runtime resources
-remain separate from authored configuration. Production native migrations and
-seamless structural tail/voice preservation remain explicit next gates.
+remain separate from authored configuration. Native-effect compatibility
+migration is implemented; seamless structural tail/voice preservation and the
+synth/sampler migrations remain explicit next gates.
 
 Status: Task 100 design specification with Tasks 101A/101B foundations
 implemented. Stable registry metadata, coordinated prepared publication, an
@@ -199,3 +203,10 @@ the callback. Task 100 does not implement this kernel.
 Other candidates include drum, FM and wavetable synthesizers; resonator;
 distortion/waveshaping; dub/tape delay; reverb; dynamics; degradation; and
 spectral devices. They are evaluation candidates, not delivery commitments.
+
+A dedicated drone synthesizer is a high-priority Task 104 candidate rather
+than a subtractive-synth preset. Candidate capabilities include interacting
+oscillators, FM/phase modulation, wavefolding, beating, resonators/feedback,
+slow internal modulation, noise textures, stereo movement and macro morphing.
+Continuous-generation devices require explicit activation plus defined
+transport independence, mute/solo, PANIC and bounded-feedback semantics.

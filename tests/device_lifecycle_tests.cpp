@@ -1,5 +1,6 @@
 #include "neurogenic/audio/engine.hpp"
 #include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/dsp/effect_chain.hpp"
 #include "neurogenic/project/project.hpp"
 #include <array>
 #include <cmath>
@@ -40,9 +41,140 @@ int main() {
     DeviceRegistry registry;
     std::string error;
     register_proof_device_factories(registry, error);
+    require(register_builtin_devices(registry, error), error);
     require(error.empty() && registry.resolve(proof_instrument_type) &&
                 registry.resolve(proof_effect_type),
             "proof factories were not discoverable");
+
+    // The legacy rack is the immutable Task-101D reference oracle.  Each
+    // production source factory must remain sample-equivalent before the old
+    // runtime path can be retired.
+    for (const auto type : {EffectProcessorType::gain,
+                            EffectProcessorType::low_pass_filter,
+                            EffectProcessorType::saturation,
+                            EffectProcessorType::stereo_delay}) {
+        EffectRackConfiguration legacy_configuration;
+        legacy_configuration.instance_count = 1;
+        auto &legacy_instance = legacy_configuration.instances[0];
+        legacy_instance.id = 700 + static_cast<unsigned>(type);
+        legacy_instance.type = type;
+        legacy_instance.wet = 0.625F;
+        const auto legacy_descriptors = effect_parameter_descriptors(type);
+        legacy_instance.parameter_count = legacy_descriptors.size();
+        for (std::size_t index = 0; index < legacy_descriptors.size(); ++index) {
+            legacy_instance.parameters[index].id = legacy_descriptors[index].id;
+            legacy_instance.parameters[index].value =
+                legacy_descriptors[index].minimum +
+                (legacy_descriptors[index].maximum -
+                 legacy_descriptors[index].minimum) * 0.37F;
+        }
+        legacy_configuration.tracks[0].instances[0] = legacy_instance.id;
+        legacy_configuration.tracks[0].count = 1;
+        NativeEffectRack legacy(48000);
+        legacy.activate(legacy_configuration);
+
+        DeviceGraphConfiguration native_configuration;
+        DeviceInstanceConfiguration native;
+        native.category = DeviceCategory::audio_effect;
+        native.track = 91;
+        native.state.type.value = effect_processor_type_id(type);
+        native.state.instance.value = 800 + static_cast<unsigned>(type);
+        native.state.implementation_version = {1, 0, 0};
+        native.state.state_format.value = 1;
+        native.state.audio_inputs = native.state.audio_outputs = 2;
+        for (std::size_t index = 0; index < legacy_descriptors.size(); ++index)
+            native.state.parameter_values.push_back(
+                {{std::string(legacy_descriptors[index].stable_id)},
+                 legacy_instance.parameters[index].value});
+        native.state.parameter_values.push_back({{"wet"}, legacy_instance.wet});
+        native_configuration.instances.push_back(std::move(native));
+        PreparedDeviceGraph common;
+        DevicePrepareSpecification native_spec;
+        native_spec.maximum_block_size = 64;
+        require(common.prepare(native_configuration, registry, native_spec, error),
+                "production native factory preparation failed: " + error);
+        common.activate();
+        Mixer common_mixer;
+        MixerConfiguration common_mixer_configuration;
+        common_mixer_configuration.revision = 1;
+        common_mixer_configuration.track_count = 1;
+        common_mixer_configuration.tracks[0].track = 91;
+        require(common_mixer.prepare(common_mixer_configuration, error), error);
+        common_mixer.activate_prepared(common_mixer_configuration);
+        for (const auto frames : {std::size_t{1}, std::size_t{7},
+                                  std::size_t{31}, std::size_t{64}}) {
+            std::array<float, 64> legacy_left{}, legacy_right{};
+            std::array<float, 64> ignored_left{}, ignored_right{};
+            common_mixer.begin_prepared_block(frames);
+            for (std::size_t frame = 0; frame < frames; ++frame) {
+                const auto input = frame == 0 ? 0.75F
+                    : std::sin(static_cast<float>(frame) * 0.17F) * 0.3F;
+                legacy_left[frame] = input;
+                legacy_right[frame] = -input * 0.5F;
+                require(common_mixer.add_track(91, frame, legacy_left[frame],
+                                               legacy_right[frame]),
+                        "native factory reference input was rejected");
+            }
+            legacy.process(legacy_configuration.tracks[0],
+                           {legacy_left.data(), frames},
+                           {legacy_right.data(), frames});
+            common.process({ignored_left.data(), frames},
+                           {ignored_right.data(), frames}, {}, {}, &common_mixer);
+            const auto common_left = common_mixer.track_left(0);
+            const auto common_right = common_mixer.track_right(0);
+            for (std::size_t frame = 0; frame < frames; ++frame) {
+                if (std::fabs(common_left[frame] - legacy_left[frame]) >= 1e-6F ||
+                    std::fabs(common_right[frame] - legacy_right[frame]) >= 1e-6F)
+                    std::cerr << "native effect type " << static_cast<int>(type)
+                              << " block " << frames << " frame " << frame
+                              << " common=" << common_left[frame] << ','
+                              << common_right[frame] << " legacy="
+                              << legacy_left[frame] << ',' << legacy_right[frame]
+                              << '\n';
+                require(std::fabs(common_left[frame] - legacy_left[frame]) < 1e-6F &&
+                            std::fabs(common_right[frame] - legacy_right[frame]) < 1e-6F,
+                        "production native factory diverged from legacy PCM");
+            }
+        }
+        common.reset();
+        common.deactivate();
+    }
+
+    DeviceGraphConfiguration routed_effects;
+    for (std::size_t index = 0; index < 4; ++index) {
+        DeviceInstanceConfiguration effect;
+        effect.category = DeviceCategory::audio_effect;
+        effect.routing_scope = static_cast<DeviceRoutingScope>(index);
+        effect.routing.value = index == 0 ? 44 : index == 1 ? 77 :
+                               index == 2 ? 1 : 0;
+        effect.track = index == 0 ? 44 : 0;
+        effect.state.type.value = effect_processor_type_id(EffectProcessorType::gain);
+        effect.state.instance.value = 900 + index;
+        effect.state.implementation_version = {1, 0, 0};
+        effect.state.state_format.value = 1;
+        effect.state.audio_inputs = effect.state.audio_outputs = 2;
+        effect.state.parameter_values = {{{"gain"}, 2.0F}, {{"wet"}, 1.0F}};
+        routed_effects.instances.push_back(std::move(effect));
+    }
+    PreparedDeviceGraph routed_graph;
+    DevicePrepareSpecification routed_spec;
+    require(routed_graph.prepare(routed_effects, registry, routed_spec, error), error);
+    routed_graph.activate();
+    for (std::size_t index = 0; index < 4; ++index) {
+        std::array<float, 4> routed_left{0.25F, 0.25F, 0.25F, 0.25F};
+        std::array<float, 4> routed_right = routed_left;
+        const auto scope = static_cast<DeviceRoutingScope>(index);
+        const DeviceRoutingId routing{index == 0 ? 44U : index == 1 ? 77U :
+                                      index == 2 ? 1U : 0U};
+        routed_graph.process_effects(scope, routing, routed_left, routed_right,
+                                     {}, {});
+        require(std::all_of(routed_left.begin(), routed_left.end(),
+                            [](float sample) {
+                                return std::fabs(sample - 0.5F) < 1e-6F;
+                            }),
+                "stable routed production effect scope was not processed");
+    }
+    routed_graph.deactivate();
 
     DeviceGraphConfiguration duplicate;
     duplicate.instances = {

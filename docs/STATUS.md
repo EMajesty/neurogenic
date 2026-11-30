@@ -1,13 +1,22 @@
 # Implementation status
 
+Task 101D registers Gain, Low-pass Filter, Saturation and Stereo Delay as
+functional common device factories, adds stable track/group/aux/master effect
+routing, and migrates unambiguous legacy chains plus their stable destinations
+to identity-owned state. The unchanged legacy rack remains the PCM oracle and
+compatibility path for shared instances, routing Scenes and old FX presets.
+Structural graph replacement still resets unrelated delay tails. See
+`NATIVE_EFFECT_MIGRATION.md` and
+`audit/task-100/TASK_101D_VALIDATION.md`.
+
 Task 101C3 closes the generic native-migration prerequisites: pending graph
 ownership is explicit, cancellation preserves unrelated timeline edits,
 unadmitted graphs are retired, legacy sampler/synth audio can feed generic
 effects, generic structural/parameter edits use acknowledged unified history,
 and stable generic automation/lock/macro destinations reach ordinary engine
 processing. Registry-driven effects now appear in the generated FX catalogue.
-Production native effects are not migrated yet; generic graph reconstruction
-still resets generic voices/tails. See
+Production effects now have the Task 101D migration described above; generic
+graph reconstruction still resets generic voices/tails. See
 `audit/task-100/TASK_101C3_VALIDATION.md`.
 
 Task 101C2 adds stable page identities, stepped/non-finite descriptor safety,

@@ -1,6 +1,7 @@
 #pragma once
 #include "neurogenic/core/spsc_queue.hpp"
 #include "neurogenic/dsp/effect_chain.hpp"
+#include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include "neurogenic/dsp/processor.hpp"
 #include "neurogenic/timeline/model.hpp"
@@ -140,11 +141,20 @@ class Mixer {
                    float value) noexcept;
     void process(std::span<float> master_left, std::span<float> master_right,
                  std::span<float> physical_interleaved = {},
-                 std::uint8_t physical_channels = 0) noexcept;
+                 std::uint8_t physical_channels = 0,
+                 PreparedDeviceGraph *devices = nullptr,
+                 std::span<const DeviceEvent> device_events = {},
+                 const DeviceTransportView &transport = {}) noexcept;
     void apply_master_gain(std::span<float>, std::span<float>) noexcept;
     void process_master_effects(std::span<float> left,
-                                std::span<float> right) noexcept {
+                                std::span<float> right,
+                                PreparedDeviceGraph *devices = nullptr,
+                                std::span<const DeviceEvent> events = {},
+                                const DeviceTransportView &transport = {}) noexcept {
         effect_rack_->process(active_.effects.master, left, right);
+        if (devices)
+            devices->process_effects(DeviceRoutingScope::master, {}, left,
+                                     right, events, transport);
     }
     [[nodiscard]] bool set_effect_parameter(EffectInstanceId instance,
                                             std::uint32_t parameter,

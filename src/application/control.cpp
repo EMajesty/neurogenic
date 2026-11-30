@@ -266,10 +266,12 @@ ActionRegistry::ActionRegistry() {
                "Devices", {{"track_id", ValueType::integer},
                             {"type_id", ValueType::text},
                             {"instance_id", ValueType::integer}}));
-    add(action("device.effect-insert.v1", "Insert generic track effect",
+    add(action("device.effect-insert.v1", "Insert generic effect",
                "Devices", {{"track_id", ValueType::integer},
                             {"type_id", ValueType::text},
-                            {"instance_id", ValueType::integer}}));
+                            {"instance_id", ValueType::integer},
+                            {"routing_scope", ValueType::text, false},
+                            {"routing_id", ValueType::integer, false}}));
     add(action("device.instance-remove.v1", "Remove generic device instance",
                "Devices", {{"instance_id", ValueType::integer}}));
     add(action("device.effect-move.v1", "Move generic track effect",
@@ -2999,8 +3001,19 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                               "device.instrument-set.v1"
                                           ? DeviceCategory::instrument
                                           : DeviceCategory::audio_effect;
+                auto routing_scope = DeviceRoutingScope::track;
+                if (const auto scope = argument<std::string>(command,
+                                                              "routing_scope")) {
+                    if (*scope == "group") routing_scope = DeviceRoutingScope::group;
+                    else if (*scope == "aux") routing_scope = DeviceRoutingScope::auxiliary;
+                    else if (*scope == "master") routing_scope = DeviceRoutingScope::master;
+                    else if (*scope != "track") error = "unknown device routing scope";
+                }
+                const auto routing_id = argument<std::int64_t>(command, "routing_id");
                 auto candidate = device_parameters_.configuration();
-                if (!track || !instance.value ||
+                if ((category == DeviceCategory::instrument && !track) ||
+                    (routing_scope == DeviceRoutingScope::track && !track) ||
+                    !instance.value ||
                     instance.value > std::numeric_limits<InstrumentInstanceId>::max() ||
                     !descriptor ||
                     descriptor->category != category)
@@ -3008,6 +3021,12 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 else if (std::any_of(candidate.instances.begin(),
                                      candidate.instances.end(), [&](const auto &v) {
                                          return v.state.instance == instance;
+                                     }) ||
+                         std::any_of(mixer_configuration_.effects.instances.begin(),
+                                     mixer_configuration_.effects.instances.begin() +
+                                         mixer_configuration_.effects.instance_count,
+                                     [&](const auto &effect) {
+                                         return effect.id == instance.value;
                                      }))
                     error = "device instance identity already exists";
                 else {
@@ -3032,6 +3051,10 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                     DeviceInstanceConfiguration added;
                     added.track = track;
                     added.category = category;
+                    added.routing_scope = routing_scope;
+                    added.routing.value = routing_id
+                        ? static_cast<std::uint64_t>(std::max<std::int64_t>(0, *routing_id))
+                        : static_cast<std::uint64_t>(track);
                     added.state.type = type;
                     added.state.instance = instance;
                     added.state.implementation_version =
@@ -3072,17 +3095,22 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                     const auto direction = *argument<std::int64_t>(command,
                                                                     "direction");
                     const auto track = found->track;
+                    const auto scope = found->routing_scope;
+                    const auto routing = found->routing;
                     auto other = candidate.instances.end();
                     if (direction < 0) {
                         for (auto it = candidate.instances.begin(); it != found;
                              ++it)
-                            if (it->track == track && it->category ==
+                            if (it->track == track && it->routing_scope == scope &&
+                                it->routing == routing && it->category ==
                                     DeviceCategory::audio_effect)
                                 other = it;
                     } else {
                         other = std::find_if(std::next(found),
                             candidate.instances.end(), [&](const auto &entry) {
-                                return entry.track == track && entry.category ==
+                                return entry.track == track &&
+                                    entry.routing_scope == scope &&
+                                    entry.routing == routing && entry.category ==
                                     DeviceCategory::audio_effect;
                             });
                     }
@@ -4440,6 +4468,13 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
             if (error.empty() && find_instance(id) != rack.instances.begin() +
                                                           rack.instance_count)
                 error = "effect instance ID already exists";
+            else if (error.empty() && std::any_of(
+                         device_parameters_.configuration().instances.begin(),
+                         device_parameters_.configuration().instances.end(),
+                         [&](const auto &device) {
+                             return device.state.instance.value == id;
+                         }))
+                error = "effect instance ID conflicts with a device instance";
             else if (error.empty() &&
                      rack.instance_count == rack.instances.size())
                 error = "effect instance capacity is full";
@@ -6030,7 +6065,11 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
     }
     if (command.action_id.rfind("project.", 0) == 0) {
         try {
-            if (pending_device_graph_ && command.action_id != "project.query.v1")
+            const auto dependency_relink =
+                command.action_id == "project.relink-sample.v1" ||
+                command.action_id == "project.relink-prefix.v1";
+            if (pending_device_graph_ && command.action_id != "project.query.v1" &&
+                !dependency_relink)
                 return {false, sequence, before.revision,
                         "device graph activation must finish before project lifecycle changes"};
             if (pending_project_recovery_ &&
@@ -6302,7 +6341,8 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 if (!performance_macros_.replace(
                         loaded.performance_macros, loaded.timeline,
                         loaded_mixer, error) ||
-                    !publish_modulation_with_macros(loaded.modulation, error))
+                    (loaded.devices.instances.empty() &&
+                     !publish_modulation_with_macros(loaded.modulation, error)))
                     throw std::runtime_error(error);
                 modulation_configuration_ = loaded.modulation;
                 synth_instance_parameters_.clear();
@@ -12283,6 +12323,39 @@ bool ApplicationService::publish_device_graph_locked(
     DeviceParameterService validator(device_registry_, {});
     if (!validator.adopt_configuration(configuration, error)) return false;
     configuration = validator.configuration();
+    for (auto &instance : configuration.instances) {
+        if (instance.category != DeviceCategory::audio_effect) continue;
+        if (!instance.routing.value && instance.routing_scope ==
+                                           DeviceRoutingScope::track)
+            instance.routing.value = instance.track;
+        const auto valid = [&] {
+            switch (instance.routing_scope) {
+            case DeviceRoutingScope::track:
+                return std::any_of(mixer_configuration_.tracks.begin(),
+                    mixer_configuration_.tracks.begin() +
+                        mixer_configuration_.track_count,
+                    [&](const auto &track) {
+                        return track.track == instance.routing.value;
+                    });
+            case DeviceRoutingScope::group:
+                return std::any_of(mixer_configuration_.groups.begin(),
+                    mixer_configuration_.groups.begin() +
+                        mixer_configuration_.group_count,
+                    [&](const auto &group) {
+                        return group.id == instance.routing.value;
+                    });
+            case DeviceRoutingScope::auxiliary:
+                return instance.routing.value < mixer_aux_count;
+            case DeviceRoutingScope::master:
+                return instance.routing.value == 0;
+            }
+            return false;
+        }();
+        if (!valid) {
+            error = "device effect routing target is unavailable";
+            return false;
+        }
+    }
     const auto previous_configuration = device_parameters_.configuration();
     auto timeline_edit = timeline_.edit();
     if (timeline_override) {
@@ -12361,11 +12434,44 @@ bool ApplicationService::publish_device_graph_locked(
                                       project_generation_, graph_slot, error))
         return false;
     auto modulation = modulation_configuration_;
+    const auto resolve_candidate = [this, &configuration](std::string_view id)
+        -> std::optional<ParameterDestination> {
+        if (!id.starts_with("device.")) return std::nullopt;
+        id.remove_prefix(7);
+        const auto separator = id.find('.');
+        if (separator == std::string_view::npos) return std::nullopt;
+        std::uint64_t instance{};
+        const auto number = id.substr(0, separator);
+        const auto parsed = std::from_chars(
+            number.data(), number.data() + number.size(), instance);
+        if (parsed.ec != std::errc{} || parsed.ptr != number.end() ||
+            !instance || instance > std::numeric_limits<std::uint32_t>::max())
+            return std::nullopt;
+        const auto configured = std::find_if(
+            configuration.instances.begin(), configuration.instances.end(),
+            [&](const auto &candidate) {
+                return candidate.state.instance.value == instance;
+            });
+        if (configured == configuration.instances.end()) return std::nullopt;
+        const auto *descriptor = device_registry_.resolve(
+            configured->state.type.value);
+        if (!descriptor) return std::nullopt;
+        const auto stable = id.substr(separator + 1);
+        const auto parameter = std::find_if(
+            descriptor->parameters.begin(), descriptor->parameters.end(),
+            [&](const auto &candidate) {
+                return candidate.id.value == stable;
+            });
+        if (parameter == descriptor->parameters.end()) return std::nullopt;
+        return ParameterDestination{
+            ParameterTarget::generic_device,
+            static_cast<std::uint32_t>(parameter -
+                                       descriptor->parameters.begin()),
+            static_cast<std::uint32_t>(instance)};
+    };
     if (!performance_macros_.compile(
             modulation_configuration_, modulation, error,
-            [this](std::string_view id) {
-                return resolve_device_parameter_destination(id);
-            })) {
+            resolve_candidate)) {
         (void)engine_.release_prepared_device_graph(graph_slot);
         return false;
     }

@@ -9,7 +9,9 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
+#include <set>
 #include <stdexcept>
 
 namespace neurogenic {
@@ -22,7 +24,7 @@ std::string serialize_devices(const DeviceGraphConfiguration &graph) {
         throw std::invalid_argument("too many device instances");
     static constexpr char hex[] = "0123456789abcdef";
     std::ostringstream output;
-    output << "NEUROGENIC_DEVICES 1\ncount " << graph.instances.size() << '\n';
+    output << "NEUROGENIC_DEVICES 2\ncount " << graph.instances.size() << '\n';
     for (const auto &instance : graph.instances) {
         std::string state_error;
         if (!validate_device_state(instance.state, state_error))
@@ -30,6 +32,8 @@ std::string serialize_devices(const DeviceGraphConfiguration &graph) {
         const auto bytes = serialize_device_state(instance.state);
         output << "instance " << static_cast<unsigned>(instance.category) << ' '
                << instance.track << ' ' << (instance.missing_allowed ? 1 : 0)
+               << ' ' << static_cast<unsigned>(instance.routing_scope) << ' '
+               << instance.routing.value
                << ' ' << bytes.size() << ' ';
         for (const auto byte : bytes)
             output << hex[byte >> 4U] << hex[byte & 0x0fU];
@@ -45,7 +49,8 @@ DeviceGraphConfiguration load_devices(const std::filesystem::path &path) {
     unsigned version{};
     std::size_t count{};
     if (!(input >> magic >> version >> kind >> count) ||
-        magic != "NEUROGENIC_DEVICES" || version != 1 || kind != "count" ||
+        magic != "NEUROGENIC_DEVICES" || (version != 1 && version != 2) ||
+        kind != "count" ||
         count > DeviceGraphConfiguration::maximum_instances)
         throw std::runtime_error("unsupported or malformed device metadata");
     DeviceGraphConfiguration graph;
@@ -54,10 +59,13 @@ DeviceGraphConfiguration load_devices(const std::filesystem::path &path) {
         std::size_t byte_count{};
         std::string tag, encoded;
         DeviceInstanceConfiguration entry;
-        if (!(input >> tag >> category >> entry.track >> missing >> byte_count >>
-              encoded) || tag != "instance" ||
+        unsigned routing_scope{};
+        if (!(input >> tag >> category >> entry.track >> missing) ||
+            (version >= 2 && !(input >> routing_scope >> entry.routing.value)) ||
+            !(input >> byte_count >> encoded) || tag != "instance" ||
             category > static_cast<unsigned>(DeviceCategory::note_processor_reserved) ||
-            missing > 1 || byte_count > DeviceInstanceState::maximum_opaque_bytes +
+            missing > 1 || routing_scope > static_cast<unsigned>(DeviceRoutingScope::master) ||
+            byte_count > DeviceInstanceState::maximum_opaque_bytes +
                                             64U * 1024U ||
             encoded.size() != byte_count * 2U)
             throw std::runtime_error("malformed device instance metadata");
@@ -75,9 +83,191 @@ DeviceGraphConfiguration load_devices(const std::filesystem::path &path) {
             throw std::runtime_error("invalid device state: " + state_error);
         entry.category = static_cast<DeviceCategory>(category);
         entry.missing_allowed = missing != 0;
+        entry.routing_scope = static_cast<DeviceRoutingScope>(routing_scope);
+        if (version == 1 && entry.track)
+            entry.routing.value = entry.track;
         graph.instances.push_back(std::move(entry));
     }
     return graph;
+}
+
+void migrate_native_effects(Project &project) {
+    const auto &rack = project.mixer.effects;
+    if (rack.instance_count == 0)
+        return;
+    // One legacy instance could historically be referenced by multiple chains
+    // and therefore share mutable DSP state between unrelated routing scopes.
+    // That ambiguous topology is retained on the compatibility rack rather
+    // than being silently split into independent device instances.
+    std::map<EffectInstanceId, std::size_t> uses;
+    const auto count_chain = [&](const EffectChainConfiguration &chain) {
+        for (std::size_t index = 0; index < chain.count; ++index)
+            ++uses[chain.instances[index]];
+    };
+    for (const auto &chain : rack.tracks) count_chain(chain);
+    for (const auto &chain : rack.groups) count_chain(chain);
+    for (const auto &chain : rack.aux) count_chain(chain);
+    count_chain(rack.master);
+    if (uses.size() != rack.instance_count ||
+        std::any_of(uses.begin(), uses.end(), [](const auto &entry) {
+            return entry.second != 1;
+        }) || project.devices.instances.size() + rack.instance_count >
+                 DeviceGraphConfiguration::maximum_instances)
+        return;
+
+    std::set<std::uint64_t> identities;
+    for (const auto &entry : project.devices.instances)
+        identities.insert(entry.state.instance.value);
+    std::map<EffectInstanceId, DeviceInstanceId> migrated_ids;
+    std::map<EffectInstanceId, EffectProcessorType> migrated_types;
+    const auto convert = [&](const EffectChainConfiguration &chain,
+                             DeviceRoutingScope scope, std::uint64_t routing,
+                             TrackId track) {
+        for (std::size_t order = 0; order < chain.count; ++order) {
+            const auto legacy_id = chain.instances[order];
+            const auto found = std::find_if(
+                rack.instances.begin(),
+                rack.instances.begin() + rack.instance_count,
+                [&](const auto &instance) { return instance.id == legacy_id; });
+            if (found == rack.instances.begin() + rack.instance_count)
+                continue;
+            std::uint64_t identity = legacy_id;
+            while (!identity || identities.contains(identity)) ++identity;
+            if (identity > std::numeric_limits<std::uint32_t>::max())
+                return;
+            identities.insert(identity);
+            migrated_ids[legacy_id] = DeviceInstanceId{identity};
+            migrated_types[legacy_id] = found->type;
+            DeviceInstanceConfiguration entry;
+            entry.category = DeviceCategory::audio_effect;
+            entry.track = track;
+            entry.routing_scope = scope;
+            entry.routing.value = routing;
+            entry.state.type.value = effect_processor_type_id(found->type);
+            entry.state.instance.value = identity;
+            entry.state.implementation_version = {1, 0, 0};
+            entry.state.state_format.value = 1;
+            entry.state.audio_inputs = found->input_channels;
+            entry.state.audio_outputs = found->output_channels;
+            entry.state.bypass = found->bypass || !found->enabled || chain.bypass;
+            for (std::size_t parameter = 0;
+                 parameter < found->parameter_count; ++parameter) {
+                const auto descriptors = effect_parameter_descriptors(found->type);
+                const auto descriptor = std::find_if(
+                    descriptors.begin(), descriptors.end(), [&](const auto &value) {
+                        return value.id == found->parameters[parameter].id;
+                    });
+                if (descriptor != descriptors.end())
+                    entry.state.parameter_values.push_back(
+                        {{std::string(descriptor->stable_id)},
+                         found->parameters[parameter].value});
+            }
+            entry.state.parameter_values.push_back({{"wet"}, found->wet});
+            project.devices.instances.push_back(std::move(entry));
+        }
+    };
+    for (std::size_t index = 0; index < rack.tracks.size(); ++index)
+        if (rack.tracks[index].count && index < project.mixer.track_count)
+            convert(rack.tracks[index], DeviceRoutingScope::track,
+                    project.mixer.tracks[index].track,
+                    project.mixer.tracks[index].track);
+    for (std::size_t index = 0; index < rack.groups.size(); ++index)
+        if (rack.groups[index].count && index < project.mixer.group_count)
+            convert(rack.groups[index], DeviceRoutingScope::group,
+                    project.mixer.groups[index].id, 0);
+    for (std::size_t index = 0; index < rack.aux.size(); ++index)
+        if (rack.aux[index].count)
+            convert(rack.aux[index], DeviceRoutingScope::auxiliary, index, 0);
+    if (rack.master.count)
+        convert(rack.master, DeviceRoutingScope::master, 0, 0);
+    const auto migrate_destination = [&](std::string &destination) {
+        if (!destination.starts_with("fx.")) return;
+        const auto first = destination.find('.', 3);
+        if (first == std::string::npos) return;
+        EffectInstanceId instance{};
+        std::uint32_t parameter{};
+        const auto instance_text = std::string_view(destination).substr(3, first - 3);
+        const auto parameter_text = std::string_view(destination).substr(first + 1);
+        const auto a = std::from_chars(instance_text.data(),
+                                       instance_text.data() + instance_text.size(),
+                                       instance);
+        const auto b = std::from_chars(parameter_text.data(),
+                                       parameter_text.data() + parameter_text.size(),
+                                       parameter);
+        const auto mapped = migrated_ids.find(instance);
+        const auto type = migrated_types.find(instance);
+        if (a.ec != std::errc{} || b.ec != std::errc{} ||
+            a.ptr != instance_text.end() || b.ptr != parameter_text.end() ||
+            mapped == migrated_ids.end() || type == migrated_types.end())
+            return;
+        const auto descriptors = effect_parameter_descriptors(type->second);
+        const auto descriptor = std::find_if(
+            descriptors.begin(), descriptors.end(),
+            [&](const auto &value) { return value.id == parameter; });
+        if (descriptor != descriptors.end())
+            destination = "device." + std::to_string(mapped->second.value) +
+                          "." + std::string(descriptor->stable_id);
+    };
+    const auto migrate_events = [&](auto &events) {
+        for (auto &event : events) migrate_destination(event.parameter_destination);
+    };
+    for (auto &track : project.timeline.tracks) migrate_events(track.pattern.events);
+    for (auto &pattern : project.timeline.arrangement.patterns)
+        for (auto &track : pattern.tracks) migrate_events(track.pattern.events);
+    migrate_events(project.timeline.arrangement.automation);
+    for (auto &macro : project.performance_macros.macros)
+        for (auto &assignment : macro.assignments)
+            migrate_destination(assignment.destination_id);
+    for (std::size_t index = 0; index < project.modulation.route_count; ++index) {
+        auto &route = project.modulation.routes[index];
+        if (route.destination.target != ParameterTarget::native_effect) continue;
+        const auto mapped = migrated_ids.find(route.destination.instance);
+        const auto type = migrated_types.find(route.destination.instance);
+        if (mapped == migrated_ids.end() || type == migrated_types.end()) continue;
+        const auto descriptors = effect_parameter_descriptors(type->second);
+        const auto descriptor = std::find_if(
+            descriptors.begin(), descriptors.end(), [&](const auto &value) {
+                return value.id == route.destination.parameter;
+            });
+        if (descriptor == descriptors.end()) continue;
+        route.destination.target = ParameterTarget::generic_device;
+        route.destination.instance =
+            static_cast<std::uint32_t>(mapped->second.value);
+        route.destination.parameter = static_cast<std::uint32_t>(
+            descriptor - descriptors.begin());
+    }
+    project.mixer.effects = {};
+}
+std::optional<ParameterDestination> resolve_project_device_parameter(
+    const DeviceGraphConfiguration &devices, std::string_view id) {
+    if (!id.starts_with("device.")) return std::nullopt;
+    id.remove_prefix(7);
+    const auto separator = id.find('.');
+    if (separator == std::string_view::npos) return std::nullopt;
+    std::uint64_t instance{};
+    const auto number = id.substr(0, separator);
+    const auto parsed = std::from_chars(number.data(), number.data() + number.size(),
+                                        instance);
+    if (parsed.ec != std::errc{} || parsed.ptr != number.end() || !instance ||
+        instance > std::numeric_limits<std::uint32_t>::max())
+        return std::nullopt;
+    const auto configured = std::find_if(
+        devices.instances.begin(), devices.instances.end(), [&](const auto &entry) {
+            return entry.state.instance.value == instance;
+        });
+    if (configured == devices.instances.end()) return std::nullopt;
+    const auto stable = id.substr(separator + 1);
+    const auto parameter = std::find_if(
+        configured->state.parameter_values.begin(),
+        configured->state.parameter_values.end(), [&](const auto &value) {
+            return value.id.value == stable;
+        });
+    if (parameter == configured->state.parameter_values.end()) return std::nullopt;
+    return ParameterDestination{
+        ParameterTarget::generic_device,
+        static_cast<std::uint32_t>(parameter -
+                                   configured->state.parameter_values.begin()),
+        static_cast<std::uint32_t>(instance)};
 }
 void bounded(const std::filesystem::path &path) {
     std::error_code error;
@@ -590,7 +780,7 @@ ModulationConfiguration load_modulation(const std::filesystem::path &path) {
               route.maximum >> route.base_value >> route.depth >>
               route.enabled >> polarity >> scope >> route.track_id) ||
             source >= static_cast<unsigned>(ModulationSourceId::count) ||
-            target > static_cast<unsigned>(ParameterTarget::performance_macro) ||
+            target > static_cast<unsigned>(ParameterTarget::generic_device) ||
             polarity > static_cast<unsigned>(ModulationPolarity::unipolar) ||
             scope > static_cast<unsigned>(ModulationScope::voice))
             throw std::runtime_error("malformed modulation route");
@@ -933,16 +1123,20 @@ void save_project(const Project &project,
         throw std::invalid_argument("invalid performance macros: " +
                                     validation_error);
     ModulationConfiguration macro_modulation;
-    if (!macro_validation.compile(project.modulation, macro_modulation,
-                                  validation_error))
+    if (!macro_validation.compile(
+            project.modulation, macro_modulation, validation_error,
+            [&](std::string_view id) {
+                return resolve_project_device_parameter(project.devices, id);
+            }))
         throw std::invalid_argument("invalid macro modulation graph: " +
                                     validation_error);
     for (std::size_t i = 0; i < project.modulation.route_count; ++i)
         if (project.modulation.routes[i].destination_kind ==
                 ModulationDestinationKind::parameter &&
-            !valid_legacy_parameter(
-                project.modulation.routes[i].destination.target,
-                project.modulation.routes[i].destination.parameter))
+            project.modulation.routes[i].destination.target !=
+                ParameterTarget::generic_device &&
+            !valid_legacy_parameter(project.modulation.routes[i].destination.target,
+                                    project.modulation.routes[i].destination.parameter))
             throw std::invalid_argument("invalid modulation destination");
     std::filesystem::create_directories(directory / "generations");
     const auto generation = generation_name();
@@ -1090,6 +1284,7 @@ Project load_project(const std::filesystem::path &directory,
         result.midi = load_midi(files / "midi.ngm");
     if (std::filesystem::exists(files / "devices.ngd"))
         result.devices = load_devices(files / "devices.ngd");
+    migrate_native_effects(result);
     for (auto &[slot, path] : result.samples.sample_paths) {
         path = resolve_reference(directory, path);
         if (!std::filesystem::exists(path))

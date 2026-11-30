@@ -9,6 +9,7 @@ namespace neurogenic {
 namespace {
 constexpr auto envelope_source =
     static_cast<std::size_t>(ModulationSourceId::envelope);
+constexpr std::uint32_t maximum_generic_device_parameters = 512;
 constexpr float clamp_source(float value) noexcept {
     return std::clamp(value, -1.0F, 1.0F);
 }
@@ -640,6 +641,12 @@ bool ModulationEngine::configure(
              instance <= 2 && parameter >= 1 && parameter <= 3) ||
             (target == ParameterTarget::native_effect && instance >= 1 &&
              parameter >= 1 && parameter <= maximum_effect_parameters) ||
+            // Generic-device destinations persist the prepared zero-based
+            // runtime index, while the authored stable parameter identity is
+            // retained by the device graph/state layer.  The instance and
+            // index are still bounded here before callback preparation.
+            (target == ParameterTarget::generic_device && instance >= 1 &&
+             parameter < maximum_generic_device_parameters) ||
             (target == ParameterTarget::mixer_group && instance >= 1 &&
              parameter >= 1 && parameter <= 4);
         if (!valid_numeric_destination ||

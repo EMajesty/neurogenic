@@ -46,14 +46,15 @@ version and pass validation again. No C++ shared-library ABI is frozen.
 The built-in entry point registers sample instrument (`sample.main`),
 subtractive synthesizer (`synth.subtractive.v1`), gain, stereo delay, low-pass
 filter and saturation using their existing persisted IDs and existing effect
-parameter inventories. They are marked legacy adapters because DSP ownership
-still resides in `AudioEngine`/`NativeEffectRack`. External MIDI/audio routes
+parameter inventories. Task 101D promotes the four effects to functional source
+factories while preserving their canonical IDs. External MIDI/audio routes
 are not registered as generic device instances in 101A: their current routing
 authorities do not yet satisfy the instance lifecycle contract.
 
 Task 101B proves prepared instance lifecycle and graph ownership with internal
-deterministic instrument/effect fixtures while preserving these IDs. Existing
-built-ins remain legacy adapters and are not processed through both paths.
+deterministic instrument/effect fixtures while preserving these IDs. The
+sampler and subtractive synth remain legacy adapters. A migrated effect chain
+is removed from the compatibility rack and is not processed through both paths.
 Task 101C completes common parameter descriptors and the
-generic UI/controller interface. The four-value effect persistence shape and
-enum dispatch remain open until their versioned state migration is complete.
+generic UI/controller interface. The legacy enum/four-value decoder remains for
+ambiguous shared chains, routing Scenes and old presets.

@@ -1,5 +1,6 @@
 #include "neurogenic/device/registry.hpp"
 #include "neurogenic/dsp/effect_chain.hpp"
+#include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/timeline/model.hpp"
 #include <algorithm>
 #include <cctype>
@@ -62,7 +63,7 @@ DeviceDescriptor effect(EffectProcessorType type, std::string name) {
     descriptor.description = "Built-in native effect adapted from NativeEffectRack";
     descriptor.category = DeviceCategory::audio_effect;
     descriptor.backend = DeviceBackend::native;
-    descriptor.factory = DeviceFactoryBoundary::legacy_adapter;
+    descriptor.factory = DeviceFactoryBoundary::source_factory_reserved;
     descriptor.capabilities = DeviceCapability::audio_input |
                               DeviceCapability::audio_output |
                               DeviceCapability::parameters |
@@ -77,6 +78,25 @@ DeviceDescriptor effect(EffectProcessorType type, std::string name) {
             parameter.stable_id == "cutoff" || parameter.stable_id == "time"
                 ? DeviceParameterMapping::logarithmic
                 : DeviceParameterMapping::linear));
+    descriptor.parameters.push_back(make_parameter(
+        "wet", "Wet / Dry", "%", 0.0F, 1.0F, 1.0F));
+    switch (type) {
+    case EffectProcessorType::gain:
+        descriptor.source_factory = &native_gain_device_factory;
+        break;
+    case EffectProcessorType::stereo_delay:
+        descriptor.source_factory = &native_delay_device_factory;
+        descriptor.capabilities = descriptor.capabilities |
+                                  DeviceCapability::tail;
+        descriptor.finite_tail = true;
+        break;
+    case EffectProcessorType::low_pass_filter:
+        descriptor.source_factory = &native_low_pass_device_factory;
+        break;
+    case EffectProcessorType::saturation:
+        descriptor.source_factory = &native_saturation_device_factory;
+        break;
+    }
     return descriptor;
 }
 } // namespace

@@ -24,7 +24,9 @@ receive defaults.
 
 Normalization is `[0,1]`. Linear values interpolate in the declared domain;
 logarithmic values interpolate in log space and require a positive domain.
-Integer, Boolean and enumeration values are quantized. A symmetric bipolar
+Continuous authored values are clamped but are not destructively snapped to
+the encoder adjustment increment. Integer, Boolean and enumeration values are
+quantized. A symmetric bipolar
 range maps zero to `0.5`.
 
 The application owns authored base values. Automation, locks and modulation

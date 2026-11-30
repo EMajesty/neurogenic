@@ -636,7 +636,10 @@ void Mixer::reset_effect_state() noexcept {
     external_delay_valid_.fill(0);
 }
 void Mixer::process(std::span<float> master_left, std::span<float> master_right,
-                    std::span<float> physical, std::uint8_t channels) noexcept {
+                    std::span<float> physical, std::uint8_t channels,
+                    PreparedDeviceGraph *devices,
+                    std::span<const DeviceEvent> device_events,
+                    const DeviceTransportView &transport) noexcept {
     const auto frames =
         std::min({frames_, master_left.size(), master_right.size()});
     bool any_solo{};
@@ -735,6 +738,13 @@ void Mixer::process(std::span<float> master_left, std::span<float> master_right,
                                frames},
                               {group_buffers_->post_effect_right[group].data(),
                                frames});
+        if (devices)
+            devices->process_effects(
+                DeviceRoutingScope::group,
+                DeviceRoutingId{settings.id},
+                {group_buffers_->post_effect_left[group].data(), frames},
+                {group_buffers_->post_effect_right[group].data(), frames},
+                device_events, transport);
         float peak_l{}, peak_r{};
         const auto audible =
             !settings.mute &&
@@ -807,6 +817,12 @@ void Mixer::process(std::span<float> master_left, std::span<float> master_right,
         effect_rack_->process(active_.effects.aux[aux],
                               {aux_left_[aux].data(), frames},
                               {aux_right_[aux].data(), frames});
+        if (devices)
+            devices->process_effects(DeviceRoutingScope::auxiliary,
+                                     DeviceRoutingId{aux},
+                                     {aux_left_[aux].data(), frames},
+                                     {aux_right_[aux].data(), frames},
+                                     device_events, transport);
         if (settings.effect_enabled)
             aux_effects_[aux].process({aux_left_[aux].data(), frames},
                                       {aux_right_[aux].data(), frames});

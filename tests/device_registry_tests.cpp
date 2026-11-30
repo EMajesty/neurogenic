@@ -50,12 +50,20 @@ int main() {
             "built-in inventory or revision mismatch");
     require(std::all_of(builtins.devices.begin(), builtins.devices.end(),
                         [](const auto &device) {
+                            const auto expected =
+                                device.category == DeviceCategory::audio_effect
+                                    ? DeviceFactoryBoundary::source_factory_reserved
+                                    : DeviceFactoryBoundary::legacy_adapter;
                             return device.backend == DeviceBackend::native &&
-                                   device.factory ==
-                                       DeviceFactoryBoundary::legacy_adapter &&
+                                   device.factory == expected &&
                                    device.state_supported;
                         }),
             "built-in capability reporting was inaccurate");
+    for (const auto &device : builtins.devices)
+        if (device.category == DeviceCategory::audio_effect)
+            require(device.source_factory && device.parameters.size() >= 2 &&
+                        device.parameters.back().id.value == "wet",
+                    "production effect factory or common wet descriptor missing");
     require(registry.resolve("sample.main") != nullptr &&
                 registry.resolve("sample.instrument.v1") ==
                     registry.resolve("sample.main"),

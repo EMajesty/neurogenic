@@ -4286,6 +4286,15 @@ void test_unified_project_persistence() {
     project.modulation.routes[3].depth = 1;
     project.modulation.routes[3].scope = ModulationScope::voice;
     project.modulation.routes[3].track_id = 77;
+    project.modulation.route_count = 5;
+    project.modulation.routes[4].id = 85;
+    project.modulation.routes[4].source_instance = 9001;
+    project.modulation.routes[4].destination = {
+        ParameterTarget::native_effect, 1, 700};
+    project.modulation.routes[4].minimum = 20;
+    project.modulation.routes[4].maximum = 20000;
+    project.modulation.routes[4].base_value = 2400;
+    project.modulation.routes[4].depth = 0.1F;
     PerformanceMacro persisted_macro;
     persisted_macro.id = 41;
     persisted_macro.source_instance = 0x40000041U;
@@ -4298,6 +4307,10 @@ void test_unified_project_persistence() {
     persisted_macro.assignments.push_back(
         {71, "synth.instance.2.cutoff", 100.0F, 8000.0F,
          ModulationPolarity::unipolar, ModulationMappingCurve::exponential,
+         true, 0.02F, 2});
+    persisted_macro.assignments.push_back(
+        {72, "fx.700.1", 20.0F, 20000.0F,
+         ModulationPolarity::unipolar, ModulationMappingCurve::logarithmic,
          true, 0.02F, 2});
     project.performance_macros.macros.push_back(persisted_macro);
     project.performance_macros.scenes.push_back(
@@ -4332,15 +4345,24 @@ void test_unified_project_persistence() {
                 StretchMode::realtime &&
             loaded.parameters.at("synth.cutoff") == 4321.0 &&
             loaded.parameters.at("instance.2.synth.cutoff") == 2500.0 &&
-            loaded.mixer.effects.instance_count == 1 &&
-            loaded.mixer.effects.instances[0].id == 700 &&
-            loaded.mixer.effects.instances[0].type ==
-                EffectProcessorType::low_pass_filter &&
-            loaded.mixer.effects.master.instances[0] == 700 &&
-            loaded.modulation.route_count == 4 &&
+            loaded.mixer.effects.instance_count == 0 &&
+            loaded.devices.instances.size() == 1 &&
+            loaded.devices.instances[0].state.type.value ==
+                effect_processor_type_id(EffectProcessorType::low_pass_filter) &&
+            loaded.devices.instances[0].routing_scope ==
+                DeviceRoutingScope::master &&
+            loaded.devices.instances[0].state.parameter_values.back().id.value ==
+                "wet" &&
+            loaded.devices.instances[0].state.parameter_values.back().value ==
+                0.75F &&
+            loaded.modulation.route_count == 5 &&
             loaded.modulation.routes[0].id == 81 &&
             loaded.modulation.routes[0].destination.instance == 2 &&
             loaded.modulation.routes[0].source_instance == 9001 &&
+            loaded.modulation.routes[4].destination.target ==
+                ParameterTarget::generic_device &&
+            loaded.modulation.routes[4].destination.instance == 700 &&
+            loaded.modulation.routes[4].destination.parameter == 0 &&
             loaded.modulation.modulator_count == 5 &&
             loaded.modulation.modulators[0].id == 9001 &&
             std::string(loaded.modulation.modulators[0].display_name.data()) ==
@@ -4365,6 +4387,8 @@ void test_unified_project_persistence() {
             loaded.performance_macros.macros[0].id == 41 &&
             loaded.performance_macros.macros[0].assignments[0].curve ==
                 ModulationMappingCurve::exponential &&
+            loaded.performance_macros.macros[0].assignments[1].destination_id ==
+                "device.700.cutoff" &&
             loaded.performance_macros.scenes.size() == 1 &&
             loaded.performance_macros.scenes[0].macro_values[0].first == 41 &&
             loaded.performance_macros.scenes[0].curve ==
@@ -7575,7 +7599,11 @@ void test_mixer_and_routing() {
               restored.mixer.groups[0].id == 100 &&
               restored.mixer.groups[1].destination_group == 100 &&
               restored.mixer.tracks[0].destination_group == 100 &&
-              restored.mixer.effects.groups[0].instances[0] == 81 &&
+              restored.mixer.effects.instance_count == 0 &&
+              restored.devices.instances.size() == 1 &&
+              restored.devices.instances[0].routing_scope ==
+                  DeviceRoutingScope::group &&
+              restored.devices.instances[0].routing.value == 100 &&
               restored.modulation.modulators[0].owner_kind ==
                   ModulatorOwnerKind::group &&
               restored.modulation.routes[0].destination.instance == 100 &&

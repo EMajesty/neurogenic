@@ -32,9 +32,11 @@ their format-1 fixture to format 2 and reject unrelated versions; missing
 implementations preserve their opaque version unchanged for later recovery.
 
 This envelope validates runtime round-trip, project-format-6 generic graph
-persistence and placeholder recovery; it is not a frozen public ABI. Existing
-legacy project formats and audible legacy-device behavior remain unchanged.
+persistence and placeholder recovery; it is not a frozen public ABI. Task 101D
+`devices.ngd` version 2 adds stable routing scope/identity while retaining
+version-1 decoding. Unambiguous old effect chains migrate to identity-owned
+state; ambiguous shared-instance chains remain on the compatibility rack.
 Task 101C3 history stores the same value-owned configuration and never runtime
-pointers. Tasks 101D-101F must add
-backward-compatible native effect, synth, and sampler migrations before
+pointers. Tasks 101E-101F must add backward-compatible synth and sampler
+migrations before
 T100-002/T100-003 can close.

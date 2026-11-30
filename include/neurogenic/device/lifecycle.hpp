@@ -78,6 +78,13 @@ struct DeviceInstanceState {
     bool bypass{};
 };
 
+enum class DeviceRoutingScope : std::uint8_t {
+    track,
+    group,
+    auxiliary,
+    master
+};
+
 class DeviceProcessor {
   public:
     virtual ~DeviceProcessor() = default;
@@ -95,6 +102,8 @@ struct DeviceInstanceConfiguration {
     bool missing_allowed{true};
     DeviceCategory category{DeviceCategory::instrument};
     TrackId track{};
+    DeviceRoutingScope routing_scope{DeviceRoutingScope::track};
+    DeviceRoutingId routing{};
 };
 
 struct DeviceGraphConfiguration {
@@ -117,6 +126,10 @@ class PreparedDeviceGraph {
                  std::span<const DeviceEvent>, const DeviceTransportView &,
                  Mixer *mixer = nullptr)
         noexcept;
+    void process_effects(DeviceRoutingScope, DeviceRoutingId,
+                         std::span<float>, std::span<float>,
+                         std::span<const DeviceEvent>,
+                         const DeviceTransportView &) noexcept;
     void reset() noexcept;
     void deactivate() noexcept;
     [[nodiscard]] std::size_t instance_count() const noexcept;
@@ -140,6 +153,14 @@ serialize_device_state(const DeviceInstanceState &);
                                             std::string &);
 
 void register_proof_device_factories(DeviceRegistry &, std::string &);
+
+// Source-level factories for the production native effects.  These functions
+// intentionally expose only the common DeviceProcessor boundary; the legacy
+// EffectProcessorType decoder remains in the project compatibility layer.
+[[nodiscard]] std::unique_ptr<DeviceProcessor> native_gain_device_factory();
+[[nodiscard]] std::unique_ptr<DeviceProcessor> native_delay_device_factory();
+[[nodiscard]] std::unique_ptr<DeviceProcessor> native_low_pass_device_factory();
+[[nodiscard]] std::unique_ptr<DeviceProcessor> native_saturation_device_factory();
 
 inline constexpr std::string_view proof_instrument_type =
     "org.neurogenic.proof.instrument.v1";

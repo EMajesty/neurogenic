@@ -275,6 +275,7 @@ GenericDeviceInteractionSnapshot DeviceParameterService::snapshot() const {
     for (const auto &entry : configuration_.instances) {
         result.instances.push_back({entry.state.type, entry.state.instance,
                                     entry.category, entry.track,
+                                    entry.routing_scope, entry.routing,
                                     entry.state.bypass,
                                     registry_.resolve(entry.state.type.value) ==
                                         nullptr,

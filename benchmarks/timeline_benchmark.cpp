@@ -215,6 +215,67 @@ void effect_chain_case(std::string name, std::size_t tracks,
                    .count() /
                iterations);
 }
+void generic_native_effect_case() {
+    neurogenic::DeviceRegistry registry;
+    std::string error;
+    if (!neurogenic::register_builtin_devices(registry, error))
+        throw std::runtime_error(error);
+    neurogenic::DeviceGraphConfiguration configuration;
+    for (std::size_t track = 0; track < 8; ++track) {
+        for (const auto type : {neurogenic::EffectProcessorType::gain,
+                                neurogenic::EffectProcessorType::saturation}) {
+            neurogenic::DeviceInstanceConfiguration instance;
+            instance.category = neurogenic::DeviceCategory::audio_effect;
+            instance.track = track + 1;
+            instance.routing.value = track + 1;
+            instance.state.type.value = neurogenic::effect_processor_type_id(type);
+            instance.state.instance.value = configuration.instances.size() + 1;
+            instance.state.implementation_version = {1, 0, 0};
+            instance.state.state_format.value = 1;
+            instance.state.audio_inputs = instance.state.audio_outputs = 2;
+            if (const auto *descriptor = registry.resolve(instance.state.type.value))
+                for (const auto &parameter : descriptor->parameters)
+                    instance.state.parameter_values.push_back(
+                        {parameter.id, parameter.default_value});
+            configuration.instances.push_back(std::move(instance));
+        }
+    }
+    neurogenic::PreparedDeviceGraph graph;
+    neurogenic::DevicePrepareSpecification specification;
+    specification.maximum_block_size = 256;
+    if (!graph.prepare(configuration, registry, specification, error))
+        throw std::runtime_error(error);
+    graph.activate();
+    neurogenic::Mixer mixer;
+    neurogenic::MixerConfiguration mixer_configuration;
+    mixer_configuration.revision = 1;
+    mixer_configuration.track_count = 8;
+    for (std::size_t track = 0; track < 8; ++track)
+        mixer_configuration.tracks[track].track = track + 1;
+    if (!mixer.prepare(mixer_configuration, error))
+        throw std::runtime_error(error);
+    mixer.activate_prepared(mixer_configuration);
+    std::array<float, 256> left{}, right{};
+    const auto begin = Clock::now();
+    for (std::size_t run = 0; run < iterations; ++run) {
+        mixer.begin_prepared_block(left.size());
+        left.fill(0);
+        right.fill(0);
+        for (std::size_t track = 0; track < 8; ++track)
+            for (std::size_t frame = 0; frame < left.size(); ++frame)
+                (void)mixer.add_track(track + 1, frame, 0.05F, -0.025F);
+        graph.process(left, right, {}, {}, &mixer);
+        mixer.process(left, right);
+        mixer.apply_master_gain(left, right);
+        checksum += left[0] != 0;
+    }
+    result("generic_native_fx_8_tracks_2_each", 48000, left.size(),
+           std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() -
+                                                                begin)
+                   .count() /
+               iterations);
+    graph.deactivate();
+}
 void midi_case() {
     neurogenic::MidiOutputScheduler output;
     neurogenic::MidiClockGenerator clock(48000, 487805);
@@ -1794,6 +1855,7 @@ int main(int argc, char **argv) {
     effect_case(true);
     effect_chain_case("fx_chains_4_tracks_2_each", 4, 2, false);
     effect_chain_case("fx_chains_16_tracks_1_each_aux_master", 16, 1, true);
+    generic_native_effect_case();
     midi_case();
     external_clock_case();
     mixed_case();

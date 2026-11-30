@@ -3304,20 +3304,26 @@ void AudioEngine::process(std::span<float> left,
         }
         ready_device_events_[position] = value;
     }
+    PreparedDeviceGraph *active_devices{};
     if (active_device_graph_ != 0xff) {
         auto &graph = device_graph_slots_[active_device_graph_];
         if (graph.state.load(std::memory_order_acquire) ==
                 DeviceGraphState::active && graph.graph)
+        {
+            active_devices = graph.graph.get();
             graph.graph->process(
                 left.first(frames), right.first(frames),
                 {ready_device_events_.get(), ready_count},
                 {callback_frame, 0, 120.0, transport_playing_}, &mixer_);
+        }
     }
     mixer_.process(left.first(frames), right.first(frames),
                    physical_output_ ? std::span<float>{physical_output_,
                                                        physical_output_samples_}
                                     : std::span<float>{},
-                   physical_output_channels_);
+                   physical_output_channels_, active_devices,
+                   {ready_device_events_.get(), ready_count},
+                   {callback_frame, 0, 120.0, transport_playing_});
     float follower_peak{};
     for (std::size_t frame = 0; frame < frames; ++frame)
         follower_peak =
@@ -3382,7 +3388,10 @@ void AudioEngine::process(std::span<float> left,
                                    callback_frame);
     }
     mixer_.apply_master_gain(left.first(frames), right.first(frames));
-    mixer_.process_master_effects(left.first(frames), right.first(frames));
+    mixer_.process_master_effects(
+        left.first(frames), right.first(frames), active_devices,
+        {ready_device_events_.get(), ready_count},
+        {callback_frame, 0, 120.0, transport_playing_});
     const auto effect_begin = monitoring
                                   ? std::chrono::steady_clock::now()
                                   : std::chrono::steady_clock::time_point{};

@@ -53,6 +53,8 @@ float quantize_device_parameter(const DeviceParameterDescriptor &descriptor,
                                 float value) noexcept {
     if (!std::isfinite(value)) return descriptor.default_value;
     value = std::clamp(value, descriptor.minimum, descriptor.maximum);
+    if (descriptor.kind == DeviceParameterKind::continuous)
+        return value;
     if (descriptor.kind == DeviceParameterKind::boolean)
         return value >= 0.5F ? 1.0F : 0.0F;
     const auto steps = std::round((value - descriptor.minimum) / descriptor.step);

@@ -81,11 +81,17 @@ consumers.
 - 101C/101C2/101C3: completed common descriptors, generic Sound/FX/controller
   pages, authored persistence, acknowledged history, mixed processing and
   stable automation/modulation/lock destinations without parallel authorities.
-- 101D: native effect migration with PCM/state regression fixtures.
+- 101D: production native effect source factories, scoped routing and
+  backward-compatible project migration; runtime tail transfer remains a
+  follow-up gate.
 - 101E: subtractive synth migration.
 - 101F: sampler/asset/slice migration and legacy-path retirement gates.
 - 102: source-level SDK, templates, offline renderer and validation tools.
 - 103: shared granular kernel as the first substantial SDK consumer.
-- 104: native granular/drum creative devices.
+- 104: native granular instrument/effect, rolling live-buffer processor, drum
+  synthesizer and dedicated drone synthesizer candidates. The drone is an
+  independently registered continuous-generation instrument; activation,
+  transport independence, mute/solo, PANIC and feedback semantics must be
+  explicit. VHIKK X is conceptual inspiration only, not a compatibility target.
 - 105: CLAP adapter and scanning/isolation policy.
 - 106: VST3 adapter after CLAP evidence.
