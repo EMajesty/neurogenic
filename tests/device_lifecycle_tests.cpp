@@ -463,5 +463,244 @@ int main() {
                 fresh_left == scheduled_left && fresh_right == scheduled_right,
             "fresh-engine project reopen changed generic-device PCM");
     std::filesystem::remove_all(path);
+
+    // The production synth factory retains the legacy oscillator, envelope,
+    // filter, smoothing, voice allocation, and NoteIdentity implementation.
+    const auto *synth_descriptor = registry.resolve(subtractive_instrument_id);
+    require(synth_descriptor && synth_descriptor->source_factory,
+            "production synth factory is unavailable");
+    for (std::uint32_t waveform = 0; waveform != 4; ++waveform) {
+        DeviceInstanceState synth_state;
+        synth_state.type.value = subtractive_instrument_id;
+        synth_state.instance.value = 901 + waveform;
+        synth_state.implementation_version = {1, 0, 0};
+        synth_state.state_format.value = 1;
+        synth_state.audio_outputs = 2;
+        for (const auto &parameter : synth_descriptor->parameters)
+            synth_state.parameter_values.push_back(
+                {parameter.id, parameter.id.value == "waveform"
+                                   ? static_cast<float>(waveform)
+                                   : parameter.default_value});
+        DeviceGraphConfiguration synth_graph_configuration;
+        synth_graph_configuration.instances.push_back(
+            {synth_state, false, DeviceCategory::instrument, 71});
+        PreparedDeviceGraph synth_graph;
+        require(synth_graph.prepare(synth_graph_configuration, registry,
+                                    specification, error), error);
+        synth_graph.activate();
+        SubtractiveSynth legacy_synth(48000, 16);
+        for (std::size_t index = 0; index < synth_descriptor->parameters.size();
+             ++index)
+            require(legacy_synth.set_parameter(
+                        static_cast<std::uint32_t>(index + 1),
+                        synth_state.parameter_values[index].value),
+                    "legacy synth reference parameter was rejected");
+        const NoteIdentity synth_owner{71, 51, 3};
+        std::array<DeviceEvent, 2> synth_events{
+            DeviceEvent{DeviceEventType::note_on, 4, 0, synth_state.instance,
+                        synth_owner, 0.73F, 64},
+            DeviceEvent{DeviceEventType::note_off, 47, 0, synth_state.instance,
+                        synth_owner, 0.0F, 64}};
+        std::array<float, 64> generic_left{}, generic_right{}, legacy_left{},
+            legacy_right{};
+        synth_graph.process(generic_left, generic_right, synth_events, {});
+        legacy_synth.process(std::span<float>(legacy_left).first(4),
+                             std::span<float>(legacy_right).first(4));
+        legacy_synth.note_on(64, 0.73F, synth_owner);
+        legacy_synth.process(std::span<float>(legacy_left).subspan(4, 43),
+                             std::span<float>(legacy_right).subspan(4, 43));
+        legacy_synth.note_off(64, synth_owner);
+        legacy_synth.process(std::span<float>(legacy_left).subspan(47),
+                             std::span<float>(legacy_right).subspan(47));
+        require(generic_left == legacy_left && generic_right == legacy_right,
+                "production synth factory changed legacy PCM or event timing");
+    }
+
+    // The canonical production identity must select the prepared instrument,
+    // rather than falling through to (and double-rendering) the legacy synth
+    // pool merely because the compatibility identity is unchanged.
+    DeviceInstanceState scheduled_synth_state;
+    scheduled_synth_state.type.value = subtractive_instrument_id;
+    scheduled_synth_state.instance.value = 9;
+    scheduled_synth_state.implementation_version = {1, 0, 0};
+    scheduled_synth_state.state_format.value = 1;
+    scheduled_synth_state.audio_outputs = 2;
+    for (const auto &parameter : synth_descriptor->parameters)
+        scheduled_synth_state.parameter_values.push_back(
+            {parameter.id, parameter.default_value});
+    DeviceGraphConfiguration scheduled_synth_configuration;
+    scheduled_synth_configuration.instances.push_back(
+        {scheduled_synth_state, false, DeviceCategory::instrument, 71});
+    AudioEngine scheduled_synth_engine;
+    require(scheduled_synth_engine.prepare_device_graph(
+                scheduled_synth_configuration, registry, 1, graph, error), error);
+    Timeline scheduled_synth_timeline;
+    Track scheduled_synth_track;
+    scheduled_synth_track.id = 71;
+    scheduled_synth_track.instrument_id = std::string(subtractive_instrument_id);
+    scheduled_synth_track.instrument_instance_id = 9;
+    scheduled_synth_track.pattern.length = ticks_per_quarter;
+    scheduled_synth_track.pattern.events = {
+        note(9501, 0, 64, 0.73F, ticks_per_quarter / 4)};
+    scheduled_synth_timeline.tracks.push_back(scheduled_synth_track);
+    MixerConfiguration scheduled_synth_mixer;
+    scheduled_synth_mixer.revision = 1;
+    scheduled_synth_mixer.track_count = 1;
+    scheduled_synth_mixer.tracks[0].track = 71;
+    require(scheduled_synth_engine.publish_prepared_transaction(
+                scheduled_synth_timeline, scheduled_synth_mixer, modulation, 1,
+                0, VoiceTransitionPolicy::preserve, transaction, error, {},
+                graph), error);
+    std::array<float, 64> scheduled_synth_left{}, scheduled_synth_right{};
+    scheduled_synth_engine.process(scheduled_synth_left,
+                                   scheduled_synth_right);
+    require(scheduled_synth_engine.finalize_prepared_transaction(transaction),
+            "scheduled production synth graph was not acknowledged");
+    PreparedDeviceGraph scheduled_synth_reference;
+    require(scheduled_synth_reference.prepare(scheduled_synth_configuration,
+                                              registry, specification, error),
+            error);
+    scheduled_synth_reference.activate();
+    std::array<float, 64> scheduled_reference_left{}, scheduled_reference_right{};
+    const DeviceEvent scheduled_note{DeviceEventType::note_on, 0, 0, {9},
+                                     {71, 9501, 0}, 0.73F, 64};
+    scheduled_synth_reference.process(scheduled_reference_left,
+                                      scheduled_reference_right,
+                                      {&scheduled_note, 1}, {});
+    for (std::size_t frame = 0; frame < scheduled_synth_left.size(); ++frame)
+        require(std::fabs(scheduled_synth_left[frame] -
+                          scheduled_reference_left[frame] * 0.8F) < 1e-6F &&
+                    std::fabs(scheduled_synth_right[frame] -
+                              scheduled_reference_right[frame] * 0.8F) < 1e-6F,
+                "ordinary scheduler did not exclusively route the production "
+                "synth through its prepared device instance");
+    Project scheduled_synth_project;
+    scheduled_synth_project.name = "Prepared production synth";
+    scheduled_synth_project.timeline = scheduled_synth_timeline;
+    scheduled_synth_project.mixer = scheduled_synth_mixer;
+    scheduled_synth_project.devices = scheduled_synth_configuration;
+    const auto synth_project_path = std::filesystem::temp_directory_path() /
+                                    "neurogenic-native-synth-migration";
+    std::filesystem::remove_all(synth_project_path);
+    save_project(scheduled_synth_project, synth_project_path);
+    const auto reopened_synth_project = load_project(synth_project_path);
+    AudioEngine reopened_synth_engine;
+    std::uint8_t reopened_synth_graph{};
+    require(reopened_synth_engine.prepare_device_graph(
+                reopened_synth_project.devices, registry, 1,
+                reopened_synth_graph, error), error);
+    std::uint64_t reopened_synth_transaction{};
+    require(reopened_synth_engine.publish_prepared_transaction(
+                reopened_synth_project.timeline, reopened_synth_project.mixer,
+                modulation, 1, 0, VoiceTransitionPolicy::preserve,
+                reopened_synth_transaction, error, {}, reopened_synth_graph),
+            error);
+    std::array<float, 64> reopened_synth_left{}, reopened_synth_right{};
+    reopened_synth_engine.process(reopened_synth_left, reopened_synth_right);
+    require(reopened_synth_engine.finalize_prepared_transaction(
+                reopened_synth_transaction) &&
+                reopened_synth_left == scheduled_synth_left &&
+                reopened_synth_right == scheduled_synth_right,
+            "fresh-engine synth project reopen changed deterministic PCM");
+    std::filesystem::remove_all(synth_project_path);
+
+    // Ownership transfer swaps the live delay processor into the prepared
+    // graph. The freshly prepared replacement moves to the retiring graph, so
+    // callback activation neither copies the delay line nor destroys it.
+    DeviceInstanceConfiguration delay_entry;
+    delay_entry.category = DeviceCategory::audio_effect;
+    delay_entry.routing_scope = DeviceRoutingScope::master;
+    delay_entry.state.type.value =
+        effect_processor_type_id(EffectProcessorType::stereo_delay);
+    delay_entry.state.instance.value = 990;
+    delay_entry.state.implementation_version = {1, 0, 0};
+    delay_entry.state.state_format.value = 1;
+    delay_entry.state.audio_inputs = delay_entry.state.audio_outputs = 2;
+    delay_entry.state.parameter_values = {
+        {{"time"}, 0.001F}, {{"feedback"}, 0.7F}, {{"mix"}, 1.0F},
+        {{"wet"}, 1.0F}};
+    DeviceGraphConfiguration delay_configuration;
+    delay_configuration.instances = {delay_entry};
+    PreparedDeviceGraph uninterrupted, active_delay, replacement;
+    require(uninterrupted.prepare(delay_configuration, registry, specification,
+                                  error) &&
+                active_delay.prepare(delay_configuration, registry, specification,
+                                     error),
+            error);
+    auto replacement_configuration = delay_configuration;
+    auto unrelated = state(proof_effect_type, 991, 1.0F);
+    replacement_configuration.instances.push_back(
+        {unrelated, false, DeviceCategory::audio_effect, 88});
+    require(replacement.prepare(replacement_configuration, registry,
+                                specification, error), error);
+    uninterrupted.activate();
+    active_delay.activate();
+    std::array<float, 64> reference_first{}, reference_right{}, active_first{},
+        active_right{};
+    reference_first[0] = active_first[0] = 1.0F;
+    uninterrupted.process_effects(DeviceRoutingScope::master, {}, reference_first,
+                                  reference_right, {}, {});
+    active_delay.process_effects(DeviceRoutingScope::master, {}, active_first,
+                                 active_right, {}, {});
+    require(replacement.transfer_compatible_processors_from(active_delay) == 1,
+            "compatible delay runtime ownership was not transferred");
+    replacement.activate();
+    active_delay.deactivate();
+    std::array<float, 64> reference_tail{}, reference_tail_right{},
+        transferred_tail{}, transferred_tail_right{};
+    uninterrupted.process_effects(DeviceRoutingScope::master, {}, reference_tail,
+                                  reference_tail_right, {}, {});
+    replacement.process_effects(DeviceRoutingScope::master, {}, transferred_tail,
+                                transferred_tail_right, {}, {});
+    require(reference_tail == transferred_tail &&
+                reference_tail_right == transferred_tail_right &&
+                (std::any_of(reference_tail.begin(), reference_tail.end(),
+                             [](float value) { return value != 0.0F; }) ||
+                 std::any_of(reference_tail_right.begin(),
+                             reference_tail_right.end(),
+                             [](float value) { return value != 0.0F; })),
+            "compatible graph edit reset or changed the active delay tail");
+
+    // The same ownership operation retains the production synth's oscillator
+    // phase, envelope/filter history, voice age, and stable note ownership.
+    DeviceGraphConfiguration live_synth_configuration;
+    live_synth_configuration.instances.push_back(
+        {scheduled_synth_state, false, DeviceCategory::instrument, 71});
+    auto edited_synth_configuration = live_synth_configuration;
+    edited_synth_configuration.instances.push_back(
+        {state(proof_effect_type, 992, 0.75F), false,
+         DeviceCategory::audio_effect, 88});
+    PreparedDeviceGraph synth_uninterrupted, synth_active, synth_replacement;
+    require(synth_uninterrupted.prepare(live_synth_configuration, registry,
+                                        specification, error) &&
+                synth_active.prepare(live_synth_configuration, registry,
+                                     specification, error) &&
+                synth_replacement.prepare(edited_synth_configuration, registry,
+                                          specification, error),
+            error);
+    synth_uninterrupted.activate();
+    synth_active.activate();
+    const DeviceEvent sustained_note{DeviceEventType::note_on, 0, 0, {9},
+                                     {71, 7001, 1}, 0.81F, 55};
+    std::array<float, 64> synth_reference_first{}, synth_reference_first_r{},
+        synth_active_first{}, synth_active_first_r{};
+    synth_uninterrupted.process(synth_reference_first, synth_reference_first_r,
+                                {&sustained_note, 1}, {});
+    synth_active.process(synth_active_first, synth_active_first_r,
+                         {&sustained_note, 1}, {});
+    require(synth_replacement.transfer_compatible_processors_from(synth_active) ==
+                1,
+            "compatible synth runtime ownership was not transferred");
+    synth_replacement.activate();
+    synth_active.deactivate();
+    std::array<float, 64> synth_reference_second{}, synth_reference_second_r{},
+        synth_transferred_second{}, synth_transferred_second_r{};
+    synth_uninterrupted.process(synth_reference_second, synth_reference_second_r,
+                                {}, {});
+    synth_replacement.process(synth_transferred_second,
+                              synth_transferred_second_r, {}, {});
+    require(synth_reference_second == synth_transferred_second &&
+                synth_reference_second_r == synth_transferred_second_r,
+            "compatible graph edit reset or changed active synth voices");
     std::cout << "device lifecycle tests passed\n";
 }

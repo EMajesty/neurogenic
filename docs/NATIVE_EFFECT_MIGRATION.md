@@ -23,9 +23,12 @@ Authored instances carry a stable routing scope and routing ID:
 - master: after master gain and before the remaining global processor path.
 
 The mixer remains the routing authority. `PreparedDeviceGraph` is invoked at
-those existing mixer boundaries; it does not introduce another mixer. Legacy
-chains run first only during compatibility coexistence. A successfully
-migrated chain is removed from the legacy rack, so audio is processed once.
+those existing mixer boundaries; it does not introduce another mixer. During
+compatibility coexistence the established Task 101C3 order is generic effects
+first, then the legacy chain. Task 101E corrects the contradictory Task 101D
+wording rather than silently changing saved mixed-project playback. A
+successfully migrated chain is removed from the legacy rack, so audio is
+processed once.
 
 ## Compatibility migration
 
@@ -58,13 +61,12 @@ processor destruction remain control-thread work. The shared block event limit
 remains 256; overflow is reported by the existing engine diagnostics and is
 never resolved by dropping a required note release inside an effect.
 
-Structural graph edits still prepare new processor objects. Consequently an
-unrelated structural edit can reset a migrated delay tail. Safe mutable-runtime
-ownership transfer between active and prepared graphs requires a generation-
-acknowledged move protocol and is intentionally not emulated with shared
-mutable pointers. Ordinary parameter changes and timed automation do not
-rebuild the graph. Removing, replacing, resetting or PANIC-resetting an effect
-ends its tail.
+Structural graph edits still prepare complete replacement resources. Task 101E
+adds a callback-bounded ownership swap for strictly compatible instances, so an
+unrelated edit preserves an active migrated delay tail without shared mutable
+ownership or callback destruction. Ordinary parameter changes and timed
+automation do not rebuild the graph. Removing, incompatibly replacing,
+resetting or PANIC-resetting an effect ends its tail.
 
 ## Acceptance boundary
 

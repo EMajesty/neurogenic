@@ -1805,6 +1805,23 @@ void AudioEngine::process(std::span<float> left,
                                     : std::chrono::steady_clock::time_point{};
     processing_started_.store(true, std::memory_order_release);
     const auto frames = std::min(left.size(), right.size());
+    std::size_t timeline_device_event_count{};
+    const auto append_device_event = [&](DeviceEvent event) noexcept {
+        if (timeline_device_event_count >= timeline_device_events_.size()) {
+            dropped_dsp_commands_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        event.graph_generation =
+            active_device_graph_generation_.load(std::memory_order_relaxed);
+        timeline_device_events_[timeline_device_event_count++] = event;
+    };
+    const auto prepared_instrument = [&](InstrumentInstanceId instance) noexcept {
+        if (active_device_graph_ == 0xff) return false;
+        const auto &slot = device_graph_slots_[active_device_graph_];
+        return slot.state.load(std::memory_order_acquire) ==
+                   DeviceGraphState::active &&
+               slot.graph && slot.graph->owns_instrument({instance});
+    };
     const auto capture_live = [&](LiveEventOrigin origin, MusicalTick tick,
                                   std::uint8_t pitch, float velocity,
                                   bool note_on, MusicalTick duration = 0,
@@ -1962,6 +1979,11 @@ void AudioEngine::process(std::span<float> left,
                 static_cast<std::uint32_t>(instance + 1));
         if (prepared.device_graph != 0xff) {
             auto &next = device_graph_slots_[prepared.device_graph];
+            if (active_device_graph_ != 0xff) {
+                auto &previous = device_graph_slots_[active_device_graph_];
+                (void)next.graph->transfer_compatible_processors_from(
+                    *previous.graph);
+            }
             next.graph->activate();
             if (active_device_graph_ != 0xff) {
                 auto &previous = device_graph_slots_[active_device_graph_];
@@ -2278,9 +2300,16 @@ void AudioEngine::process(std::span<float> left,
             if (repeat.target.kind == NoteRepeatTargetKind::sample)
                 release_note(repeat.target.note, owner,
                              repeat.target.generation, repeat.occurrence, true);
-            else if (repeat.target.kind == NoteRepeatTargetKind::synth)
-                synths_[repeat.target.instrument - 1]->note_off(
-                    repeat.target.note, identity);
+            else if (repeat.target.kind == NoteRepeatTargetKind::synth) {
+                if (prepared_instrument(repeat.target.instrument))
+                    append_device_event(
+                        {DeviceEventType::note_off, 0, 0,
+                         {repeat.target.instrument}, identity, 0.0F,
+                         repeat.target.note});
+                else
+                    synths_[repeat.target.instrument - 1]->note_off(
+                        repeat.target.note, identity);
+            }
             else if (auto *midi = midi_output_.load(std::memory_order_acquire)) {
                 MidiPacket packet;
                 packet.port = repeat.target.midi_port;
@@ -2463,16 +2492,6 @@ void AudioEngine::process(std::span<float> left,
     dropped_legacy_events_.store(scheduler_.dropped_events(),
                                  std::memory_order_release);
     std::size_t external_index{}, scheduled_index{}, timeline_index{};
-    std::size_t timeline_device_event_count{};
-    const auto append_device_event = [&](DeviceEvent event) noexcept {
-        if (timeline_device_event_count >= timeline_device_events_.size()) {
-            dropped_dsp_commands_.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        event.graph_generation =
-            active_device_graph_generation_.load(std::memory_order_relaxed);
-        timeline_device_events_[timeline_device_event_count++] = event;
-    };
     const auto instrument_begin = monitoring
                                       ? std::chrono::steady_clock::now()
                                       : std::chrono::steady_clock::time_point{};
@@ -2591,9 +2610,17 @@ void AudioEngine::process(std::span<float> left,
                     release_note(repeat.target.note, owner,
                                  repeat.target.generation, repeat.occurrence,
                                  true);
-                else if (repeat.target.kind == NoteRepeatTargetKind::synth)
-                    synths_[repeat.target.instrument - 1]->note_off(
-                        repeat.target.note, identity);
+                else if (repeat.target.kind == NoteRepeatTargetKind::synth) {
+                    if (prepared_instrument(repeat.target.instrument))
+                        append_device_event(
+                            {DeviceEventType::note_off,
+                             static_cast<std::uint32_t>(frame), 0,
+                             {repeat.target.instrument}, identity, 0.0F,
+                             repeat.target.note});
+                    else
+                        synths_[repeat.target.instrument - 1]->note_off(
+                            repeat.target.note, identity);
+                }
                 else if (auto *midi =
                              midi_output_.load(std::memory_order_acquire)) {
                     MidiPacket packet;
@@ -2620,9 +2647,17 @@ void AudioEngine::process(std::span<float> left,
                             repeat.target.generation, repeat.occurrence, true,
                             &note_slices_[repeat.target.note]);
             else if (repeat.target.kind == NoteRepeatTargetKind::synth) {
-                synths_[repeat.target.instrument - 1]->note_on(
-                    repeat.target.note, repeat.target.velocity, identity);
-                synth_active_[repeat.target.instrument - 1] = true;
+                if (prepared_instrument(repeat.target.instrument))
+                    append_device_event(
+                        {DeviceEventType::note_on,
+                         static_cast<std::uint32_t>(frame), 0,
+                         {repeat.target.instrument}, identity,
+                         repeat.target.velocity, repeat.target.note});
+                else {
+                    synths_[repeat.target.instrument - 1]->note_on(
+                        repeat.target.note, repeat.target.velocity, identity);
+                    synth_active_[repeat.target.instrument - 1] = true;
+                }
             } else if (auto *midi =
                            midi_output_.load(std::memory_order_acquire)) {
                 MidiPacket packet;
@@ -2815,17 +2850,27 @@ void AudioEngine::process(std::span<float> left,
             } else if (event.instrument == subtractive_instrument_key) {
                 const NoteIdentity owner{event.track, event.target_event_id,
                                          event.occurrence};
-                if (event.type == MusicalEventType::note_on)
-                    synths_[event.instrument_instance - 1]
-                        ->set_modulation_frame(transport_frame_ + frame);
-                if (event.type == MusicalEventType::note_on)
-                    synths_[event.instrument_instance - 1]->note_on(
-                        event.pitch, event.value, owner);
-                else if (event.type == MusicalEventType::note_off)
-                    synths_[event.instrument_instance - 1]->note_off(
-                        event.pitch, owner);
-                if (event.type == MusicalEventType::note_on)
-                    synth_active_[event.instrument_instance - 1] = true;
+                if (prepared_instrument(event.instrument_instance)) {
+                    append_device_event(
+                        {event.type == MusicalEventType::note_on
+                             ? DeviceEventType::note_on
+                             : DeviceEventType::note_off,
+                         static_cast<std::uint32_t>(frame), 0,
+                         {event.instrument_instance}, owner, event.value,
+                         event.pitch});
+                } else {
+                    if (event.type == MusicalEventType::note_on)
+                        synths_[event.instrument_instance - 1]
+                            ->set_modulation_frame(transport_frame_ + frame);
+                    if (event.type == MusicalEventType::note_on)
+                        synths_[event.instrument_instance - 1]->note_on(
+                            event.pitch, event.value, owner);
+                    else if (event.type == MusicalEventType::note_off)
+                        synths_[event.instrument_instance - 1]->note_off(
+                            event.pitch, owner);
+                    if (event.type == MusicalEventType::note_on)
+                        synth_active_[event.instrument_instance - 1] = true;
+                }
                 if (event.type == MusicalEventType::note_on)
                     modulation_.note_on(event.track, event.value);
                 else if (event.type == MusicalEventType::note_off)

@@ -50,6 +50,15 @@ groups contain only registered engine parameters. The sample instrument panel
 uses selected-pad playback, tuning and envelope actions and leaves region and
 slice editing to the separate Sample Editor.
 
+Task 101E also registers `synth.subtractive.v1` as a functional common device
+factory. Independently owned legacy instances migrate to identity-owned device
+state, and ordinary scheduled/live generic notes use the same existing DSP
+through the prepared block-event boundary. Compatible graph replacement moves
+exclusive processor ownership, preserving active voices without callback
+allocation or shared mutable pointers. Deliberately shared instances and
+voice-scoped modulation retain the legacy pool until those semantics can be
+represented without changing polyphony; see `NATIVE_SYNTH_MIGRATION.md`.
+
 Timeline automation uses the same stable application parameter IDs. Synth
 destinations are valid only on tracks routed to the subtractive synth; the
 master delay is global and may be automated from any track. Resolution and

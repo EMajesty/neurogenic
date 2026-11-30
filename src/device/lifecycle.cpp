@@ -1,6 +1,7 @@
 #include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/audio/mixer.hpp"
 #include "neurogenic/dsp/effect_chain.hpp"
+#include "neurogenic/instrument/subtractive_synth.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -285,6 +286,83 @@ class NativeEffectDevice final : public DeviceProcessor {
     std::size_t delay_cursor_{};
 };
 
+class NativeSubtractiveSynthDevice final : public DeviceProcessor {
+  public:
+    bool prepare(const DevicePrepareSpecification &spec,
+                 const DeviceInstanceState &state, std::string &error) override {
+        if (spec.audio_inputs != 0 || spec.audio_outputs != 2 ||
+            !spec.maximum_block_size) {
+            error = "subtractive synth requires note input and stereo output";
+            return false;
+        }
+        synth_ = std::make_unique<SubtractiveSynth>(spec.sample_rate, 16);
+        state_ = state;
+        constexpr std::array<std::string_view, 12> identities{
+            "waveform", "attack", "decay", "sustain", "release", "cutoff",
+            "resonance", "pulse-width", "velocity-sensitivity", "gain",
+            "filter-enabled", "pitch"};
+        for (const auto &value : state.parameter_values) {
+            const auto identity = std::find(identities.begin(), identities.end(),
+                                            value.id.value);
+            if (identity == identities.end() ||
+                !synth_->set_parameter(
+                    static_cast<std::uint32_t>(identity - identities.begin() + 1),
+                    value.value)) {
+                error = "invalid subtractive synth parameter state";
+                synth_.reset();
+                return false;
+            }
+        }
+        error.clear();
+        return true;
+    }
+    void activate() noexcept override {}
+    void process(DeviceProcessContext &context) noexcept override {
+        if (!synth_) return;
+        std::fill(context.output_left.begin(), context.output_left.end(), 0.0F);
+        std::fill(context.output_right.begin(), context.output_right.end(), 0.0F);
+        std::size_t cursor{};
+        const auto render = [&](std::size_t end) {
+            if (end > cursor)
+                synth_->process(context.output_left.subspan(cursor, end - cursor),
+                                context.output_right.subspan(cursor, end - cursor));
+            cursor = end;
+        };
+        for (const auto &event : context.events) {
+            render(std::min<std::size_t>(event.frame_offset,
+                                         context.output_left.size()));
+            switch (event.type) {
+            case DeviceEventType::note_off:
+                synth_->note_off(event.pitch, event.note);
+                break;
+            case DeviceEventType::note_on:
+                synth_->note_on(event.pitch, event.value, event.note);
+                break;
+            case DeviceEventType::parameter:
+            case DeviceEventType::modulation:
+                (void)synth_->set_parameter(event.runtime_parameter + 1,
+                                            event.value);
+                break;
+            case DeviceEventType::transport:
+                break;
+            }
+        }
+        render(context.output_left.size());
+    }
+    void reset() noexcept override { if (synth_) synth_->reset(); }
+    void deactivate() noexcept override {}
+    bool capture_state(DeviceInstanceState &state,
+                       std::string &error) const override {
+        state = state_;
+        error.clear();
+        return true;
+    }
+
+  private:
+    std::unique_ptr<SubtractiveSynth> synth_;
+    DeviceInstanceState state_;
+};
+
 std::unique_ptr<DeviceProcessor> proof_instrument_factory() {
     return std::make_unique<ProofInstrument>();
 }
@@ -345,6 +423,9 @@ std::unique_ptr<DeviceProcessor> native_low_pass_device_factory() {
 std::unique_ptr<DeviceProcessor> native_saturation_device_factory() {
     return std::make_unique<NativeEffectDevice>(EffectProcessorType::saturation);
 }
+std::unique_ptr<DeviceProcessor> native_subtractive_synth_device_factory() {
+    return std::make_unique<NativeSubtractiveSynthDevice>();
+}
 
 struct PreparedDeviceGraph::Runtime {
     struct Entry {
@@ -355,6 +436,7 @@ struct PreparedDeviceGraph::Runtime {
         DeviceRoutingId routing{};
         std::vector<DeviceParameterDescriptor> parameters;
         std::unique_ptr<DeviceProcessor> processor;
+        bool transferred{};
     };
     DevicePrepareSpecification specification;
     std::vector<Entry> entries;
@@ -524,9 +606,47 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
     runtime_ = std::move(candidate); error.clear(); return true;
 }
 
+std::size_t PreparedDeviceGraph::transfer_compatible_processors_from(
+    PreparedDeviceGraph &previous) noexcept {
+    if (!runtime_ || !previous.runtime_ ||
+        runtime_->specification.sample_rate !=
+            previous.runtime_->specification.sample_rate ||
+        runtime_->specification.maximum_block_size !=
+            previous.runtime_->specification.maximum_block_size ||
+        runtime_->specification.maximum_events !=
+            previous.runtime_->specification.maximum_events)
+        return 0;
+    std::size_t transferred{};
+    for (auto &next : runtime_->entries) {
+        const auto found = std::find_if(
+            previous.runtime_->entries.begin(), previous.runtime_->entries.end(),
+            [&](const auto &old) {
+                return old.state.instance == next.state.instance &&
+                       old.state.type == next.state.type &&
+                       old.state.implementation_version ==
+                           next.state.implementation_version &&
+                       old.state.state_format == next.state.state_format &&
+                       old.state.audio_inputs == next.state.audio_inputs &&
+                       old.state.audio_outputs == next.state.audio_outputs &&
+                       old.state.parameter_values == next.state.parameter_values &&
+                       old.state.assets == next.state.assets &&
+                       old.state.opaque == next.state.opaque &&
+                       old.category == next.category && old.track == next.track &&
+                       old.routing_scope == next.routing_scope &&
+                       old.routing == next.routing;
+            });
+        if (found == previous.runtime_->entries.end()) continue;
+        std::swap(next.processor, found->processor);
+        next.transferred = true;
+        ++transferred;
+    }
+    return transferred;
+}
+
 void PreparedDeviceGraph::activate() noexcept {
     if (!runtime_) return;
-    for (auto &entry : runtime_->entries) entry.processor->activate();
+    for (auto &entry : runtime_->entries)
+        if (!entry.transferred) entry.processor->activate();
     runtime_->active.store(true, std::memory_order_release);
 }
 
@@ -729,6 +849,14 @@ bool PreparedDeviceGraph::capture_states(std::vector<DeviceInstanceState> &out,
 }
 std::uint64_t PreparedDeviceGraph::generation() const noexcept {
     return runtime_ ? runtime_->generation : 0;
+}
+
+bool PreparedDeviceGraph::owns_instrument(DeviceInstanceId instance) const noexcept {
+    return runtime_ && std::any_of(
+        runtime_->entries.begin(), runtime_->entries.end(), [&](const auto &entry) {
+            return entry.category == DeviceCategory::instrument &&
+                   entry.state.instance == instance;
+        });
 }
 
 bool PreparedDeviceGraph::resolve_parameter(DeviceInstanceId instance,

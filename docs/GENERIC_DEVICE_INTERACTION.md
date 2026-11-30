@@ -32,9 +32,10 @@ dispatch branch or parameter page.
 
 ## Migration boundary
 
-The production sampler and subtractive synth retain legacy persistence and
-dedicated screens until Tasks 101E–101F. Task 101D effects use the registry
-catalogue, common parameter pages and stable scoped routing. Full project graph
+The production sampler retains legacy persistence until Task 101F. Task 101D
+effects and independently owned Task 101E synth instances use the registry
+catalogue, common parameter pages and stable routing; shared/per-voice synth
+configurations retain a compatibility path. Full project graph
 authoring, polished generated-Slint browsing, and complete legacy
 automation/macro/controller adapters remain explicit migration work. Arbitrary
 graphs, public binary loading and external plugins remain out of scope.

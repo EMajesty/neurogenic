@@ -1128,3 +1128,15 @@ inventories before use. Pushes are inert by default; extended snapshots retain
 no-synthetic-press reconciliation. Descriptor-driven encoder illumination
 reuses bounded LED_RENDER publication. Normative fixtures and the HW-006C
 contract are published; firmware and physical USB/RGB evidence remain NOT RUN.
+
+## Task 101E native synth and runtime transfer (2026-11-30)
+
+Prepared graphs now transfer exclusive ownership of strictly compatible effect
+and instrument processors at callback activation. Exact uninterrupted-reference
+tests preserve Stereo Delay feedback tails and active subtractive-synth voices
+without callback allocation, destruction or shared mutable ownership.
+`synth.subtractive.v1` is a functional registered factory with common stable
+descriptors and ordinary scheduler routing. Independent legacy instances
+migrate atomically; explicitly shared instances and voice-scoped modulation
+remain supported on the legacy compatibility path. Sampler migration and
+physical validation remain open.

@@ -208,23 +208,52 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
         return false;
     auto synth = instrument(subtractive_instrument_id, "Subtractive Synthesizer",
                             DeviceCapability::parameters);
+    synth.factory = DeviceFactoryBoundary::source_factory_reserved;
+    synth.source_factory = &native_subtractive_synth_device_factory;
     synth.parameters = {
-        make_parameter("waveform", "Waveform", "", 0, 3, 0),
-        make_parameter("attack", "Attack", "s", 0.001F, 10, 0.01F,
+        make_parameter("waveform", "Waveform", "", 0, 3, 2),
+        make_parameter("attack", "Attack", "s", 0.001F, 5, 0.005F,
                   DeviceParameterMapping::logarithmic),
-        make_parameter("decay", "Decay", "s", 0.001F, 10, 0.2F,
+        make_parameter("decay", "Decay", "s", 0.001F, 5, 0.12F,
                   DeviceParameterMapping::logarithmic),
-        make_parameter("sustain", "Sustain", "%", 0, 1, 0.8F),
-        make_parameter("release", "Release", "s", 0.001F, 20, 0.3F,
+        make_parameter("sustain", "Sustain", "%", 0, 1, 0.75F),
+        make_parameter("release", "Release", "s", 0.001F, 10, 0.25F,
                   DeviceParameterMapping::logarithmic),
         make_parameter("cutoff", "Cutoff", "Hz", 20, 20000, 8000,
                   DeviceParameterMapping::logarithmic),
-        make_parameter("resonance", "Resonance", "%", 0, 0.95F, 0.1F),
+        make_parameter("resonance", "Resonance", "%", 0, 0.95F, 0.15F),
         make_parameter("pulse-width", "Pulse Width", "%", 0.05F, 0.95F, 0.5F),
         make_parameter("velocity-sensitivity", "Velocity", "%", 0, 1, 1),
-        make_parameter("gain", "Gain", "x", 0, 2, 1),
+        make_parameter("gain", "Gain", "x", 0, 1, 0.25F),
         make_parameter("filter-enabled", "Filter", "", 0, 1, 1),
-        make_parameter("pitch", "Pitch", "st", -48, 48, 0)};
+        make_parameter("pitch", "Pitch", "st", -24, 24, 0)};
+    synth.parameters[0].kind = DeviceParameterKind::enumeration;
+    synth.parameters[0].step = 1;
+    synth.parameters[0].enumeration_labels = {"Sine", "Triangle", "Saw", "Pulse"};
+    synth.parameters[10].kind = DeviceParameterKind::boolean;
+    synth.parameters[10].step = 1;
+    for (std::size_t index = 0; index < synth.parameters.size(); ++index) {
+        auto &parameter = synth.parameters[index];
+        if (index == 0 || index == 7 || index == 11) {
+            parameter.group = "Oscillator";
+            parameter.group_id = "oscillator";
+            parameter.preferred_page = 0;
+        } else if (index == 5 || index == 6 || index == 10) {
+            parameter.group = "Filter";
+            parameter.group_id = "filter";
+            parameter.preferred_page = 1;
+        } else if (index >= 1 && index <= 4) {
+            parameter.group = "Amplitude Envelope";
+            parameter.group_id = "amplitude-envelope";
+            parameter.preferred_page = 2;
+        } else {
+            parameter.group = "Output";
+            parameter.group_id = "output";
+            parameter.preferred_page = 3;
+        }
+        parameter.page_id = parameter.group_id;
+        parameter.preferred_order = static_cast<std::uint16_t>(index);
+    }
     if (!registry.register_device(std::move(synth), {{"native.subtractive.v1"}}, error))
         return false;
     for (const auto [type, name] : {

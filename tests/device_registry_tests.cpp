@@ -51,7 +51,9 @@ int main() {
     require(std::all_of(builtins.devices.begin(), builtins.devices.end(),
                         [](const auto &device) {
                             const auto expected =
-                                device.category == DeviceCategory::audio_effect
+                                device.category == DeviceCategory::audio_effect ||
+                                        device.type.value ==
+                                            subtractive_instrument_id
                                     ? DeviceFactoryBoundary::source_factory_reserved
                                     : DeviceFactoryBoundary::legacy_adapter;
                             return device.backend == DeviceBackend::native &&
@@ -64,6 +66,13 @@ int main() {
             require(device.source_factory && device.parameters.size() >= 2 &&
                         device.parameters.back().id.value == "wet",
                     "production effect factory or common wet descriptor missing");
+    const auto *subtractive = registry.resolve(subtractive_instrument_id);
+    require(subtractive && subtractive->source_factory &&
+                subtractive->parameters.size() == 12 &&
+                subtractive->parameters[0].kind ==
+                    DeviceParameterKind::enumeration &&
+                subtractive->parameters[10].kind == DeviceParameterKind::boolean,
+            "production subtractive synth factory or descriptors are incomplete");
     require(registry.resolve("sample.main") != nullptr &&
                 registry.resolve("sample.instrument.v1") ==
                     registry.resolve("sample.main"),

@@ -37,11 +37,11 @@ has an `EffectProcessorType` value or a type-specific engine dispatch branch.
 They are architectural fixtures, not polished user devices.
 
 Task 101D moves gain, low-pass, saturation and stereo delay to common prepared
-factories. Delay storage is prepared off-thread and all four process through
-the bounded block/event contract. The sampler and subtractive synth still use
-their proven legacy owners. Structural graph edits currently construct new
-processors and can reset an unrelated delay tail; mutable runtime transfer is
-not claimed until acknowledged ownership transfer is proven.
+factories. Task 101E adds exclusive compatible-runtime transfer and a functional
+production subtractive-synth factory. Delay storage and synth voices are
+prepared off-thread; exact fixtures prove tails and voices survive unrelated
+compatible edits. Shared/per-voice-modulated synth configurations and the
+sampler retain their proven legacy owners. See `DEVICE_RUNTIME_TRANSFER.md`.
 
 ## Missing implementations
 

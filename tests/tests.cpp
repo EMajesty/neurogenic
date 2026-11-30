@@ -4346,7 +4346,7 @@ void test_unified_project_persistence() {
             loaded.parameters.at("synth.cutoff") == 4321.0 &&
             loaded.parameters.at("instance.2.synth.cutoff") == 2500.0 &&
             loaded.mixer.effects.instance_count == 0 &&
-            loaded.devices.instances.size() == 1 &&
+            loaded.devices.instances.size() == 2 &&
             loaded.devices.instances[0].state.type.value ==
                 effect_processor_type_id(EffectProcessorType::low_pass_filter) &&
             loaded.devices.instances[0].routing_scope ==
@@ -4355,8 +4355,18 @@ void test_unified_project_persistence() {
                 "wet" &&
             loaded.devices.instances[0].state.parameter_values.back().value ==
                 0.75F &&
+            loaded.devices.instances[1].state.type.value ==
+                subtractive_instrument_id &&
+            loaded.devices.instances[1].state.instance.value == 2 &&
+            loaded.devices.instances[1].state.parameter_values[5].id.value ==
+                "cutoff" &&
+            loaded.devices.instances[1].state.parameter_values[5].value ==
+                2500.0F &&
             loaded.modulation.route_count == 5 &&
             loaded.modulation.routes[0].id == 81 &&
+            loaded.modulation.routes[0].destination.target ==
+                ParameterTarget::generic_device &&
+            loaded.modulation.routes[0].destination.parameter == 5 &&
             loaded.modulation.routes[0].destination.instance == 2 &&
             loaded.modulation.routes[0].source_instance == 9001 &&
             loaded.modulation.routes[4].destination.target ==
@@ -4385,6 +4395,8 @@ void test_unified_project_persistence() {
             loaded.modulation.routes[3].scope == ModulationScope::voice &&
             loaded.performance_macros.macros.size() == 1 &&
             loaded.performance_macros.macros[0].id == 41 &&
+            loaded.performance_macros.macros[0].assignments[0].destination_id ==
+                "device.2.cutoff" &&
             loaded.performance_macros.macros[0].assignments[0].curve ==
                 ModulationMappingCurve::exponential &&
             loaded.performance_macros.macros[0].assignments[1].destination_id ==
@@ -4425,6 +4437,61 @@ void test_unified_project_persistence() {
     }
     check(rejected_missing_owner,
           "project persistence rejects missing modulation owner");
+
+    // Native-effect conversion is deliberately all-or-nothing.  A graph at
+    // capacity, or legacy state which cannot be represented independently,
+    // must retain the complete rack and every legacy destination.
+    auto capacity_limited = project;
+    capacity_limited.devices.instances.clear();
+    for (std::size_t index = 0;
+         index < DeviceGraphConfiguration::maximum_instances; ++index) {
+        DeviceInstanceConfiguration instance;
+        instance.state.type.value = "test.missing.v1";
+        instance.state.instance.value = 1000 + index;
+        instance.state.state_format.value = 1;
+        capacity_limited.devices.instances.push_back(std::move(instance));
+    }
+    const auto capacity_path = root / "capacity-migration";
+    save_project(capacity_limited, capacity_path);
+    const auto capacity_reopened = load_project(capacity_path);
+    check(capacity_reopened.devices.instances.size() ==
+                  DeviceGraphConfiguration::maximum_instances &&
+              capacity_reopened.mixer.effects.instance_count == 1 &&
+              capacity_reopened.mixer.effects.master.count == 1 &&
+              capacity_reopened.performance_macros.macros[0]
+                      .assignments[1].destination_id == "fx.700.1",
+          "native effect migration capacity failure is atomic");
+
+    auto authored_bypass = project;
+    authored_bypass.mixer.effects.master.bypass = true;
+    authored_bypass.mixer.effects.instances[0].enabled = false;
+    const auto bypass_path = root / "bypass-migration";
+    save_project(authored_bypass, bypass_path);
+    const auto bypass_reopened = load_project(bypass_path);
+    check(bypass_reopened.devices.instances.size() == 1 &&
+              bypass_reopened.devices.instances[0].state.type.value ==
+                  subtractive_instrument_id &&
+              bypass_reopened.mixer.effects.instance_count == 1 &&
+              bypass_reopened.mixer.effects.master.bypass &&
+              !bypass_reopened.mixer.effects.instances[0].enabled,
+          "native effect migration preserves independent authored bypass state");
+
+    auto shared_synth = project;
+    auto shared_track = shared_synth.timeline.tracks.front();
+    shared_track.id = 78;
+    shared_track.name = "Shared synth layer";
+    shared_synth.timeline.tracks.push_back(std::move(shared_track));
+    const auto shared_path = root / "shared-synth-migration";
+    save_project(shared_synth, shared_path);
+    const auto shared_reopened = load_project(shared_path);
+    check(shared_reopened.devices.instances.size() == 1 &&
+              shared_reopened.devices.instances[0].category ==
+                  DeviceCategory::audio_effect &&
+              shared_reopened.timeline.tracks[0].instrument_instance_id == 2 &&
+              shared_reopened.timeline.tracks[1].instrument_instance_id == 2 &&
+              shared_reopened.modulation.routes[0].destination.target ==
+                  ParameterTarget::subtractive_synth,
+          "shared legacy synth ownership retained its compatibility path");
 
     const auto invalid_target = root / "not-a-directory";
     {

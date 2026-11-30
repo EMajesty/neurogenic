@@ -37,6 +37,6 @@ persistence and placeholder recovery; it is not a frozen public ABI. Task 101D
 version-1 decoding. Unambiguous old effect chains migrate to identity-owned
 state; ambiguous shared-instance chains remain on the compatibility rack.
 Task 101C3 history stores the same value-owned configuration and never runtime
-pointers. Tasks 101E-101F must add backward-compatible synth and sampler
-migrations before
-T100-002/T100-003 can close.
+pointers. Task 101E adds conservative identity-owned synth migration while
+retaining shared/per-voice compatibility configurations. Task 101F must add the
+sampler migration before T100-002/T100-003 can close.

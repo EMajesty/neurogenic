@@ -121,6 +121,11 @@ class PreparedDeviceGraph {
 
     bool prepare(const DeviceGraphConfiguration &, const DeviceRegistry &,
                  const DevicePrepareSpecification &, std::string &);
+    // Callback-bound activation helper. Compatible processors are moved from
+    // the active graph by swapping ownership with already-prepared processors;
+    // no allocation, destruction, copying, or shared mutable ownership occurs.
+    [[nodiscard]] std::size_t
+    transfer_compatible_processors_from(PreparedDeviceGraph &) noexcept;
     void activate() noexcept;
     void process(std::span<float>, std::span<float>,
                  std::span<const DeviceEvent>, const DeviceTransportView &,
@@ -136,6 +141,7 @@ class PreparedDeviceGraph {
     [[nodiscard]] bool capture_states(std::vector<DeviceInstanceState> &,
                                       std::string &) const;
     [[nodiscard]] std::uint64_t generation() const noexcept;
+    [[nodiscard]] bool owns_instrument(DeviceInstanceId) const noexcept;
     [[nodiscard]] bool resolve_parameter(DeviceInstanceId, std::string_view,
                                          std::uint32_t &) const noexcept;
 
@@ -161,6 +167,8 @@ void register_proof_device_factories(DeviceRegistry &, std::string &);
 [[nodiscard]] std::unique_ptr<DeviceProcessor> native_delay_device_factory();
 [[nodiscard]] std::unique_ptr<DeviceProcessor> native_low_pass_device_factory();
 [[nodiscard]] std::unique_ptr<DeviceProcessor> native_saturation_device_factory();
+[[nodiscard]] std::unique_ptr<DeviceProcessor>
+native_subtractive_synth_device_factory();
 
 inline constexpr std::string_view proof_instrument_type =
     "org.neurogenic.proof.instrument.v1";

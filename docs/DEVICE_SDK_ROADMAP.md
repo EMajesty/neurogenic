@@ -81,10 +81,11 @@ consumers.
 - 101C/101C2/101C3: completed common descriptors, generic Sound/FX/controller
   pages, authored persistence, acknowledged history, mixed processing and
   stable automation/modulation/lock destinations without parallel authorities.
-- 101D: production native effect source factories, scoped routing and
-  backward-compatible project migration; runtime tail transfer remains a
-  follow-up gate.
-- 101E: subtractive synth migration.
+- 101D: completed production native effect source factories, scoped routing
+  and backward-compatible project migration.
+- 101E: compatible runtime ownership transfer plus the production subtractive
+  synth factory and conservative independent-instance migration; shared and
+  voice-scoped configurations retain their compatibility path.
 - 101F: sampler/asset/slice migration and legacy-path retirement gates.
 - 102: source-level SDK, templates, offline renderer and validation tools.
 - 103: shared granular kernel as the first substantial SDK consumer.

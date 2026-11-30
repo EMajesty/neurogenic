@@ -1,5 +1,6 @@
 #include "neurogenic/project/project.hpp"
 #include "neurogenic/audio/sample.hpp"
+#include "neurogenic/instrument/subtractive_synth.hpp"
 #include "neurogenic/timeline/io.hpp"
 #include "neurogenic/timeline/playback.hpp"
 #include <algorithm>
@@ -91,10 +92,10 @@ DeviceGraphConfiguration load_devices(const std::filesystem::path &path) {
     return graph;
 }
 
-void migrate_native_effects(Project &project) {
+bool migrate_native_effects_candidate(Project &project) {
     const auto &rack = project.mixer.effects;
     if (rack.instance_count == 0)
-        return;
+        return true;
     // One legacy instance could historically be referenced by multiple chains
     // and therefore share mutable DSP state between unrelated routing scopes.
     // That ambiguous topology is retained on the compatibility rack rather
@@ -108,18 +109,29 @@ void migrate_native_effects(Project &project) {
     for (const auto &chain : rack.groups) count_chain(chain);
     for (const auto &chain : rack.aux) count_chain(chain);
     count_chain(rack.master);
+    const auto has_lossy_chain_state = [&](const EffectChainConfiguration &chain) {
+        return chain.count && chain.bypass;
+    };
+    const auto has_disabled_instance = std::any_of(
+        rack.instances.begin(), rack.instances.begin() + rack.instance_count,
+        [](const auto &instance) { return !instance.enabled; });
     if (uses.size() != rack.instance_count ||
         std::any_of(uses.begin(), uses.end(), [](const auto &entry) {
             return entry.second != 1;
         }) || project.devices.instances.size() + rack.instance_count >
-                 DeviceGraphConfiguration::maximum_instances)
-        return;
+                 DeviceGraphConfiguration::maximum_instances ||
+        has_disabled_instance || has_lossy_chain_state(rack.master) ||
+        std::any_of(rack.tracks.begin(), rack.tracks.end(), has_lossy_chain_state) ||
+        std::any_of(rack.groups.begin(), rack.groups.end(), has_lossy_chain_state) ||
+        std::any_of(rack.aux.begin(), rack.aux.end(), has_lossy_chain_state))
+        return false;
 
     std::set<std::uint64_t> identities;
     for (const auto &entry : project.devices.instances)
         identities.insert(entry.state.instance.value);
     std::map<EffectInstanceId, DeviceInstanceId> migrated_ids;
     std::map<EffectInstanceId, EffectProcessorType> migrated_types;
+    bool conversion_failed{};
     const auto convert = [&](const EffectChainConfiguration &chain,
                              DeviceRoutingScope scope, std::uint64_t routing,
                              TrackId track) {
@@ -129,12 +141,16 @@ void migrate_native_effects(Project &project) {
                 rack.instances.begin(),
                 rack.instances.begin() + rack.instance_count,
                 [&](const auto &instance) { return instance.id == legacy_id; });
-            if (found == rack.instances.begin() + rack.instance_count)
-                continue;
+            if (found == rack.instances.begin() + rack.instance_count) {
+                conversion_failed = true;
+                return;
+            }
             std::uint64_t identity = legacy_id;
             while (!identity || identities.contains(identity)) ++identity;
-            if (identity > std::numeric_limits<std::uint32_t>::max())
+            if (identity > std::numeric_limits<std::uint32_t>::max()) {
+                conversion_failed = true;
                 return;
+            }
             identities.insert(identity);
             migrated_ids[legacy_id] = DeviceInstanceId{identity};
             migrated_types[legacy_id] = found->type;
@@ -149,7 +165,7 @@ void migrate_native_effects(Project &project) {
             entry.state.state_format.value = 1;
             entry.state.audio_inputs = found->input_channels;
             entry.state.audio_outputs = found->output_channels;
-            entry.state.bypass = found->bypass || !found->enabled || chain.bypass;
+            entry.state.bypass = found->bypass;
             for (std::size_t parameter = 0;
                  parameter < found->parameter_count; ++parameter) {
                 const auto descriptors = effect_parameter_descriptors(found->type);
@@ -180,6 +196,8 @@ void migrate_native_effects(Project &project) {
             convert(rack.aux[index], DeviceRoutingScope::auxiliary, index, 0);
     if (rack.master.count)
         convert(rack.master, DeviceRoutingScope::master, 0, 0);
+    if (conversion_failed || migrated_ids.size() != rack.instance_count)
+        return false;
     const auto migrate_destination = [&](std::string &destination) {
         if (!destination.starts_with("fx.")) return;
         const auto first = destination.find('.', 3);
@@ -237,6 +255,177 @@ void migrate_native_effects(Project &project) {
             descriptor - descriptors.begin());
     }
     project.mixer.effects = {};
+    return true;
+}
+
+void migrate_native_effects(Project &project) {
+    // Migration is a control-thread project transformation.  Build the whole
+    // candidate first so capacity, identity, routing, or state failures cannot
+    // strand a partially converted graph beside a cleared legacy rack.
+    Project candidate = project;
+    if (migrate_native_effects_candidate(candidate))
+        project = std::move(candidate);
+}
+
+struct LegacySynthParameter {
+    std::string_view stable_id;
+    float default_value;
+};
+constexpr std::array legacy_synth_parameters{
+    LegacySynthParameter{"waveform", 2.0F},
+    LegacySynthParameter{"attack", 0.005F},
+    LegacySynthParameter{"decay", 0.12F},
+    LegacySynthParameter{"sustain", 0.75F},
+    LegacySynthParameter{"release", 0.25F},
+    LegacySynthParameter{"cutoff", 8000.0F},
+    LegacySynthParameter{"resonance", 0.15F},
+    LegacySynthParameter{"pulse-width", 0.5F},
+    LegacySynthParameter{"velocity-sensitivity", 1.0F},
+    LegacySynthParameter{"gain", 0.25F},
+    LegacySynthParameter{"filter-enabled", 1.0F},
+    LegacySynthParameter{"pitch", 0.0F}};
+
+bool migrate_native_synth_candidate(Project &project) {
+    std::map<InstrumentInstanceId, TrackId> owners;
+    std::map<TrackId, InstrumentInstanceId> track_instances;
+    bool shared{};
+    const auto inspect_track = [&](const Track &track) {
+        if (track.instrument_id != subtractive_instrument_id) return;
+        const auto [found, inserted] = owners.emplace(
+            track.instrument_instance_id, track.id);
+        if (!inserted && found->second != track.id) shared = true;
+        track_instances[track.id] = track.instrument_instance_id;
+    };
+    for (const auto &track : project.timeline.tracks) inspect_track(track);
+    if (owners.empty()) return true;
+
+    // Voice-scoped routes configure the legacy synth's per-voice modulation
+    // matrix.  Until that immutable configuration is part of prepared device
+    // state, retain the complete legacy synth topology rather than degrading
+    // it to a global parameter event stream.
+    const auto has_voice_routes = std::any_of(
+        project.modulation.routes.begin(),
+        project.modulation.routes.begin() + project.modulation.route_count,
+        [](const auto &route) {
+            return route.destination.target ==
+                       ParameterTarget::subtractive_synth &&
+                   route.scope == ModulationScope::voice;
+        });
+    if (shared || has_voice_routes ||
+        project.devices.instances.size() + owners.size() >
+            DeviceGraphConfiguration::maximum_instances)
+        return false;
+
+    std::set<std::uint64_t> device_ids;
+    for (const auto &device : project.devices.instances)
+        device_ids.insert(device.state.instance.value);
+    if (std::any_of(owners.begin(), owners.end(), [&](const auto &owner) {
+            return !owner.first || owner.first > maximum_instrument_instances ||
+                   device_ids.contains(owner.first);
+        }))
+        return false;
+
+    for (const auto &[instance, track] : owners) {
+        DeviceInstanceConfiguration device;
+        device.category = DeviceCategory::instrument;
+        device.track = track;
+        device.routing_scope = DeviceRoutingScope::track;
+        device.routing.value = track;
+        device.missing_allowed = false;
+        device.state.type.value = subtractive_instrument_id;
+        device.state.instance.value = instance;
+        device.state.implementation_version = {1, 0, 0};
+        device.state.state_format.value = 1;
+        device.state.audio_outputs = 2;
+        for (const auto &parameter : legacy_synth_parameters) {
+            auto value = parameter.default_value;
+            const auto scoped = "instance." + std::to_string(instance) +
+                                ".synth." +
+                                std::string(parameter.stable_id);
+            if (const auto found = project.parameters.find(scoped);
+                found != project.parameters.end())
+                value = static_cast<float>(found->second);
+            else if (const auto found = project.parameters.find(
+                         "synth." + std::string(parameter.stable_id));
+                     found != project.parameters.end())
+                value = static_cast<float>(found->second);
+            device.state.parameter_values.push_back(
+                {{std::string(parameter.stable_id)}, value});
+        }
+        project.devices.instances.push_back(std::move(device));
+    }
+
+    const auto rewrite_destination = [&](std::string &destination) {
+        constexpr std::string_view prefix = "synth.instance.";
+        if (!destination.starts_with(prefix)) return;
+        const auto separator = destination.find('.', prefix.size());
+        if (separator == std::string::npos) return;
+        InstrumentInstanceId instance{};
+        const auto text = std::string_view(destination).substr(
+            prefix.size(), separator - prefix.size());
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(),
+                                            instance);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.end() ||
+            !owners.contains(instance))
+            return;
+        destination = "device." + std::to_string(instance) + "." +
+                      destination.substr(separator + 1);
+    };
+    const auto rewrite_events = [&](auto &events) {
+        for (auto &event : events)
+            rewrite_destination(event.parameter_destination);
+    };
+    const auto rewrite_track_events = [&](Track &track) {
+        rewrite_events(track.pattern.events);
+        if (track.instrument_id != subtractive_instrument_id ||
+            !owners.contains(track.instrument_instance_id))
+            return;
+        for (auto &event : track.pattern.events) {
+            constexpr std::string_view global_prefix = "synth.";
+            if (event.parameter_destination.starts_with(global_prefix))
+                event.parameter_destination =
+                    "device." +
+                    std::to_string(track.instrument_instance_id) + "." +
+                    event.parameter_destination.substr(global_prefix.size());
+        }
+    };
+    for (auto &track : project.timeline.tracks) rewrite_track_events(track);
+    for (auto &pattern : project.timeline.arrangement.patterns)
+        for (auto &pattern_track : pattern.tracks) {
+            rewrite_events(pattern_track.pattern.events);
+            const auto instance = track_instances.find(pattern_track.track);
+            if (instance == track_instances.end()) continue;
+            for (auto &event : pattern_track.pattern.events) {
+                constexpr std::string_view global_prefix = "synth.";
+                if (event.parameter_destination.starts_with(global_prefix))
+                    event.parameter_destination =
+                        "device." + std::to_string(instance->second) + "." +
+                        event.parameter_destination.substr(global_prefix.size());
+            }
+        }
+    rewrite_events(project.timeline.arrangement.automation);
+    for (auto &macro : project.performance_macros.macros)
+        for (auto &assignment : macro.assignments)
+            rewrite_destination(assignment.destination_id);
+    for (std::size_t index = 0; index < project.modulation.route_count; ++index) {
+        auto &route = project.modulation.routes[index];
+        if (route.destination.target != ParameterTarget::subtractive_synth ||
+            !owners.contains(route.destination.instance) ||
+            route.destination.parameter <
+                static_cast<std::uint32_t>(SynthParameter::waveform) ||
+            route.destination.parameter >
+                static_cast<std::uint32_t>(SynthParameter::pitch))
+            continue;
+        route.destination.target = ParameterTarget::generic_device;
+        --route.destination.parameter;
+    }
+    return true;
+}
+
+void migrate_native_synth(Project &project) {
+    Project candidate = project;
+    if (migrate_native_synth_candidate(candidate))
+        project = std::move(candidate);
 }
 std::optional<ParameterDestination> resolve_project_device_parameter(
     const DeviceGraphConfiguration &devices, std::string_view id) {
@@ -1302,6 +1491,7 @@ Project load_project(const std::filesystem::path &directory,
         if (result.parameters.size() > 4096)
             throw std::runtime_error("too many project parameters");
     }
+    migrate_native_synth(result);
     if (metrics) {
         metrics->elapsed_microseconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(

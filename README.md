@@ -10,7 +10,9 @@ legacy/generic track processing, acknowledged unified history, stable
 automation/lock/macro destinations and registry-driven FX browsing. Task 101C2 adds project-owned generic graph persistence and shared Sound/FX and
 controller parameter pages. Task 101D moves the four production native effects
 to common factories and scoped routing with backward-compatible project
-migration; synth and sampler migrations and safe delay-tail transfer remain.
+migration. Task 101E adds safe compatible processor ownership transfer and the
+production subtractive-synth factory; shared/per-voice legacy synth ownership
+and the sampler remain explicit compatibility paths.
 
 The current acceptance summary is
 [`docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md`](docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md).

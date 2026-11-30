@@ -9,17 +9,22 @@ generic history and stable automation/modulation destination resolution.
 Task 101D registers the four production native effects as common source
 factories and adds stable track/group/aux/master routing identities. See
 [`NATIVE_EFFECT_MIGRATION.md`](NATIVE_EFFECT_MIGRATION.md).
+Task 101E adds compatible exclusive runtime ownership transfer and registers
+the production subtractive synth as a functional factory. See
+[`DEVICE_RUNTIME_TRANSFER.md`](DEVICE_RUNTIME_TRANSFER.md) and
+[`NATIVE_SYNTH_MIGRATION.md`](NATIVE_SYNTH_MIGRATION.md).
 Task 101C2 persists the authored generic graph in project format 6 and admits
 structural edits through acknowledged prepared transactions. Runtime resources
 remain separate from authored configuration. Native-effect compatibility
-migration is implemented; seamless structural tail/voice preservation and the
-synth/sampler migrations remain explicit next gates.
+migration and independent synth migration are implemented; shared/per-voice
+synth compatibility and sampler migration remain explicit next gates.
 
 Status: Task 100 design specification with Tasks 101A/101B foundations
 implemented. Stable registry metadata, coordinated prepared publication, an
 internal source factory, prepared graph lifecycle, bounded block/event boundary,
-and versioned state envelope now exist. Generic proof devices traverse ordinary
-engine audio; production DSP implementations are not yet migrated. This is not
+and versioned state envelope now exist. Generic proof devices and migrated
+native effects/synth traverse ordinary engine audio. The sampler is not yet
+migrated. This is not
 a public ABI or claim of external plug-in support.
 
 ## Current source inventory
