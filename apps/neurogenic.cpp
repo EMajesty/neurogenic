@@ -33,8 +33,34 @@
 #include <vector>
 
 namespace {
-std::atomic<bool> running{true};
-void stop(int) { running = false; }
+volatile std::sig_atomic_t stop_requested{};
+std::atomic<bool> control_stop_requested{};
+void stop(int) noexcept { stop_requested = 1; }
+bool running() noexcept {
+    return stop_requested == 0 &&
+           !control_stop_requested.load(std::memory_order_relaxed);
+}
+void request_control_stop() noexcept {
+    control_stop_requested.store(true, std::memory_order_relaxed);
+}
+void resume_after_cancelled_shutdown() noexcept {
+    stop_requested = 0;
+    control_stop_requested.store(false, std::memory_order_relaxed);
+}
+void install_signal_handlers() {
+#if defined(__unix__) || defined(__APPLE__)
+    struct sigaction action {};
+    action.sa_handler = stop;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+    if (sigaction(SIGINT, &action, nullptr) != 0 ||
+        sigaction(SIGTERM, &action, nullptr) != 0)
+        throw std::runtime_error("could not install SIGINT/SIGTERM handlers");
+#else
+    std::signal(SIGINT, stop);
+    std::signal(SIGTERM, stop);
+#endif
+}
 void usage() {
     std::cout
         << "usage: neurogenic [OPTIONS] [SAMPLE.wav]\n"
@@ -724,8 +750,7 @@ int main(int argc, char **argv) {
                 }
             }
         });
-        std::signal(SIGINT, stop);
-        std::signal(SIGTERM, stop);
+        install_signal_handlers();
         announce(neurogenic::StartupStage::controllers, 0.78F);
         for (std::size_t i = 0; i < controller_paths.size(); ++i) {
             std::string controller_error;
@@ -753,8 +778,12 @@ int main(int argc, char **argv) {
         // exactly and never replaced with another serial device.
         if (gui)
             announce(neurogenic::StartupStage::gui, 0.9F);
-        lifecycle.ready();
-        std::cerr << neurogenic::lifecycle_json(lifecycle.snapshot()) << '\n';
+        const auto announce_ready = [&] {
+            lifecycle.ready();
+            std::cerr << neurogenic::lifecycle_json(lifecycle.snapshot()) << '\n';
+        };
+        if (!gui)
+            announce_ready();
         std::jthread automatic_stop;
         if (run_for_seconds)
             automatic_stop = std::jthread([duration = *run_for_seconds](
@@ -765,7 +794,7 @@ int main(int argc, char **argv) {
                        std::chrono::steady_clock::now() < deadline)
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 if (!token.stop_requested())
-                    running = false;
+                    request_control_stop();
             });
         std::cout << "Playing " << engine.sample_slot_count()
                   << " sample slot(s). MIDI note 36 runs " << script
@@ -790,7 +819,7 @@ int main(int argc, char **argv) {
             if (!allowed)
                 std::cerr << "shutdown cancelled: " << reason << '\n';
             if (!allowed)
-                running = true;
+                resume_after_cancelled_shutdown();
             return allowed;
         };
         if (gui) {
@@ -800,8 +829,9 @@ int main(int argc, char **argv) {
             gui_options.reset_ui_scale = reset_ui_scale;
             gui_options.request_close = approve_shutdown;
             gui_options.external_stop_requested = [] {
-                return !running.load();
+                return !running();
             };
+            gui_options.frontend_ready = announce_ready;
             if (slint) {
                 neurogenic::SlintOptions slint_options;
                 const auto setup_audio_outputs = audio.output_capabilities();
@@ -811,8 +841,9 @@ int main(int argc, char **argv) {
                 slint_options.fullscreen = fullscreen;
                 slint_options.request_close = approve_shutdown;
                 slint_options.external_stop_requested = [] {
-                    return !running.load();
+                    return !running();
                 };
+                slint_options.frontend_ready = announce_ready;
                 slint_options.setup.snapshot = [&] {
                     neurogenic::SlintSetupRuntimeSnapshot result;
                     result.revision = setup_revision.load(std::memory_order_acquire) +
@@ -1083,7 +1114,7 @@ int main(int argc, char **argv) {
                 };
                 slint_options.setup.request_exit = [&] {
                     if (!approve_shutdown()) return false;
-                    running = false;
+                    request_control_stop();
                     return true;
                 };
                 exit_code = neurogenic::run_slint_frontend(
@@ -1101,7 +1132,7 @@ int main(int argc, char **argv) {
                          "| record-status | record-save FILE [pcm16|float32] | "
                          "quit\n";
             std::string line;
-            while (running.load() && std::getline(std::cin, line)) {
+            while (running() && std::getline(std::cin, line)) {
                 std::istringstream input(line);
                 std::string command;
                 input >> command;
@@ -1175,13 +1206,13 @@ int main(int argc, char **argv) {
                     std::cerr << "unknown command\n";
             }
         } else
-            while (running.load())
+            while (running())
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (!gui && !approve_shutdown()) {
             // A non-GUI appliance remains alive after a rejected signal rather
             // than silently discarding a dirty project.
-            running = true;
-            while (running.load())
+            resume_after_cancelled_shutdown();
+            while (running())
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (!approve_shutdown())
                 return 3;

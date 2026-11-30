@@ -279,7 +279,18 @@ install(DIRECTORY examples/controllers DESTINATION share/neurogenic/examples)
 install(PROGRAMS packaging/neurogenic-appliance packaging/neurogenic-preflight
   DESTINATION bin)
 if(NEUROGENIC_ENABLE_SLINT_LINUXKMS)
-  install(PROGRAMS packaging/neurogenic-kms DESTINATION bin)
+  if(NEUROGENIC_ENABLE_SLINT_LINUXKMS_GPU)
+    set(NEUROGENIC_KMS_DEFAULT_BACKEND linuxkms-femtovg)
+  else()
+    set(NEUROGENIC_KMS_DEFAULT_BACKEND linuxkms-software)
+  endif()
+  configure_file(packaging/neurogenic-kms
+    ${CMAKE_CURRENT_BINARY_DIR}/neurogenic-kms @ONLY)
+  install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/neurogenic-kms DESTINATION bin)
+  add_executable(neurogenic_graphics_runtime_check
+    apps/neurogenic_graphics_runtime_check.cpp)
+  target_link_libraries(neurogenic_graphics_runtime_check PRIVATE ${CMAKE_DL_LIBS})
+  install(TARGETS neurogenic_graphics_runtime_check RUNTIME DESTINATION bin)
 endif()
 install(FILES packaging/neurogenic-appliance.service DESTINATION share/neurogenic/appliance)
 
@@ -387,6 +398,13 @@ if(NEUROGENIC_BUILD_TESTS)
       -DNEUROGENIC_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyAppliancePackaging.cmake)
   set_tests_properties(neurogenic_appliance_packaging PROPERTIES TIMEOUT 15)
+  if(UNIX)
+    add_executable(neurogenic_process_shutdown_tests
+      tests/process_shutdown_tests.cpp)
+    add_test(NAME neurogenic_process_shutdown_tests
+      COMMAND neurogenic_process_shutdown_tests $<TARGET_FILE:neurogenic>)
+    set_tests_properties(neurogenic_process_shutdown_tests PROPERTIES TIMEOUT 15)
+  endif()
   add_test(NAME neurogenic_discovery_schema COMMAND neurogenic-discovery --json)
   set_tests_properties(neurogenic_discovery_schema PROPERTIES
     PASS_REGULAR_EXPRESSION "neurogenic.application-discovery.v1" TIMEOUT 10)

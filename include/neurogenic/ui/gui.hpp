@@ -182,6 +182,7 @@ struct GuiOptions {
     std::uint32_t max_frames{};
     std::function<bool()> request_close;
     std::function<bool()> external_stop_requested;
+    std::function<void()> frontend_ready;
 };
 [[nodiscard]] bool gui_available() noexcept;
 int run_gui(ApplicationService &, const GuiOptions &, std::string &error);

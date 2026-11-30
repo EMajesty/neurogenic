@@ -105,8 +105,8 @@ count-in, preference persistence and physical validation remain open.
 
 The flake now exposes an optional `kms` package using pinned Slint 1.19 with
 LinuxKMS, libseat/libinput, software and FemtoVG renderers. The desktop default,
-headless and SDL packages remain separate. `neurogenic-kms` explicitly selects
-`linuxkms-software` unless another KMS renderer is requested. The OS workstream
+headless and SDL packages remain separate. `neurogenic-kms` now prefers
+`linuxkms-femtovg`; `linuxkms-software` remains an explicit supported choice. The OS workstream
 documents minimal NixOS, Buildroot/Yocto feasibility, immutable storage,
 comparative measurement and G10 bring-up. The owner reports that the G10 mini
 PC, 1920x1200 display and CXDIS touchscreen are available. Initial inventory
@@ -116,6 +116,13 @@ compiled LinuxKMS backends no longer require desktop display variables, while
 desktop and unsupported-backend diagnostics remain explicit. Use
 `docs/os/OS_002_BRINGUP_CHECKLIST.md`. Successful application rendering,
 physical audio and latency acceptance remain **NOT RUN**.
+
+OS-002B adds explicit GLVND/EGL runtime closure coverage for Slint's dynamic
+loader, NixOS system-driver discovery, a FemtoVG appliance default, post-window
+frontend readiness acknowledgement, and signal-safe SIGINT/SIGTERM polling.
+The owner has reported software KMS/touch and workaround-enabled FemtoVG on the
+older `dfbd670e...` revision. The new corrections, VT restoration, physical
+audio, and comparative thermals/performance remain **NOT RUN** on the G10.
 
 ## Task 097D production acceptance closure
 

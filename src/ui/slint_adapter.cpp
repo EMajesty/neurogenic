@@ -47,11 +47,18 @@ bool slint_frontend_preflight(std::string_view selected_backend,
         error.clear();
         return true;
     }
-    if (!selected_backend.empty() && selected_backend != "winit" &&
-        selected_backend != "winit-software" &&
-        selected_backend != "winit-femtovg")
+    if (selected_backend == "linuxkms") {
+        if (!capabilities.linuxkms_software &&
+            !capabilities.linuxkms_femtovg)
+            return unsupported(selected_backend);
+        error.clear();
+        return true;
+    }
+    const auto desktop_selection = selected_backend == "winit" ||
+        selected_backend.starts_with("winit-");
+    if (!selected_backend.empty() && !desktop_selection)
         return unsupported(selected_backend);
-    if (!selected_backend.empty() && !capabilities.desktop)
+    if (desktop_selection && !capabilities.desktop)
         return unsupported(selected_backend);
     if (selected_backend.empty() && !capabilities.desktop) {
         if (capabilities.linuxkms_software || capabilities.linuxkms_femtovg) {

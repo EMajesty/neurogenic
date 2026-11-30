@@ -30,7 +30,10 @@ binary and rejects a LinuxKMS selection in a desktop-only package. It does not
 silently fall back to winit. Conversely, desktop builds retain an explicit
 missing-X11/Wayland diagnostic.
 
-The wrapper defaults to `linuxkms-software`. The existing `.#production`,
+The GPU-enabled KMS wrapper defaults to `linuxkms-femtovg`. An operator can
+always select `linuxkms-software` explicitly; software-only builds retain the
+software renderer as their valid default. The selected renderer is printed at
+startup and a failed explicit renderer is not hidden by fallback. The existing `.#production`,
 `.#headless` and `.#sdl` packages are unchanged.
 
 ## Pinned 1.19 behavior
@@ -51,7 +54,7 @@ application-level DPI override in this integration; layout acceptance remains
 
 ## Dependencies and permissions
 
-Build/runtime closure includes libdrm, GBM/Mesa, libinput, libudev,
+Build/runtime closure includes libdrm, GBM/Mesa, GLVND/EGL, libinput, libudev,
 libxkbcommon and libseat. Fontconfig/Freetype remain required. A service user
 needs an active seat plus access delegated by logind/seatd; supplementary
 `video`, `render`, `input`, `audio` and `dialout` groups are a bring-up fallback,
@@ -63,6 +66,14 @@ invalid `SLINT_DRM_MODE`, denied seat/device access, missing GBM/EGL driver, or
 renderer initialization failure. Use software first to separate DRM/mode/input
 issues from GPU acceleration. The pinned selector does not fall back to winit
 after an explicitly matched `linuxkms-*` backend fails initialization.
+
+Pinned Slint/glutin loads `libEGL.so.1` dynamically, so the KMS Nix package
+declares GLVND as an explicit runtime dependency rather than relying on ELF
+link-time scanning. `neurogenic_graphics_runtime_check` verifies resolution of
+EGL and GBM without opening DRM or claiming hardware initialization. On NixOS,
+the launcher also points GLVND and Mesa at the booted system driver manifests
+and DRI modules under `/run/opengl-driver` when those standard paths exist.
+No global or operator-supplied `LD_LIBRARY_PATH` is required.
 
 ## AArch64 cross-build status
 

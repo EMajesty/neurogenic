@@ -54,7 +54,10 @@ compilation-only and does not establish Raspberry Pi 5 runtime behavior.
 LinuxKMS details, dependency boundaries and launch commands are in
 [os/LINUXKMS.md](os/LINUXKMS.md). Minimal appliance and storage proposals are
 in [os/APPLIANCE_ARCHITECTURE.md](os/APPLIANCE_ARCHITECTURE.md). Direct KMS
-runtime remains **NOT RUN** pending G10/Raspberry Pi hardware.
+runtime remains **NOT RUN** pending OS-002B retest. Owner testing of the older
+`dfbd670e...` build established software rendering/touch and workaround-enabled
+FemtoVG only; it did not establish corrected packaging, shutdown, audio, or
+sustained-performance acceptance.
 
 ## Storage and configuration
 

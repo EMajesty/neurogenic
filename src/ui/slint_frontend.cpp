@@ -846,6 +846,8 @@ int run_slint_frontend(ApplicationService &application,
             wayland && *wayland, display && *display,
             options.interaction_test, capabilities, error))
         return 1;
+    const auto backend_name = selected && *selected ? selected : "automatic";
+    std::cerr << "Slint frontend backend: " << backend_name << '\n';
 #endif
     try {
         SlintFrontendAdapter adapter(application, options.setup);
@@ -1568,6 +1570,8 @@ int run_slint_frontend(ApplicationService &application,
             window->invoke_track_manage("clear-arm");
             window->invoke_track_manage("panic");
             window->show();
+            if (options.frontend_ready)
+                options.frontend_ready();
             const auto capture_headless = [&](const std::string &path) {
                 if (path.empty() || !options.interaction_test_backend ||
                     !headless_window)
@@ -2008,6 +2012,11 @@ int run_slint_frontend(ApplicationService &application,
             adapter.shutdown();
             return 0;
         }
+        // show() is the point at which LinuxKMS creates DRM/EGL resources.
+        // Do not announce appliance GUI readiness before it succeeds.
+        window->show();
+        if (options.frontend_ready)
+            options.frontend_ready();
         slint::Timer refresh;
         refresh.start(slint::TimerMode::Repeated, std::chrono::milliseconds(16),
                       [&] {

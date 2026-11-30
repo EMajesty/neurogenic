@@ -32,6 +32,12 @@ int main() {
                 "linuxkms-femtovg", false, false, false, kms_all, error),
             "compiled LinuxKMS FemtoVG must not require desktop variables");
     require(neurogenic::slint_frontend_preflight(
+                "linuxkms", false, false, false, kms_all, error),
+            "pinned Slint bare LinuxKMS selector remains supported");
+    require(neurogenic::slint_frontend_preflight(
+                "winit-skia", true, false, false, desktop, error),
+            "desktop renderer-qualified selectors remain supported");
+    require(neurogenic::slint_frontend_preflight(
                 {}, false, false, false, kms_software, error),
             "a LinuxKMS-only build may use its compiled default backend");
     require(!neurogenic::slint_frontend_preflight(

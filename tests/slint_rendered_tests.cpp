@@ -113,9 +113,14 @@ int main(int argc, char **argv) {
             [](std::string_view, std::string &) { return true; };
         options.setup.confirm_midi_learn =
             [](std::string_view, std::string &) { return true; };
+        bool frontend_ready{};
+        options.frontend_ready = [&] { frontend_ready = true; };
         std::string error;
         if (run_slint_frontend(application, options, error) != 0)
             throw std::runtime_error(error);
+        if (!frontend_ready)
+            throw std::runtime_error(
+                "frontend readiness was not acknowledged after initialization");
         if (!std::filesystem::exists(options.screenshot_path) ||
             std::filesystem::file_size(options.screenshot_path) < 1024)
             throw std::runtime_error("render artifact is empty");

@@ -4,8 +4,21 @@ set -eu
 # Pinned Slint 1.19 uses SLINT_BACKEND=linuxkms-<renderer>. Keep selection
 # explicit: failure to initialize DRM/KMS is surfaced by Slint and must not be
 # hidden by launching a desktop compositor backend.
-: "${SLINT_BACKEND:=linuxkms-software}"
+: "${SLINT_BACKEND:=@NEUROGENIC_KMS_DEFAULT_BACKEND@}"
 export SLINT_BACKEND
+echo "NEUROGENIC LinuxKMS renderer: $SLINT_BACKEND" >&2
+
+# NixOS publishes the booted system's GPU driver stack here. GLVND consumes
+# vendor manifests; Mesa consumes DRI modules. These are discovery paths, not
+# replacements for the package-closure libEGL/libgbm runtime libraries.
+if test -d /run/opengl-driver/share/glvnd/egl_vendor.d; then
+    : "${__EGL_VENDOR_LIBRARY_DIRS:=/run/opengl-driver/share/glvnd/egl_vendor.d}"
+    export __EGL_VENDOR_LIBRARY_DIRS
+fi
+if test -d /run/opengl-driver/lib/dri; then
+    : "${LIBGL_DRIVERS_PATH:=/run/opengl-driver/lib/dri}"
+    export LIBGL_DRIVERS_PATH
+fi
 
 if test -z "${SLINT_BACKEND_LINUXFB:-}"; then
     drm_found=0

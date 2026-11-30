@@ -124,6 +124,8 @@ int run_gui(ApplicationService &application, const GuiOptions &options,
     SDL_SetWindowMinimumSize(window, 1024, 600);
     GuiModel model(application, settings, settings_path);
     SDL_StartTextInput(window);
+    if (options.frontend_ready)
+        options.frontend_ready();
     bool running = true;
     std::uint32_t frames{};
     while (running) {

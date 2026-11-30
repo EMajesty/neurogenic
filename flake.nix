@@ -43,7 +43,8 @@
               || (type == "directory" && name == "build"));
         };
         nativeBuildInputs = with pkgs; [ cmake ninja pkg-config ]
-          ++ pkgs.lib.optionals withSlint [ cargo rustc ];
+          ++ pkgs.lib.optionals withSlint [ cargo rustc ]
+          ++ pkgs.lib.optionals withKmsGpu [ autoPatchelfHook ];
         buildInputs = with pkgs; [ alsa-lib ]
           ++ pkgs.lib.optional withGuiBackend pkgs.sdl3
           ++ pkgs.lib.optionals withSlint [ fontconfig freetype ]
@@ -52,8 +53,11 @@
           ] ++ pkgs.lib.optionals withKms [
             libdrm libinput libxkbcommon libxkbcommon.dev seatd systemd
           ] ++ pkgs.lib.optionals withKmsGpu [
-            libgbm libGL mesa
+            libgbm libGL libglvnd mesa
           ];
+        runtimeDependencies = pkgs.lib.optionals withKmsGpu [
+          pkgs.libglvnd pkgs.libgbm
+        ];
         cmakeFlags = [
           "-DNEUROGENIC_FETCH_DEPENDENCIES=ON"
           "-DNEUROGENIC_BUILD_TESTS=${if runTests then "ON" else "OFF"}"
@@ -95,7 +99,12 @@
           test -x "$out/bin/neurogenic-preflight"
           if test '${if withKms then "1" else "0"}' = 1; then
             test -x "$out/bin/neurogenic-kms"
-            grep -q 'linuxkms-software' "$out/bin/neurogenic-kms"
+            test -x "$out/bin/neurogenic_graphics_runtime_check"
+            grep -q 'linuxkms-femtovg' "$out/bin/neurogenic-kms"
+            env -u LD_LIBRARY_PATH "$out/bin/neurogenic_graphics_runtime_check" \
+              > graphics-runtime.log
+            grep -q 'graphics runtime resolved: libEGL.so.1' graphics-runtime.log
+            grep -q 'graphics runtime resolved: libgbm.so.1' graphics-runtime.log
           fi
           test -f "$out/share/neurogenic/appliance/neurogenic-appliance.service"
           "$out/bin/neurogenic" --headless --list-devices > device-enumeration.log

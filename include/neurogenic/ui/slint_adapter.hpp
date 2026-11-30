@@ -821,6 +821,9 @@ struct SlintOptions {
     bool fullscreen{};
     std::function<bool()> request_close;
     std::function<bool()> external_stop_requested;
+    // Invoked after the platform window has initialized successfully. The
+    // callback runs on the frontend/control thread, never in a signal handler.
+    std::function<void()> frontend_ready;
     SlintSetupServices setup;
     // Generated-component CI hook. The appliance CLI never enables this.
     bool interaction_test{};
