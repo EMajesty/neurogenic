@@ -33,6 +33,7 @@ struct PublicationModels {
     std::shared_ptr<slint::VectorModel<MixerChannelItem>> mixer_channels;
     std::shared_ptr<slint::VectorModel<MixerFxItem>> mixer_fx;
     std::shared_ptr<slint::VectorModel<FxOwnerItem>> fx_owners;
+    std::shared_ptr<slint::VectorModel<SoundDeviceTypeItem>> fx_device_types;
     std::shared_ptr<slint::VectorModel<FxInstanceItem>> fx_effects;
     std::shared_ptr<slint::VectorModel<FxParameterItem>> fx_parameters;
     std::shared_ptr<slint::VectorModel<FxModulatorItem>> fx_modulators;
@@ -596,6 +597,13 @@ void publish(const SlintUiState &state,
     for (const auto &owner : state.fx.owners)
         fx_owners.push_back({text(owner.name), text(owner.kind), owner.selected});
     publish_model(models.fx_owners, std::move(fx_owners), [&](auto value) { window->set_fx_owners(value); });
+    std::vector<SoundDeviceTypeItem> fx_device_types;
+    for (const auto &device : state.fx.device_types)
+        fx_device_types.push_back({text(device.id), text(device.name),
+                                   text(device.vendor), device.selected,
+                                   device.available});
+    publish_model(models.fx_device_types, std::move(fx_device_types),
+                  [&](auto value) { window->set_fx_device_types(value); });
     std::vector<FxInstanceItem> fx_effects;
     for (const auto &effect : state.fx.effects)
         fx_effects.push_back({static_cast<int>(effect.id), text(effect.name),

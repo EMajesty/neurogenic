@@ -149,6 +149,59 @@ int main() {
                 migrated_states[1].parameter_values[0].value == 0.5F,
             "bypassed effect lost an accepted parameter change");
 
+    // A generic effect may consume the ordinary mixer buffer produced by a
+    // legacy source; it must not require or duplicate a generic instrument.
+    DeviceGraphConfiguration legacy_bridge;
+    auto legacy_effect = state(proof_effect_type, 150, 2.0F);
+    legacy_bridge.instances = {
+        {legacy_effect, true, DeviceCategory::audio_effect, 9}};
+    PreparedDeviceGraph bridge_graph;
+    require(bridge_graph.prepare(legacy_bridge, registry, specification, error),
+            error);
+    Mixer bridge_mixer;
+    MixerConfiguration bridge_configuration;
+    bridge_configuration.revision = 1;
+    bridge_configuration.track_count = 1;
+    bridge_configuration.tracks[0].track = 9;
+    require(bridge_mixer.prepare(bridge_configuration, error), error);
+    bridge_mixer.activate_prepared(bridge_configuration);
+    bridge_mixer.begin_prepared_block(8);
+    for (std::size_t frame = 0; frame < 8; ++frame)
+        require(bridge_mixer.add_track(9, frame, 0.25F, -0.25F),
+                "legacy bridge mixer input was rejected");
+    bridge_graph.activate();
+    std::array<float, 8> bridge_left{}, bridge_right{};
+    bridge_graph.process(bridge_left, bridge_right, {}, {}, &bridge_mixer);
+    require(std::all_of(bridge_mixer.track_left(0).begin(),
+                        bridge_mixer.track_left(0).end(), [](float value) {
+                            return std::fabs(value - 0.5F) < 1e-6F;
+                        }) &&
+                std::all_of(bridge_mixer.track_right(0).begin(),
+                            bridge_mixer.track_right(0).end(), [](float value) {
+                            return std::fabs(value + 0.5F) < 1e-6F;
+                        }),
+            "generic effect did not process the existing legacy track buffer");
+    bridge_graph.deactivate();
+
+    // Unadmitted prepared resources have explicit bounded reclamation.
+    AudioEngine pressure_engine;
+    std::array<std::uint8_t, 4> pressure_slots{};
+    for (auto &slot : pressure_slots)
+        require(pressure_engine.prepare_device_graph(legacy_bridge, registry, 1,
+                                                     slot, error), error);
+    std::uint8_t overflow_slot{};
+    require(!pressure_engine.prepare_device_graph(legacy_bridge, registry, 1,
+                                                  overflow_slot, error),
+            "prepared graph capacity did not reject pressure");
+    for (const auto slot : pressure_slots)
+        require(pressure_engine.release_prepared_device_graph(slot),
+                "unadmitted prepared graph could not be released");
+    require(pressure_engine.prepare_device_graph(legacy_bridge, registry, 1,
+                                                 overflow_slot, error),
+            "prepared graph capacity did not recover after release");
+    require(pressure_engine.release_prepared_device_graph(overflow_slot),
+            "recovered prepared graph could not be released");
+
     DeviceGraphConfiguration missing;
     missing.instances = {
         {state("org.example.missing.instrument", 201, 0.5F), true}};
@@ -217,6 +270,13 @@ int main() {
     first.instrument_instance_id = 401;
     first.pattern.length = ticks_per_quarter;
     first.pattern.events = {note(1, 0, 60, 0.5F, ticks_per_quarter / 4)};
+    MusicalEvent generic_automation;
+    generic_automation.id = 3;
+    generic_automation.tick = 1;
+    generic_automation.type = MusicalEventType::parameter;
+    generic_automation.parameter_destination = "device.402.gain";
+    generic_automation.value = 0.5F;
+    first.pattern.events.push_back(generic_automation);
     Track second = first;
     second.id = 12;
     second.instrument_instance_id = 403;
@@ -242,6 +302,10 @@ int main() {
     require(std::fabs(scheduled_left[0] - expected) < 1e-5F &&
                 std::fabs(scheduled_right[0] - expected) < 1e-5F,
             "ordinary scheduler/mixer generic-device PCM was not exact");
+    const auto automated_expected =
+        0.8F * (0.5F * 0.25F * 0.5F + 0.5F * 0.5F);
+    require(std::fabs(scheduled_left[25] - automated_expected) < 1e-5F,
+            "stable generic automation destination missed its exact frame");
     Project persisted;
     persisted.name = "Generic graph PCM";
     persisted.timeline = musical_timeline;

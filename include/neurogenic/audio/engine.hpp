@@ -289,6 +289,9 @@ class AudioEngine {
         const DeviceGraphConfiguration &, const DeviceRegistry &,
         std::uint64_t project_generation, std::uint8_t &slot,
         std::string &error);
+    // Releases a control-thread prepared graph that was never admitted to a
+    // transaction. Active or queued graph ownership is never affected.
+    [[nodiscard]] bool release_prepared_device_graph(std::uint8_t slot) noexcept;
     [[nodiscard]] bool queue_device_event(const DeviceEvent &) noexcept;
     void reclaim_retired_device_graphs() noexcept;
     [[nodiscard]] std::size_t active_device_instance_count() const noexcept;

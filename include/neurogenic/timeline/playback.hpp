@@ -1,6 +1,7 @@
 #pragma once
 #include "neurogenic/timeline/model.hpp"
 #include <cstddef>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -71,7 +72,10 @@ struct PlaybackPlan {
     SongEndBehavior song_end_behavior{SongEndBehavior::loop};
     PatternId return_live_pattern{};
 };
-bool compile_timeline(const Timeline &, PlaybackPlan &, std::string &error);
+using DeviceParameterResolver = std::function<bool(
+    InstrumentInstanceId, std::string_view, std::uint32_t &)>;
+bool compile_timeline(const Timeline &, PlaybackPlan &, std::string &error,
+                      const DeviceParameterResolver & = {});
 
 struct TimelineScheduledEvent {
     std::uint32_t frame{};

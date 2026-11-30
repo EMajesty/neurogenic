@@ -583,3 +583,12 @@ reset, page, fine mode or musical triggering. RGB uses the existing parameter
 destination IDs and descriptor-driven host rendering. Baseline 1.3 remains the
 exact 67-control contract. See `CONTROLLER_PROTOCOL_1_4.md`; firmware and
 physical behavior remain NOT RUN.
+## Generic device ownership (Task 101C3)
+
+P1-P8 continue to address stable descriptor parameters through shared semantic
+actions. While a structural graph transaction awaits callback activation,
+conflicting parameter changes are unavailable instead of being accepted and
+later overwritten. Generic live notes retain instance/note ownership across
+focus changes; PANIC and project replacement clear that bounded ownership.
+Protocol 1.3 remains functional and protocol 1.4 feedback uses the same
+normalized descriptors. No new wire identity is introduced.

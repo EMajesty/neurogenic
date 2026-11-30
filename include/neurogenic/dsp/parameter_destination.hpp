@@ -14,7 +14,8 @@ enum class ParameterTarget : std::uint32_t {
     external_fx,
     native_effect,
     mixer_group,
-    performance_macro
+    performance_macro,
+    generic_device
 };
 enum class SampleModulationParameter : std::uint32_t { pitch = 1, gain, pan };
 enum class MixerTrackModulationParameter : std::uint32_t {

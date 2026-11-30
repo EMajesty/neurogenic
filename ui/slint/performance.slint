@@ -172,6 +172,7 @@ export component PerformanceWindow inherits Window {
     in property <string> fx-subview: "chain"; in property <string> fx-owner-name: "Unavailable";
     in property <bool> fx-chain-bypass: false; in property <string> fx-error: "";
     in property <[FxOwnerItem]> fx-owners; in property <[FxInstanceItem]> fx-effects;
+    in property <[SoundDeviceTypeItem]> fx-device-types;
     in property <[FxParameterItem]> fx-parameters; in property <[FxModulatorItem]> fx-modulators;
     in property <[FxModulatorParameterItem]> fx-modulator-parameters;
     in property <[FxModulatorTypeItem]> fx-modulator-types; in property <[FxDestinationItem]> fx-destinations;
@@ -463,7 +464,7 @@ export component PerformanceWindow inherits Window {
         }
         if root.page-id == "fx": FxPage {
             vertical-stretch: 1; subview: root.fx-subview; owner-name: root.fx-owner-name; chain-bypass: root.fx-chain-bypass; error: root.fx-error;
-            owners: root.fx-owners; effects: root.fx-effects; parameters: root.fx-parameters; modulators: root.fx-modulators; modulator-parameters: root.fx-modulator-parameters; modulator-types: root.fx-modulator-types; destinations: root.fx-destinations; routes: root.fx-routes; macros: root.fx-macros; macro-assignments: root.fx-macro-assignments; macro-scenes: root.fx-macro-scenes; external-fx: root.mixer-external-fx;
+            owners: root.fx-owners; effects: root.fx-effects; device-types: root.fx-device-types; parameters: root.fx-parameters; modulators: root.fx-modulators; modulator-parameters: root.fx-modulator-parameters; modulator-types: root.fx-modulator-types; destinations: root.fx-destinations; routes: root.fx-routes; macros: root.fx-macros; macro-assignments: root.fx-macro-assignments; macro-scenes: root.fx-macro-scenes; external-fx: root.mixer-external-fx;
             subview-selected(value) => { root.fx-subview-selected(value); } owner-selected(index) => { root.fx-owner-selected(index); }
             effect-selected(index) => { root.fx-effect-selected(index); } effect-add(kind) => { root.fx-effect-add(kind); }
             effect-action(action) => { root.fx-effect-action(action); } parameter-selected(index) => { root.fx-parameter-selected(index); }

@@ -49,3 +49,16 @@ The registry admits 512 parameters per device and a prepared block admits 256
 device events. Mapping, formatting, discovery and serialization are
 control-thread work. The callback performs bounded numeric dispatch without
 allocation, locks, formatting or destruction.
+
+## Stable musical destinations
+
+Authored automation and event locks address generic parameters as
+`device.<instance-id>.<stable-parameter-id>`. Timeline preparation resolves
+that value to the active graph's bounded runtime index. Macro/modulation
+compilation uses the same resolver and normalized descriptor mapping. Runtime
+indices are never the sole persisted identity, descriptor reordering cannot
+retarget an event, and deleting a referenced device is rejected until its
+automation, locks and macro assignments are removed.
+
+Base values remain application-owned. Automation, locks and modulation are
+effective timed inputs and do not overwrite the authored base value.

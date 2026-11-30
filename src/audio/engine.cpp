@@ -668,7 +668,16 @@ bool AudioEngine::publish_prepared_transaction(
         return false;
     }
     auto plan = std::make_unique<PlaybackPlan>();
-    if (!compile_timeline(timeline, *plan, error)) return false;
+    DeviceParameterResolver device_resolver;
+    if (prepared_device_graph != 0xff) {
+        const auto *graph = device_graph_slots_[prepared_device_graph].graph.get();
+        device_resolver = [graph](InstrumentInstanceId instance,
+                                  std::string_view stable,
+                                  std::uint32_t &runtime) {
+            return graph && graph->resolve_parameter({instance}, stable, runtime);
+        };
+    }
+    if (!compile_timeline(timeline, *plan, error, device_resolver)) return false;
     if (plan->peak_audio_clip_voices > voices_.size()) {
         error = "audio clip voice capacity exceeded";
         return false;
@@ -768,6 +777,18 @@ bool AudioEngine::prepare_device_graph(
     target.state.store(DeviceGraphState::prepared, std::memory_order_release);
     slot = static_cast<std::uint8_t>(available);
     error.clear(); return true;
+}
+
+bool AudioEngine::release_prepared_device_graph(std::uint8_t slot) noexcept {
+    if (slot >= device_graph_capacity) return false;
+    auto &candidate = device_graph_slots_[slot];
+    auto expected = DeviceGraphState::prepared;
+    if (!candidate.state.compare_exchange_strong(
+            expected, DeviceGraphState::retired, std::memory_order_acq_rel,
+            std::memory_order_acquire))
+        return false;
+    reclaim_retired_device_graphs();
+    return true;
 }
 
 bool AudioEngine::queue_device_event(const DeviceEvent &event) noexcept {
@@ -2546,6 +2567,11 @@ void AudioEngine::process(std::span<float> left,
             } else if (destination.target == ParameterTarget::native_effect)
                 (void)mixer_.set_effect_parameter(destination.instance,
                                                   destination.parameter, value);
+            else if (destination.target == ParameterTarget::generic_device)
+                append_device_event(
+                    {DeviceEventType::modulation,
+                     static_cast<std::uint32_t>(frame), destination.parameter,
+                     {destination.instance}, {}, value, 0});
             else
                 (void)mixer_.set_modulation(destination, value);
         });
@@ -2723,6 +2749,13 @@ void AudioEngine::process(std::span<float> left,
                          event.instrument != sample_instrument_key &&
                          event.instrument != subtractive_instrument_key &&
                          event.instrument != external_midi_instrument_key)
+                    append_device_event(
+                        {DeviceEventType::parameter,
+                         static_cast<std::uint32_t>(frame),
+                         event.parameter_id,
+                         {event.instrument_instance}, {}, event.value, 0});
+                else if (event.parameter_target == static_cast<std::uint32_t>(
+                             ParameterTarget::generic_device))
                     append_device_event(
                         {DeviceEventType::parameter,
                          static_cast<std::uint32_t>(frame),

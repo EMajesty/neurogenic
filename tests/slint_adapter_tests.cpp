@@ -788,6 +788,34 @@ int main() {
         require(adapter.refresh() && adapter.state().fx.effects.size() == 1 &&
                     !adapter.state().fx.parameters.empty(),
                 "published effect chain and descriptor parameters are presented");
+        const auto track_owner = std::find_if(
+            adapter.state().fx.owners.begin(), adapter.state().fx.owners.end(),
+            [](const auto &owner) { return owner.kind == "track"; });
+        require(track_owner != adapter.state().fx.owners.end(),
+                "registry-driven FX catalogue has no track owner");
+        const auto track_owner_index = static_cast<std::size_t>(
+            std::distance(adapter.state().fx.owners.begin(), track_owner));
+        require(adapter.select_fx_owner(track_owner_index),
+                "registry-driven FX catalogue could not select track owner");
+        require(std::any_of(adapter.state().fx.device_types.begin(),
+                            adapter.state().fx.device_types.end(),
+                            [](const auto &device) {
+                                return device.id == proof_effect_type &&
+                                       device.available;
+                            }),
+                "registry-driven FX catalogue omitted proof effect");
+        if (!adapter.add_effect(std::string(proof_effect_type)))
+            throw std::runtime_error(
+                "registry-driven generated FX catalogue insertion failed: " +
+                adapter.last_error());
+        engine.process(ack_left, ack_right);
+        require(adapter.refresh() &&
+                    std::any_of(adapter.state().fx.effects.begin(),
+                                adapter.state().fx.effects.end(),
+                                [](const auto &effect) {
+                                    return effect.type == proof_effect_type;
+                                }),
+                "generic FX insertion did not round-trip through application state");
         require(adapter.select_effect(0) && adapter.edit_effect("bypass"),
                 "effect bypass uses semantic action");
         engine.process(ack_left, ack_right);
@@ -871,11 +899,14 @@ int main() {
                 "external-FX latency and return monitoring are observable");
         engine.process(ack_left, ack_right);
         (void)adapter.refresh();
-        require(adapter.select_fx_subview("chain") &&
-                    adapter.add_effect("delay"),
-                "a second native processor can be inserted");
+        require(adapter.select_fx_subview("chain"),
+                "FX chain subview remains selectable");
+        if (!adapter.add_effect("delay"))
+            throw std::runtime_error(
+                "a second native processor can be inserted: " +
+                adapter.last_error());
         engine.process(ack_left, ack_right);
-        require(adapter.refresh() && adapter.state().fx.effects.size() == 2 &&
+        require(adapter.refresh() && adapter.state().fx.effects.size() == 3 &&
                     adapter.select_effect(1) && adapter.edit_effect("up"),
                 "effect reorder uses stable instance identities");
         engine.process(ack_left, ack_right);
@@ -888,8 +919,13 @@ int main() {
                     adapter.edit_effect("remove"),
                 "effect removal uses remove then delete semantic actions");
         engine.process(ack_left, ack_right);
+        require(adapter.refresh() && adapter.state().fx.effects.size() == 1 &&
+                    adapter.state().fx.effects[0].type == proof_effect_type &&
+                    adapter.select_effect(0) && adapter.edit_effect("remove"),
+                "legacy removal preserves the independently authored generic effect");
+        engine.process(ack_left, ack_right);
         require(adapter.refresh() && adapter.state().fx.effects.empty(),
-                "removed effect cannot remain as a stale selection");
+                "removed native and generic effects cannot remain stale selections");
         const auto browser_root = std::filesystem::temp_directory_path() /
             ("neurogenic-browser-" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));

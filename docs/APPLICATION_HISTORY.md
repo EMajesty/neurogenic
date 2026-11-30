@@ -1,8 +1,8 @@
 # Application history and content transactions
 
 Generic graph publication adopts project state only after engine
-acknowledgement. A coherent unified-history entry for every structural generic
-graph edit is not yet complete; T100-009 tracks this limitation.
+acknowledgement. Task 101C3 adds value-owned structural and parameter history;
+Undo/Redo republishes the graph through that same acknowledged path.
 
 A completed non-empty musical event-recording session produces one timeline
 history entry. Copying, arming, empty takes, cancellation, and failed/overflowed
@@ -154,3 +154,18 @@ Matching encountered event IDs are removed from that candidate and the normal
 prepared commit occurs once on release, yielding one application Undo/Redo
 entry. Cancellation before publication drops the candidate; no second history
 stack exists.
+
+# Generic device graph history
+
+Task 101C3 extends unified authoring history with value-owned
+`DeviceGraphConfiguration` snapshots. Instrument assignment/replacement,
+effect insertion/removal/reordering, bypass and parameter changes create one
+entry only after successful admission; structural entries become visible only
+after audio activation acknowledgement. Undo and Redo prepare and activate the
+target graph through the same transaction path. Failed, cancelled, browser,
+focus and page-selection operations do not create entries.
+
+Timeline state and graph state restore coherently for instrument identity while
+unrelated musical content is preserved. Pending graph-history activation
+rejects conflicting authoring operations rather than speculatively changing
+visible state.

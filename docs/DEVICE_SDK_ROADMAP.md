@@ -1,6 +1,8 @@
 # Device SDK roadmap
 
-Task 101C2 establishes project-owned generic graph persistence and shared
+Task 101C3 establishes the mixed legacy/generic processing bridge, unified
+graph history and stable ordinary automation/modulation destinations needed by
+native migration. Task 101C2 establishes project-owned generic graph persistence and shared
 presentation/controller pages. T100-009 retains coherent structural history
 and ordinary automation/modulation authoring as gates to full workflow parity.
 
@@ -76,9 +78,9 @@ consumers.
 - 101B: completed internal prepared instance lifecycle, block audio/event
   boundary, graph transaction ownership, bounded state envelope, placeholders,
   and generic ordinary-engine proof.
-- 101C: common parameter descriptors plus generic Sound/FX/controller pages;
-  connect existing automation, modulation, locks, macros and formatting without
-  creating a second parameter-value authority.
+- 101C/101C2/101C3: completed common descriptors, generic Sound/FX/controller
+  pages, authored persistence, acknowledged history, mixed processing and
+  stable automation/modulation/lock destinations without parallel authorities.
 - 101D: native effect migration with PCM/state regression fixtures.
 - 101E: subtractive synth migration.
 - 101F: sampler/asset/slice migration and legacy-path retirement gates.

@@ -370,6 +370,7 @@ struct SlintFxPageState {
         selected_macro{}, selected_macro_assignment{}, selected_scene{};
     bool chain_bypass{};
     std::vector<SlintFxOwnerItem> owners;
+    std::vector<SlintDeviceTypeItem> device_types;
     std::vector<SlintFxInstanceItem> effects;
     std::vector<SlintFxParameterItem> parameters;
     std::vector<SlintFxModulatorItem> modulators;

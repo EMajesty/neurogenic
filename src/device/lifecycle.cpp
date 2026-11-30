@@ -231,7 +231,21 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
     std::set<std::uint64_t> instance_ids;
     bool has_source{};
     TrackId active_track{};
-    for (const auto &configuration_entry : configuration.instances) {
+    std::vector<const DeviceInstanceConfiguration *> ordered;
+    ordered.reserve(configuration.instances.size());
+    for (const auto &entry : configuration.instances) ordered.push_back(&entry);
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto *a,
+                                                        const auto *b) {
+        if (a->track != b->track) return a->track < b->track;
+        return a->category == DeviceCategory::instrument &&
+               b->category != DeviceCategory::instrument;
+    });
+    for (const auto *configuration_pointer : ordered) {
+        const auto &configuration_entry = *configuration_pointer;
+        if (active_track != configuration_entry.track) {
+            active_track = configuration_entry.track;
+            has_source = false;
+        }
         auto prepared_state = configuration_entry.state;
         if (!validate_device_state(prepared_state, error) ||
             !instance_ids.insert(prepared_state.instance.value).second) {
@@ -316,11 +330,14 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
             instance_spec.audio_inputs = 0;
             active_track = entry.track;
         } else if (entry.category == DeviceCategory::audio_effect) {
-            if (!has_source) { error = "device effect precedes its source"; return false; }
-            if (entry.track && entry.track != active_track) {
-                error = "effect track does not match its source chain";
+            // An effect-only chain consumes the existing track buffer. This is
+            // the migration bridge for legacy sampler/synth sources.
+            if (!entry.track && !has_source) {
+                error = "track-local device effect has no track";
                 return false;
             }
+            if (!has_source) instance_spec.audio_inputs = 2;
+            has_source = true;
             entry.track = active_track;
         } else { error = "unsupported device category in graph"; return false; }
         if (descriptor &&
@@ -357,8 +374,21 @@ void PreparedDeviceGraph::process(std::span<float> left,
     bool use_a{true};
     TrackId active_track{};
     bool has_chain{};
+    bool replaces_track{};
     const auto mix_chain = [&] {
         if (!has_chain) return;
+        if (replaces_track && mixer) {
+            auto destination_left = mixer->mutable_track_left(active_track);
+            auto destination_right = mixer->mutable_track_right(active_track);
+            if (destination_left.size() == input_left.size() &&
+                destination_right.size() == input_right.size()) {
+                std::copy(input_left.begin(), input_left.end(),
+                          destination_left.begin());
+                std::copy(input_right.begin(), input_right.end(),
+                          destination_right.begin());
+            }
+            return;
+        }
         for (std::size_t frame = 0; frame < left.size(); ++frame) {
             if (active_track && mixer)
                 (void)mixer->add_track(active_track, frame, input_left[frame],
@@ -370,7 +400,7 @@ void PreparedDeviceGraph::process(std::span<float> left,
         }
     };
     for (auto &entry : runtime_->entries) {
-        if (entry.category == DeviceCategory::instrument) {
+        if (entry.track != active_track) {
             mix_chain();
             input_left = {};
             input_right = {};
@@ -378,7 +408,23 @@ void PreparedDeviceGraph::process(std::span<float> left,
             output_left = std::span<float>(runtime_->a_left).first(left.size());
             output_right = std::span<float>(runtime_->a_right).first(right.size());
             active_track = entry.track;
+            has_chain = false;
+            replaces_track = false;
+        }
+        if (entry.category == DeviceCategory::instrument) {
             has_chain = true;
+            replaces_track = false;
+        } else if (!has_chain) {
+            if (!mixer) continue;
+            auto legacy_left = mixer->mutable_track_left(entry.track);
+            auto legacy_right = mixer->mutable_track_right(entry.track);
+            if (legacy_left.size() != left.size() ||
+                legacy_right.size() != right.size())
+                continue;
+            input_left = legacy_left;
+            input_right = legacy_right;
+            has_chain = true;
+            replaces_track = true;
         }
         std::size_t count{};
         for (const auto &event : events)
@@ -457,6 +503,24 @@ bool PreparedDeviceGraph::capture_states(std::vector<DeviceInstanceState> &out,
 }
 std::uint64_t PreparedDeviceGraph::generation() const noexcept {
     return runtime_ ? runtime_->generation : 0;
+}
+
+bool PreparedDeviceGraph::resolve_parameter(DeviceInstanceId instance,
+                                            std::string_view stable_id,
+                                            std::uint32_t &runtime) const noexcept {
+    if (!runtime_) return false;
+    const auto entry = std::find_if(runtime_->entries.begin(),
+        runtime_->entries.end(), [&](const auto &candidate) {
+            return candidate.state.instance == instance;
+        });
+    if (entry == runtime_->entries.end()) return false;
+    const auto parameter = std::find_if(entry->parameters.begin(),
+        entry->parameters.end(), [&](const auto &candidate) {
+            return candidate.id.value == stable_id;
+        });
+    if (parameter == entry->parameters.end()) return false;
+    runtime = static_cast<std::uint32_t>(parameter - entry->parameters.begin());
+    return true;
 }
 
 bool validate_device_state(const DeviceInstanceState &state, std::string &error) {

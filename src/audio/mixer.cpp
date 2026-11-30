@@ -1024,6 +1024,18 @@ std::span<const float> Mixer::track_right(std::size_t index) const noexcept {
                ? std::span<const float>{track_right_[index].data(), frames_}
                : std::span<const float>{};
 }
+std::span<float> Mixer::mutable_track_left(TrackId track) noexcept {
+    const auto index = find_track(track);
+    return index < maximum_mixer_tracks
+               ? std::span<float>{track_left_[index].data(), frames_}
+               : std::span<float>{};
+}
+std::span<float> Mixer::mutable_track_right(TrackId track) noexcept {
+    const auto index = find_track(track);
+    return index < maximum_mixer_tracks
+               ? std::span<float>{track_right_[index].data(), frames_}
+               : std::span<float>{};
+}
 std::span<const float> Mixer::aux_left(std::size_t index) const noexcept {
     return index < mixer_aux_count
                ? std::span<const float>{aux_left_[index].data(), frames_}

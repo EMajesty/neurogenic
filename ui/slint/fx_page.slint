@@ -1,6 +1,7 @@
 import { PageButton, ParameterDisplay, EmptyState } from "components.slint";
 import { Theme } from "theme.slint";
 import { MixerFxItem } from "mixer_page.slint";
+import { SoundDeviceTypeItem } from "sound_page.slint";
 
 export struct FxOwnerItem { name: string, kind: string, selected: bool }
 export struct FxInstanceItem { id: int, name: string, kind: string, bypass: bool, selected: bool }
@@ -19,6 +20,7 @@ export component FxPage inherits Rectangle {
     in property <string> subview: "chain"; in property <string> owner-name: "Unavailable";
     in property <bool> chain-bypass: false; in property <string> error;
     in property <[FxOwnerItem]> owners; in property <[FxInstanceItem]> effects;
+    in property <[SoundDeviceTypeItem]> device-types;
     in property <[FxParameterItem]> parameters; in property <[FxModulatorItem]> modulators;
     in property <[FxModulatorParameterItem]> modulator-parameters;
     in property <[FxModulatorTypeItem]> modulator-types; in property <[FxDestinationItem]> destinations;
@@ -56,7 +58,12 @@ export component FxPage inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; background: Theme.panel; border-radius: Theme.radius;
                 VerticalLayout { padding: 6px; spacing: 4px;
-                    Text { text: "Native processors"; color: Theme.foreground; }
+                    Text { text: "Processors"; color: Theme.foreground; }
+                    for device[i] in root.device-types: PageButton {
+                        text: "Add " + device.name + " [Experimental]";
+                        implemented: device.available;
+                        clicked => { root.effect-add(device.id); }
+                    }
                     PageButton { text: "Add Gain"; clicked => { root.effect-add("gain"); } }
                     PageButton { text: "Add Delay"; clicked => { root.effect-add("delay"); } }
                     PageButton { text: "Add Filter"; clicked => { root.effect-add("filter"); } }

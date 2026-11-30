@@ -31,9 +31,10 @@ provide an explicit deterministic migration callback. The proof devices migrate
 their format-1 fixture to format 2 and reject unrelated versions; missing
 implementations preserve their opaque version unchanged for later recovery.
 
-This envelope currently validates runtime round-trip and placeholder recovery;
-it is not yet the project-wide persistence migration or a frozen public ABI.
-Existing project formats and audible legacy-device behavior remain unchanged.
-Task 101C must define unified parameter metadata. Tasks 101D-101F must add
+This envelope validates runtime round-trip, project-format-6 generic graph
+persistence and placeholder recovery; it is not a frozen public ABI. Existing
+legacy project formats and audible legacy-device behavior remain unchanged.
+Task 101C3 history stores the same value-owned configuration and never runtime
+pointers. Tasks 101D-101F must add
 backward-compatible native effect, synth, and sampler migrations before
 T100-002/T100-003 can close.

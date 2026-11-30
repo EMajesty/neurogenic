@@ -118,6 +118,7 @@ bool PerformanceMacroService::replace(MacroProject project,
             ModulatorParameterId parameter{};
             if (!assignment.id || assignment.destination_id.empty() ||
                 (!resolve_parameter_destination(assignment.destination_id) &&
+                 !assignment.destination_id.starts_with("device.") &&
                  !modulator_destination(assignment.destination_id, target,
                                         parameter)) ||
                 !std::isfinite(assignment.minimum) ||
@@ -242,6 +243,7 @@ bool PerformanceMacroService::assign(PerformanceMacroId id,
     if (!macro || total == MacroProject::default_assignment_capacity ||
         assignment.destination_id.empty() ||
         (!resolve_parameter_destination(assignment.destination_id) &&
+         !assignment.destination_id.starts_with("device.") &&
          !modulator_destination(assignment.destination_id, target, parameter)) ||
         !std::isfinite(assignment.minimum) ||
         !std::isfinite(assignment.maximum) ||
@@ -297,6 +299,7 @@ bool PerformanceMacroService::update_assignment(
     ModulatorParameterId parameter{};
     if (found == macro->assignments.end() || assignment.destination_id.empty() ||
         (!resolve_parameter_destination(assignment.destination_id) &&
+         !assignment.destination_id.starts_with("device.") &&
          !modulator_destination(assignment.destination_id, target, parameter)) ||
         !std::isfinite(assignment.minimum) ||
         !std::isfinite(assignment.maximum) ||
@@ -538,7 +541,7 @@ bool PerformanceMacroService::prepare_scene_morph(
 
 bool PerformanceMacroService::compile(
     const ModulationConfiguration &base, ModulationConfiguration &result,
-    std::string &error) const {
+    std::string &error, const DestinationResolver &resolver) const {
     result = base;
     for (const auto &macro : project_.macros) {
         if (result.modulator_count == result.modulators.size()) {
@@ -605,8 +608,11 @@ bool PerformanceMacroService::compile(
             route.mapped_steps = assignment.steps;
             ModulatorInstanceId target{};
             ModulatorParameterId parameter{};
-            if (const auto destination =
-                    resolve_parameter_destination(assignment.destination_id))
+            const auto resolved = resolve_parameter_destination(
+                assignment.destination_id);
+            const auto generic = !resolved && resolver
+                ? resolver(assignment.destination_id) : std::nullopt;
+            if (const auto destination = resolved ? resolved : generic)
                 route.destination = *destination;
             else if (modulator_destination(assignment.destination_id, target,
                                            parameter)) {

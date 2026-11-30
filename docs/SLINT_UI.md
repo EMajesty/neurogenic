@@ -507,3 +507,12 @@ separate evidence from simulated protocol input and physical validation.
 The production shell publishes repeat active state, straight/triplet division,
 and live-erase activity at both supported resolutions. These are projections of
 application/engine authority, not frontend-owned musical state.
+## Generic FX catalogue and mixed chains
+
+Task 101C3 makes the generated FX catalogue registry-driven while retaining
+legacy production entries during migration. Experimental generic effects use
+the shared `device.effect-insert.v1` operation and the same descriptor pages as
+the controller. Native and generic positions are authored independently and
+presented as one track chain. The structural fingerprint includes generic graph
+and inventory revisions, so callback acknowledgement refreshes the generated
+component rather than leaving stale presentation state.

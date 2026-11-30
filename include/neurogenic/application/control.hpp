@@ -496,12 +496,14 @@ class ApplicationService {
         MixerConfiguration mixer;
         ModulationConfiguration modulation;
         MacroProject macros;
+        DeviceGraphConfiguration devices;
         std::optional<SliceProject> samples;
         std::map<InstrumentInstanceId, std::map<std::string, double>>
             synth_parameters;
     };
     struct ApplicationHistoryEntry {
         std::string label;
+        bool device_graph{};
         std::optional<Timeline> timeline_before, timeline_after;
         std::optional<AuthoringHistoryState> authoring_before,
             authoring_after;
@@ -556,11 +558,14 @@ class ApplicationService {
     void reject_pending_checkpoint_locked() const;
     void synchronize_checkpoint_locked() const;
     bool publish_device_graph_locked(DeviceGraphConfiguration,
-                                     std::string &);
+                                     std::string &,
+                                     const Timeline *timeline_override = nullptr);
     void synchronize_device_graph_locked() const;
     static constexpr std::size_t application_history_capacity = 32;
     bool publish_modulation_with_macros(const ModulationConfiguration &,
                                         std::string &);
+    [[nodiscard]] std::optional<ParameterDestination>
+        resolve_device_parameter_destination(std::string_view) const;
     bool publish_performance_launches(const Timeline &,
                                       std::span<const PreparedLaunch>,
                                       std::span<const PreparedLaunch>,
@@ -596,6 +601,9 @@ class ApplicationService {
     ModulationRouteId next_modulation_route_id_{1};
     ModulatorInstanceId next_modulator_instance_id_{1};
     std::uint64_t next_macro_morph_id_{1};
+    std::uint64_t next_generic_note_owner_{1};
+    mutable std::map<std::pair<std::uint64_t, std::uint8_t>, NoteIdentity>
+        generic_live_notes_;
     mutable std::map<InstrumentInstanceId, std::map<std::string, double>>
         synth_instance_parameters_;
     ActionRegistry actions_;
@@ -610,8 +618,11 @@ class ApplicationService {
     mutable std::optional<EventId> selected_event_id_;
     struct PendingDeviceGraph {
         DeviceGraphConfiguration configuration;
-        Timeline previous_timeline;
+        DeviceGraphConfiguration previous_configuration;
         std::uint64_t transaction{};
+        std::optional<ApplicationHistoryEntry> history_entry;
+        bool history_restore{};
+        bool history_undo{};
     };
     mutable std::optional<PendingDeviceGraph> pending_device_graph_;
     mutable std::optional<MusicalTick> queued_launch_tick_;

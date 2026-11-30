@@ -173,6 +173,8 @@ class Mixer {
     [[nodiscard]] std::span<const float> track_left(std::size_t) const noexcept;
     [[nodiscard]] std::span<const float>
     track_right(std::size_t) const noexcept;
+    [[nodiscard]] std::span<float> mutable_track_left(TrackId) noexcept;
+    [[nodiscard]] std::span<float> mutable_track_right(TrackId) noexcept;
     [[nodiscard]] std::span<const float> aux_left(std::size_t) const noexcept;
     [[nodiscard]] std::span<const float> aux_right(std::size_t) const noexcept;
     [[nodiscard]] std::span<const float>

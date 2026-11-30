@@ -4,8 +4,10 @@
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include "neurogenic/midi/routing.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
+#include <system_error>
 
 namespace neurogenic {
 namespace {
@@ -111,14 +113,15 @@ bool condition_fires(TriggerCondition condition, std::uint64_t loop,
 } // namespace
 
 bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
-                      std::string &error) {
+                      std::string &error,
+                      const DeviceParameterResolver &device_resolver) {
     if (!validate_arrangement(timeline, error))
         return false;
     if (timeline.arrangement.playback_mode != TimelinePlaybackMode::legacy) {
         Timeline materialized;
         if (!materialize_arrangement(timeline, materialized, error))
             return false;
-        if (!compile_timeline(materialized, output, error))
+        if (!compile_timeline(materialized, output, error, device_resolver))
             return false;
         output.playback_mode = timeline.arrangement.playback_mode;
         output.song_end_behavior = timeline.arrangement.song_end_behavior;
@@ -275,6 +278,30 @@ bool compile_timeline(const Timeline &timeline, PlaybackPlan &output,
                                 : ParameterTarget::none;
                         parameter_target =
                             static_cast<std::uint32_t>(legacy_target);
+                    } else if (event.parameter_destination.rfind("device.", 0) == 0) {
+                        const auto first = event.parameter_destination.find('.', 7);
+                        if (first == std::string::npos) {
+                            error = "malformed generic device parameter destination";
+                            return false;
+                        }
+                        std::uint64_t instance{};
+                        const auto number = event.parameter_destination.substr(7,
+                            first - 7);
+                        const auto result = std::from_chars(
+                            number.data(), number.data() + number.size(), instance);
+                        const auto stable = std::string_view(
+                            event.parameter_destination).substr(first + 1);
+                        if (result.ec != std::errc{} || !instance || stable.empty() ||
+                            (device_resolver && !device_resolver(
+                                static_cast<InstrumentInstanceId>(instance),
+                                stable, parameter))) {
+                            error = "unknown generic device parameter destination: " +
+                                    event.parameter_destination;
+                            return false;
+                        }
+                        parameter_target = static_cast<std::uint32_t>(
+                            ParameterTarget::generic_device);
+                        parameter_instance = static_cast<std::uint32_t>(instance);
                     } else {
                         const auto destination = resolve_parameter_destination(
                             event.parameter_destination);

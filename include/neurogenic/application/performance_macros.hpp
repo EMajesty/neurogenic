@@ -4,6 +4,7 @@
 #include "neurogenic/dsp/macro_morph.hpp"
 #include "neurogenic/timeline/model.hpp"
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -116,8 +117,10 @@ class PerformanceMacroService {
         PerformanceSceneId, float, bool, MacroMorphCurve, std::uint64_t,
         std::span<const MacroMorphRuntime>, std::uint64_t &,
         std::vector<MacroMorphCommand> &, std::string &);
+    using DestinationResolver = std::function<std::optional<ParameterDestination>(
+        std::string_view)>;
     bool compile(const ModulationConfiguration &, ModulationConfiguration &,
-                 std::string &) const;
+                 std::string &, const DestinationResolver & = {}) const;
     [[nodiscard]] MacroDiscoverySnapshot snapshot() const;
 
   private:

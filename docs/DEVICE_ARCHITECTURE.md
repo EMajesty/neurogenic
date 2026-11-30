@@ -4,10 +4,12 @@ Task 101C parameter and generic-interaction details are specified in
 [`DEVICE_PARAMETERS.md`](DEVICE_PARAMETERS.md) and
 [`GENERIC_DEVICE_INTERACTION.md`](GENERIC_DEVICE_INTERACTION.md).
 
+Task 101C3 adds mixed legacy-source/generic-effect processing, acknowledged
+generic history and stable automation/modulation destination resolution.
 Task 101C2 persists the authored generic graph in project format 6 and admits
 structural edits through acknowledged prepared transactions. Runtime resources
 remain separate from authored configuration. Production native migrations and
-generic history/automation destination adapters remain explicit next gates.
+seamless structural tail/voice preservation remain explicit next gates.
 
 Status: Task 100 design specification with Tasks 101A/101B foundations
 implemented. Stable registry metadata, coordinated prepared publication, an

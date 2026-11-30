@@ -123,6 +123,8 @@ class PreparedDeviceGraph {
     [[nodiscard]] bool capture_states(std::vector<DeviceInstanceState> &,
                                       std::string &) const;
     [[nodiscard]] std::uint64_t generation() const noexcept;
+    [[nodiscard]] bool resolve_parameter(DeviceInstanceId, std::string_view,
+                                         std::uint32_t &) const noexcept;
 
   private:
     struct Runtime;

@@ -37,3 +37,24 @@ persistence and dedicated screens until Tasks 101D–101F. Full project graph
 authoring, polished generated-Slint browsing, and complete legacy
 automation/macro/controller adapters remain explicit migration work. Arbitrary
 graphs, public binary loading and external plugins remain out of scope.
+
+## Task 101C3 ownership policy
+
+One acknowledged structural graph edit may be pending. Parameter and further
+structural edits are rejected during that interval, so callback activation can
+never overwrite an accepted parameter value. Cancellation performs targeted
+instrument-identity reconciliation and preserves unrelated timeline edits.
+Unadmitted prepared graphs are explicitly retired.
+
+Track processing is canonical: a generic instrument, when present, is the
+source; otherwise existing sampler or subtractive-synth audio already in the
+mixer track buffer is the source. Ordered generic effects then run before the
+legacy native rack and the existing mixer. Instrument replacement and effect
+movement operate per track even when authored configuration entries are
+interleaved.
+
+Structural and parameter edits participate in unified history. Undo/Redo uses
+the same prepared, acknowledged activation path and stores value-owned graph
+configuration rather than runtime pointers. Current structural edits rebuild
+generic processors and therefore reset generic voices and tails; this is an
+explicit limitation while native migration is staged.

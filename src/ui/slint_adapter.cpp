@@ -91,6 +91,8 @@ std::uint64_t slint_structural_fingerprint(const ApplicationState &state) {
         add(state.modulation.routes[i].destination.parameter);
     }
     add(state.performance_macros.macros.size());
+    add(state.generic_devices.revision);
+    add(state.generic_devices.inventory_revision);
     add(state.interaction.revision);
     add(state.midi.route_count);
     add(static_cast<std::uint64_t>(state.midi.clock_source));
@@ -1733,6 +1735,12 @@ bool SlintFrontendAdapter::refresh() {
     next.fx.selected_macro = state_.fx.selected_macro;
     next.fx.selected_macro_assignment = state_.fx.selected_macro_assignment;
     next.fx.selected_scene = state_.fx.selected_scene;
+    for (const auto &device : snapshot.generic_devices.devices)
+        if (device.category == DeviceCategory::audio_effect)
+            next.fx.device_types.push_back(
+                {device.type.value, device.display_name,
+                 "Experimental " + device.vendor,
+                 false, device.source_factory != nullptr});
     for (std::size_t i = 0; i < configuration.track_count; ++i) {
         const auto id = configuration.tracks[i].track;
         const auto summary = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
@@ -4684,17 +4692,38 @@ bool SlintFrontendAdapter::select_effect(std::size_t index) {
 
 bool SlintFrontendAdapter::add_effect(std::string type) {
     const auto snapshot = application_.snapshot();
+    if (type.starts_with("org.")) {
+        if (state_.fx.owner_kind != "track" || state_.fx.owner_index < 0 ||
+            static_cast<std::size_t>(state_.fx.owner_index) >=
+                snapshot.mixer.configuration.track_count) {
+            last_error_ = "Generic effects currently require a track owner";
+            return false;
+        }
+        std::uint64_t instance = 1;
+        for (const auto &entry : snapshot.generic_devices.instances)
+            instance = std::max(instance, entry.instance.value + 1);
+        const auto track = snapshot.mixer.configuration
+                               .tracks[state_.fx.owner_index].track;
+        return execute({"device.effect-insert.v1",
+                        {{"track_id", static_cast<std::int64_t>(track)},
+                         {"type_id", std::move(type)},
+                         {"instance_id", static_cast<std::int64_t>(instance)}},
+                        {}, 0});
+    }
     EffectInstanceId id = 1;
     for (std::size_t i = 0; i < snapshot.mixer.configuration.effects.instance_count; ++i)
         id = std::max(id, snapshot.mixer.configuration.effects.instances[i].id + 1);
     if (!execute({"effect.create.v1",
                   {{"id", static_cast<std::int64_t>(id)}, {"type", std::move(type)}}, {}, 0}))
         return false;
+    const auto native_position = static_cast<std::int64_t>(std::count_if(
+        state_.fx.effects.begin(), state_.fx.effects.end(),
+        [](const auto &effect) { return !effect.type.starts_with("org."); }));
     return execute({"effect.insert.v1",
                     {{"id", static_cast<std::int64_t>(id)},
                      {"chain", state_.fx.owner_kind},
                      {"index", state_.fx.owner_index},
-                     {"position", static_cast<std::int64_t>(state_.fx.effects.size())}}, {}, 0});
+                     {"position", native_position}}, {}, 0});
 }
 
 bool SlintFrontendAdapter::edit_effect(std::string operation) {
@@ -4704,12 +4733,22 @@ bool SlintFrontendAdapter::edit_effect(std::string operation) {
                          {"bypass", !state_.fx.chain_bypass}}, {}, 0});
     if (state_.fx.selected_effect >= state_.fx.effects.size()) return false;
     const auto effect = state_.fx.effects[state_.fx.selected_effect];
+    const auto generic = effect.type.starts_with("org.");
+    if (operation == "bypass" && generic)
+        return execute({"device.effect-bypass-set.v1",
+                        {{"instance_id", static_cast<std::int64_t>(effect.id)},
+                         {"enabled", !effect.bypass}}, {}, 0});
     if (operation == "bypass")
         return execute({"effect.bypass.v1",
                         {{"id", static_cast<std::int64_t>(effect.id)},
                          {"bypass", !effect.bypass}}, {}, 0});
     const auto position = static_cast<std::int64_t>(state_.fx.selected_effect);
     if (operation == "up" || operation == "down") {
+        if (generic)
+            return execute({"device.effect-move.v1",
+                            {{"instance_id", static_cast<std::int64_t>(effect.id)},
+                             {"direction", static_cast<std::int64_t>(
+                                 operation == "up" ? -1 : 1)}}, {}, 0});
         const auto to = position + (operation == "up" ? -1 : 1);
         if (to < 0 || to >= static_cast<std::int64_t>(state_.fx.effects.size())) return false;
         return execute({"effect.reorder.v1",
@@ -4717,6 +4756,10 @@ bool SlintFrontendAdapter::edit_effect(std::string operation) {
                          {"from", position}, {"to", to}}, {}, 0});
     }
     if (operation == "remove") {
+        if (generic)
+            return execute({"device.instance-remove.v1",
+                            {{"instance_id", static_cast<std::int64_t>(effect.id)}},
+                            {}, 0});
         if (!execute({"effect.remove.v1",
                       {{"chain", state_.fx.owner_kind}, {"index", state_.fx.owner_index},
                        {"position", position}}, {}, 0})) return false;

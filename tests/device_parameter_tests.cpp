@@ -164,6 +164,8 @@ int main() {
     Track authored_track;
     authored_track.id = 7;
     authored_track.name = "Generic";
+    authored_track.instrument_id = std::string(sample_instrument_id);
+    authored_track.instrument_instance_id = 1;
     authored_track.pattern.length = ticks_per_quarter;
     authored.tracks.push_back(authored_track);
     auto engine_owner = std::make_unique<AudioEngine>(48000, 64);
@@ -181,12 +183,98 @@ int main() {
           {"type_id", std::string(proof_rich_instrument_type)},
           {"instance_id", std::int64_t{91}}}});
     require(assigned.accepted, assigned.error.c_str());
+    const auto pending_parameter = application.execute(
+        {"device.parameter-set.v1",
+         {{"instance_id", std::int64_t{91}},
+          {"parameter_id", std::string("gain")},
+          {"value", 0.75}}});
+    require(!pending_parameter.accepted,
+            "parameter edit raced a pending graph activation");
     std::array<float, 64> left{}, right{};
     engine_owner->process(left, right);
     auto application_state = application.snapshot();
     require(application_state.generic_devices.instances.size() == 1 &&
                 application_state.project_dirty,
             "acknowledged graph authoring was not adopted by the application");
+    require(application_state.can_undo,
+            "acknowledged graph authoring did not enter unified history");
+    auto undo = application.execute({"edit.undo.v1", {}});
+    require(undo.accepted, undo.error.c_str());
+    engine_owner->process(left, right);
+    require(application.snapshot().generic_devices.instances.empty(),
+            "graph Undo did not restore the active generic graph");
+    auto redo = application.execute({"edit.redo.v1", {}});
+    require(redo.accepted, redo.error.c_str());
+    engine_owner->process(left, right);
+    require(application.snapshot().generic_devices.instances.size() == 1,
+            "graph Redo did not restore the active generic graph");
+    auto live_on = application.execute(
+        {"instrument.note-on.v1",
+         {{"note", std::int64_t{64}}, {"velocity", 0.8},
+          {"instance_id", std::int64_t{91}}}});
+    require(live_on.accepted, live_on.error.c_str());
+    require(application.execute(
+                {"device.instrument-set.v1",
+                 {{"track_id", std::int64_t{7}},
+                  {"type_id", std::string(proof_instrument_type)},
+                  {"instance_id", std::int64_t{92}}}}).accepted == false,
+            "instrument replacement accepted while its note was held");
+    require(application.execute(
+                {"device.browser-open.v1", {}}).accepted,
+            "focus change during held generic note failed");
+    auto live_off = application.execute(
+        {"instrument.note-off.v1",
+         {{"note", std::int64_t{64}},
+          {"instance_id", std::int64_t{91}}}});
+    require(live_off.accepted, live_off.error.c_str());
+    require(application.execute(
+                {"device.parameter-set.v1",
+                 {{"instance_id", std::int64_t{91}},
+                  {"parameter_id", std::string("gain")},
+                  {"value", 0.75}}}).accepted,
+            "parameter edit after graph activation was rejected");
+    auto parameter_undo = application.execute({"edit.undo.v1", {}});
+    require(parameter_undo.accepted, parameter_undo.error.c_str());
+    engine_owner->process(left, right);
+    const auto undone_parameters =
+        application.snapshot().generic_devices.instances[0].parameters;
+    const auto undone_gain = std::find_if(
+        undone_parameters.begin(), undone_parameters.end(),
+        [](const auto &value) { return value.id.value == "gain"; });
+    require(undone_gain != undone_parameters.end() &&
+                std::fabs(undone_gain->value - 0.75F) > 1e-5F,
+            "parameter Undo did not restore identity-owned state");
+    auto parameter_redo = application.execute({"edit.redo.v1", {}});
+    require(parameter_redo.accepted, parameter_redo.error.c_str());
+    engine_owner->process(left, right);
+    auto macro = application.execute(
+        {"macro.create.v1",
+         {{"name", std::string("Generic gain")},
+          {"owner", std::string("track")},
+          {"owner_id", std::int64_t{7}}, {"value", 0.0}}});
+    require(macro.accepted, macro.error.c_str());
+    const auto macro_id = application.snapshot().performance_macros.macros.front().id;
+    auto assignment = application.execute(
+        {"macro.assignment-set.v1",
+         {{"macro_id", static_cast<std::int64_t>(macro_id)},
+          {"destination", std::string("device.91.gain")},
+          {"minimum", 0.1}, {"maximum", 1.0}}});
+    require(assignment.accepted, assignment.error.c_str());
+    const auto macro_state = application.snapshot();
+    require(std::any_of(macro_state.modulation.routes.begin(),
+                        macro_state.modulation.routes.begin() +
+                            macro_state.modulation.route_count,
+                        [](const auto &route) {
+                            return route.destination.target ==
+                                       ParameterTarget::generic_device &&
+                                   route.destination.instance == 91;
+                        }),
+            "generic macro assignment did not enter the ordinary modulation graph");
+    require(application.execute(
+                {"macro.value-set.v1",
+                 {{"id", static_cast<std::int64_t>(macro_id)},
+                  {"value", 1.0}}}).accepted,
+            "generic macro value change was rejected");
     require(application.execute(
                 {"device.instance-select.v1",
                  {{"instance_id", std::int64_t{91}}}}).accepted,

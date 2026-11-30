@@ -1,5 +1,15 @@
 # Implementation status
 
+Task 101C3 closes the generic native-migration prerequisites: pending graph
+ownership is explicit, cancellation preserves unrelated timeline edits,
+unadmitted graphs are retired, legacy sampler/synth audio can feed generic
+effects, generic structural/parameter edits use acknowledged unified history,
+and stable generic automation/lock/macro destinations reach ordinary engine
+processing. Registry-driven effects now appear in the generated FX catalogue.
+Production native effects are not migrated yet; generic graph reconstruction
+still resets generic voices/tails. See
+`audit/task-100/TASK_101C3_VALIDATION.md`.
+
 Task 101C2 adds stable page identities, stepped/non-finite descriptor safety,
 acknowledged generic graph authoring, project-format-6 graph persistence,
 fresh-engine PCM equivalence, generated Sound/FX presentation and actual
