@@ -1,9 +1,17 @@
 #include "neurogenic/application/device_parameters.hpp"
 #include "neurogenic/application/control.hpp"
+#include "neurogenic/application/controller_session.hpp"
+#include "neurogenic/application/reference_controller.hpp"
+#include "neurogenic/audio/sample_manager.hpp"
+#include "neurogenic/project/project.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
+#include <memory>
+#include <filesystem>
 #include <vector>
 
 using namespace neurogenic;
@@ -35,6 +43,39 @@ int main() {
     std::string error;
     register_proof_device_factories(registry, error);
     require(error.empty(), error.c_str());
+    DeviceParameterDescriptor stepped;
+    stepped.id.value = "stepped";
+    stepped.name = "Stepped";
+    stepped.kind = DeviceParameterKind::integer;
+    stepped.minimum = 2;
+    stepped.maximum = 14;
+    stepped.default_value = 6;
+    stepped.step = 4;
+    require(validate_device_parameter_descriptor(stepped, error), error.c_str());
+    require(quantize_device_parameter(stepped, 11) == 10 &&
+                denormalize_device_parameter(stepped, 1) == 14 &&
+                quantize_device_parameter(
+                    stepped, std::numeric_limits<float>::quiet_NaN()) == 6,
+            "integer step or non-finite quantization semantics are incorrect");
+    stepped.default_value = 7;
+    require(!validate_device_parameter_descriptor(stepped, error),
+            "misaligned discrete default was accepted");
+
+    DeviceDescriptor page_device;
+    page_device.type.value = "org.neurogenic.test.pages";
+    auto first = stepped;
+    first.default_value = 6;
+    first.id.value = "a";
+    first.group = "Shared label";
+    first.group_id = "group-a";
+    auto second = first;
+    second.id.value = "b";
+    second.group_id = "group-b";
+    page_device.parameters = {first, second};
+    const auto distinct_pages = resolve_device_parameter_pages(page_device);
+    require(distinct_pages.size() == 2 &&
+                distinct_pages[0].id != distinct_pages[1].id,
+            "stable parameter group identities collided");
     std::vector<DeviceEvent> admitted;
     DeviceParameterService service(registry, [&](const DeviceEvent &event) {
         admitted.push_back(event); return true;
@@ -47,6 +88,9 @@ int main() {
             "descriptor-driven eight-control pages were not produced");
     require(service.set_normalized({41}, {"cutoff"}, 0.5F, 17, error),
             error.c_str());
+    require(!service.set({41}, {"gain"},
+                         std::numeric_limits<float>::infinity(), 0, error),
+            "non-finite authoritative parameter value was accepted");
     require(admitted.back().runtime_parameter == 1 &&
                 admitted.back().frame_offset == 17 &&
                 std::abs(admitted.back().value - std::sqrt(20.0F * 20000.0F)) <
@@ -89,5 +133,79 @@ int main() {
     });
     require(cutoff != values.end() && cutoff->value > 600 && cutoff->value < 640,
             "identity-owned state did not survive descriptor reordering");
+
+    Project project;
+    project.name = "Generic device persistence";
+    project.devices = service.configuration();
+    const auto persistence = std::filesystem::temp_directory_path() /
+                             "neurogenic-device-parameter-project";
+    std::filesystem::remove_all(persistence);
+    save_project(project, persistence);
+    const auto reopened = load_project(persistence);
+    require(reopened.devices.instances.size() == 1 &&
+                reopened.devices.instances[0].state.instance.value == 41 &&
+                reopened.devices.instances[0].state.parameter_values ==
+                    project.devices.instances[0].state.parameter_values,
+            "project round-trip lost generic graph identity or parameter state");
+    DeviceRegistry unavailable_registry;
+    DeviceParameterService unavailable(unavailable_registry,
+                                       [](const DeviceEvent &) { return true; });
+    require(unavailable.adopt_configuration(reopened.devices, error) &&
+                unavailable.snapshot().instances[0].missing,
+            "missing implementation did not preserve generic device state");
+    register_proof_device_factories(unavailable_registry, error);
+    require(error.empty() &&
+                unavailable.adopt_configuration(reopened.devices, error) &&
+                !unavailable.snapshot().instances[0].missing,
+            "restored implementation did not recover preserved device state");
+    std::filesystem::remove_all(persistence);
+
+    Timeline authored;
+    Track authored_track;
+    authored_track.id = 7;
+    authored_track.name = "Generic";
+    authored_track.pattern.length = ticks_per_quarter;
+    authored.tracks.push_back(authored_track);
+    auto engine_owner = std::make_unique<AudioEngine>(48000, 64);
+    auto timeline_owner = std::make_unique<TimelineService>(
+        [&](const Timeline &value, std::string &publication_error) {
+            return engine_owner->queue_timeline(value, publication_error);
+        }, authored);
+    auto samples_owner = std::make_unique<SampleManager>(*engine_owner);
+    auto application_owner = std::make_unique<ApplicationService>(
+        *engine_owner, *timeline_owner, *samples_owner);
+    auto &application = *application_owner;
+    auto assigned = application.execute(
+        {"device.instrument-set.v1",
+         {{"track_id", std::int64_t{7}},
+          {"type_id", std::string(proof_rich_instrument_type)},
+          {"instance_id", std::int64_t{91}}}});
+    require(assigned.accepted, assigned.error.c_str());
+    std::array<float, 64> left{}, right{};
+    engine_owner->process(left, right);
+    auto application_state = application.snapshot();
+    require(application_state.generic_devices.instances.size() == 1 &&
+                application_state.project_dirty,
+            "acknowledged graph authoring was not adopted by the application");
+    require(application.execute(
+                {"device.instance-select.v1",
+                 {{"instance_id", std::int64_t{91}}}}).accepted,
+            "generic instance selection failed");
+    ControllerSession controller(application,
+                                 reference_controller_v2_descriptor(),
+                                 reference_controller_v2_profile(), "generic");
+    controller.set_context("sound");
+    controller.observe(application.snapshot(), true);
+    std::string controller_error;
+    require(controller.input({"parameter.1", 1.0, 0.0, true, 1, 1},
+                             controller_error),
+            controller_error.c_str());
+    const auto dispatched = application.dispatch_pending();
+    require(dispatched.size() == 1 && dispatched[0].accepted,
+            "controller parameter action was not dispatched");
+    require(application.snapshot().generic_devices.instances[0]
+                    .parameters[0].value > 0.25F,
+            "actual controller session did not adjust generic parameter");
+    samples_owner->shutdown();
     return 0;
 }

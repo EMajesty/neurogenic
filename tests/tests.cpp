@@ -6931,14 +6931,23 @@ void test_parameter_locks_and_automation() {
               delay_left[150] < delay_left[50],
           "delay automation sample offset");
 
-    AudioEngine engine;
-    TimelineService service(
+    // These are intentionally heap-owned: AudioEngine and ApplicationService
+    // contain large bounded real-time pools. Stacking both inside this already
+    // deep monolithic fixture exhausted the instrumented ASan stack even
+    // though production owns them for process lifetime.
+    auto engine_storage = std::make_unique<AudioEngine>();
+    auto &engine = *engine_storage;
+    auto service_storage = std::make_unique<TimelineService>(
         [&](const Timeline &value, std::string &publish_error) {
             return engine.queue_timeline(value, publish_error);
         },
         timeline);
-    SampleManager samples(engine);
-    ApplicationService app(engine, service, samples);
+    auto &service = *service_storage;
+    auto samples_storage = std::make_unique<SampleManager>(engine);
+    auto &samples = *samples_storage;
+    auto app_storage =
+        std::make_unique<ApplicationService>(engine, service, samples);
+    auto &app = *app_storage;
     auto lock = [&](std::string id, double value) {
         return app.execute(
             {"step.lock-set.v1",

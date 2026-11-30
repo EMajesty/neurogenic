@@ -5,6 +5,9 @@
 The extensible device foundation includes registered types, prepared lifecycle
 and processing, plus the unified parameter model in
 [`docs/DEVICE_PARAMETERS.md`](docs/DEVICE_PARAMETERS.md).
+Task 101C2 adds project-owned generic graph persistence and shared Sound/FX and
+controller parameter pages. Production native devices remain on legacy paths
+until their staged migrations.
 
 The current acceptance summary is
 [`docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md`](docs/audit/task-100/CONSOLIDATED_ACCEPTANCE.md).

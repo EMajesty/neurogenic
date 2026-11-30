@@ -1,5 +1,9 @@
 # Application history and content transactions
 
+Generic graph publication adopts project state only after engine
+acknowledgement. A coherent unified-history entry for every structural generic
+graph edit is not yet complete; T100-009 tracks this limitation.
+
 A completed non-empty musical event-recording session produces one timeline
 history entry. Copying, arming, empty takes, cancellation, and failed/overflowed
 captures produce no musical history operation. Clipboard contents remain

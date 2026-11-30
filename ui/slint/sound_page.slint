@@ -3,6 +3,7 @@ import { PageButton, ParameterDisplay, EmptyState } from "components.slint";
 import { Theme } from "theme.slint";
 
 export struct SoundParameterItem { id: string, name: string, value: string, unit: string, group: string, normalized: float, available: bool, automatable: bool, modulatable: bool }
+export struct SoundDeviceTypeItem { id: string, name: string, vendor: string, selected: bool, available: bool }
 export struct SoundModulationItem { id: int, source: string, destination: string, amount: string, enabled: bool }
 
 export component SoundPage inherits VerticalLayout {
@@ -10,6 +11,7 @@ export component SoundPage inherits VerticalLayout {
     in property <string> instrument-id; in property <bool> instrument-available;
     in property <bool> is-synth; in property <bool> is-sample;
     in property <string> subview; in property <[SoundParameterItem]> parameters;
+    in property <[SoundDeviceTypeItem]> device-types;
     in property <[SoundModulationItem]> modulation; in property <int> selected-parameter;
     in property <int> selected-modulation; in property <string> sample-mode;
     in property <string> sample-envelope; in property <string> sample-tuning;
@@ -24,11 +26,12 @@ export component SoundPage inherits VerticalLayout {
         PageButton { text: root.track; implemented: true; clicked => { } }
         PageButton { text: "Synth"; selected: root.is-synth; implemented: true; clicked => { root.instrument-selected("synth.subtractive.v1"); } }
         PageButton { text: "Sampler"; selected: root.is-sample; implemented: true; clicked => { root.instrument-selected("sample.main"); } }
+        for device[i] in root.device-types: PageButton { text: device.name; selected: device.selected; implemented: device.available; clicked => { root.instrument-selected(device.id); } }
         PageButton { text: "Instrument"; selected: root.subview == "instrument"; implemented: true; clicked => { root.subview-selected("instrument"); } }
         PageButton { text: "Modulation"; selected: root.subview == "modulation"; implemented: true; clicked => { root.subview-selected("modulation"); } }
         PageButton { text: "Presets"; selected: root.subview == "presets"; implemented: true; clicked => { root.subview-selected("presets"); } }
     }
-    if !root.instrument-available: EmptyState { title: "No supported instrument"; message: "Select the Subtractive Synth or Sample Instrument for this track."; }
+    if !root.instrument-available: EmptyState { title: "No supported instrument"; message: "Select a registered instrument for this track. Missing-device state remains preserved."; }
     if root.subview == "instrument" && root.instrument-available: HorizontalLayout { spacing: 6px; vertical-stretch: 1;
         Rectangle { background: Theme.panel; border-radius: Theme.radius; horizontal-stretch: 3; VerticalLayout { padding: 6px; spacing: 4px;
             Text { text: root.instrument; color: Theme.accent; font-size: 18px; }

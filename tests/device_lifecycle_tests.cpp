@@ -1,9 +1,11 @@
 #include "neurogenic/audio/engine.hpp"
 #include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/project/project.hpp"
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <filesystem>
 
 using namespace neurogenic;
 namespace {
@@ -240,5 +242,30 @@ int main() {
     require(std::fabs(scheduled_left[0] - expected) < 1e-5F &&
                 std::fabs(scheduled_right[0] - expected) < 1e-5F,
             "ordinary scheduler/mixer generic-device PCM was not exact");
+    Project persisted;
+    persisted.name = "Generic graph PCM";
+    persisted.timeline = musical_timeline;
+    persisted.mixer = musical_mixer;
+    persisted.devices = musical_graph;
+    const auto path = std::filesystem::temp_directory_path() /
+                      "neurogenic-generic-graph-pcm";
+    std::filesystem::remove_all(path);
+    save_project(persisted, path);
+    const auto restored = load_project(path);
+    AudioEngine fresh_engine;
+    std::uint8_t fresh_graph{};
+    require(fresh_engine.prepare_device_graph(restored.devices, registry, 1,
+                                              fresh_graph, error), error);
+    std::uint64_t fresh_transaction{};
+    require(fresh_engine.publish_prepared_transaction(
+                restored.timeline, restored.mixer, modulation, 1, 0,
+                VoiceTransitionPolicy::preserve, fresh_transaction, error, {},
+                fresh_graph), error);
+    std::array<float, 64> fresh_left{}, fresh_right{};
+    fresh_engine.process(fresh_left, fresh_right);
+    require(fresh_engine.finalize_prepared_transaction(fresh_transaction) &&
+                fresh_left == scheduled_left && fresh_right == scheduled_right,
+            "fresh-engine project reopen changed generic-device PCM");
+    std::filesystem::remove_all(path);
     std::cout << "device lifecycle tests passed\n";
 }

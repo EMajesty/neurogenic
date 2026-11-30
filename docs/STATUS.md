@@ -1,9 +1,11 @@
 # Implementation status
 
-Task 101C is in final validation: registered devices now have validated stable
-parameter descriptors, NDS2 identity-owned state, descriptor-driven eight-slot
-pages, ordinary timeline scheduling and track-local mixer routing. Production
-device migrations and complete generic presentation adapters remain open.
+Task 101C2 adds stable page identities, stepped/non-finite descriptor safety,
+acknowledged generic graph authoring, project-format-6 graph persistence,
+fresh-engine PCM equivalence, generated Sound/FX presentation and actual
+Reference Controller parameter/RGB projection. Generic unified-history and
+automation/modulation authoring adapters remain open alongside production
+device migrations; see `audit/task-100/TASK_101C2_VALIDATION.md`.
 
 Task 101B hardens prepared transaction slot, cancellation, acknowledgement and
 project-generation ownership; checkpoint state is adopted only after callback

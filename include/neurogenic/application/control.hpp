@@ -408,6 +408,7 @@ struct ApplicationState {
     std::vector<CapturedPerformanceLaunch> captured_performance_launches;
     std::vector<MusicalEvent> arrangement_automation;
     MacroDiscoverySnapshot performance_macros;
+    GenericDeviceInteractionSnapshot generic_devices;
     std::array<bool, maximum_midi_ports> midi_output_connected{};
     std::array<bool, maximum_midi_ports> midi_input_connected{};
 };
@@ -554,6 +555,9 @@ class ApplicationService {
     void adopt_pending_checkpoint_locked() const;
     void reject_pending_checkpoint_locked() const;
     void synchronize_checkpoint_locked() const;
+    bool publish_device_graph_locked(DeviceGraphConfiguration,
+                                     std::string &);
+    void synchronize_device_graph_locked() const;
     static constexpr std::size_t application_history_capacity = 32;
     bool publish_modulation_with_macros(const ModulationConfiguration &,
                                         std::string &);
@@ -567,7 +571,7 @@ class ApplicationService {
     TimelineService &timeline_;
     SampleManager &samples_;
     DeviceRegistry device_registry_;
-    DeviceParameterService device_parameters_;
+    mutable DeviceParameterService device_parameters_;
     mutable SliceService slices_;
     mutable SampleAnalysisService sample_analysis_;
     mutable SampleProcessingService sample_processing_;
@@ -604,6 +608,12 @@ class ApplicationService {
     std::uint64_t next_sequence_{1}, rejected_{};
     std::optional<TimelineTransaction> edit_group_;
     mutable std::optional<EventId> selected_event_id_;
+    struct PendingDeviceGraph {
+        DeviceGraphConfiguration configuration;
+        Timeline previous_timeline;
+        std::uint64_t transaction{};
+    };
+    mutable std::optional<PendingDeviceGraph> pending_device_graph_;
     mutable std::optional<MusicalTick> queued_launch_tick_;
     mutable std::optional<std::uint64_t> queued_launch_frame_;
     mutable std::uint64_t observed_song_end_count_{};

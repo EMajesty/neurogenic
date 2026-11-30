@@ -298,6 +298,51 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
             ++index;
         }
     };
+    const auto set_generic_page = [&](DeviceCategory category) {
+        const auto instance = std::find_if(
+            state.generic_devices.instances.begin(),
+            state.generic_devices.instances.end(), [&](const auto &candidate) {
+                return candidate.instance == state.generic_devices.selected_instance &&
+                       candidate.category == category && !candidate.missing;
+            });
+        if (instance == state.generic_devices.instances.end() ||
+            state.generic_devices.selected_page >= state.generic_devices.pages.size())
+            return false;
+        const auto device = std::find_if(
+            state.generic_devices.devices.begin(), state.generic_devices.devices.end(),
+            [&](const auto &candidate) { return candidate.type == instance->type; });
+        if (device == state.generic_devices.devices.end()) return false;
+        const auto &ids = state.generic_devices
+                              .pages[state.generic_devices.selected_page].parameters;
+        for (std::size_t index = 0; index < ids.size() && index < 8; ++index) {
+            const auto descriptor = std::find_if(
+                device->parameters.begin(), device->parameters.end(),
+                [&](const auto &candidate) { return candidate.id == ids[index]; });
+            const auto value = std::find_if(
+                instance->parameters.begin(), instance->parameters.end(),
+                [&](const auto &candidate) { return candidate.id == ids[index]; });
+            if (descriptor == device->parameters.end() ||
+                value == instance->parameters.end()) continue;
+            auto &control = result[index];
+            control.label = descriptor->short_label.empty()
+                                ? descriptor->name : descriptor->short_label;
+            control.value = format_device_parameter(*descriptor, value->value);
+            control.unit = descriptor->unit;
+            control.parameter_id = descriptor->id.value;
+            control.minimum = descriptor->minimum;
+            control.maximum = descriptor->maximum;
+            control.normalized = normalize_device_parameter(*descriptor, value->value);
+            control.bipolar = descriptor->minimum < 0 && descriptor->maximum > 0;
+            control.boolean = descriptor->kind == DeviceParameterKind::boolean;
+            control.enumerated = descriptor->kind == DeviceParameterKind::enumeration;
+            control.active = descriptor->available && !descriptor->read_only;
+            control.role = "generic-device-parameter";
+            control.arguments = {
+                {"instance_id", static_cast<std::int64_t>(instance->instance.value)},
+                {"parameter_id", descriptor->id.value}};
+        }
+        return true;
+    };
     // A context identity may include a configurable bank suffix (for example
     // "sequencer:advanced"). Base-page fallback keeps profiles compatible
     // while allowing future panel layouts to select richer banks.
@@ -468,8 +513,10 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
             {"END", "slice.end"}, {"TUNE", "sample.pitch"},
             {"GAIN", "sample.gain"}, {"PAN", "sample.pan"},
             {"MODE", "pad.playback-mode"}, {"ZOOM", "sample.zoom"}});
-    else if (page == "fx")
-        set_descriptor_page({"effect.", "external-fx."});
+    else if (page == "fx") {
+        if (!set_generic_page(DeviceCategory::audio_effect))
+            set_descriptor_page({"effect.", "external-fx."});
+    }
     else if (page == "modulation")
         set_descriptor_page({"modulation.source.", "modulator."});
     else if (page == "modulation-routing" || page == "routing") {
@@ -521,6 +568,7 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
         // These destinations expose navigation/actions, not invented musical
         // parameters. DATA remains owned by the shared focus contract.
     } else if (page == "parameters" || page == "sound") {
+        if (set_generic_page(DeviceCategory::instrument)) return result;
         // Preserve the established reference ordering for the built-in synth;
         // other instruments continue through their discovered descriptor page.
         set_parameters({"synth.cutoff", "synth.resonance", "synth.attack",

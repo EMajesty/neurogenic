@@ -1,5 +1,11 @@
 # Reference Controller V2 interaction design
 
+For a selected generic device, P1-P8 resolve from the shared stable descriptor
+page and dispatch `device.parameter-adjust.v1`. Fine adjustment and discrete
+stepping use the descriptor domain. Protocol 1.4 RGB consumes the same
+normalized contextual value; protocol 1.3 remains functional without RGB and
+optional encoder pushes are not required.
+
 Task 099 exposes temporary performance checkpoint Capture/Restore/Clear in
 otherwise-unassigned Performance F5-F7 positions, with status on F8. These are
 ordinary descriptor-resolved semantic actions and remain assignable; existing

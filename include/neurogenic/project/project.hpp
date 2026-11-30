@@ -3,6 +3,7 @@
 #include "neurogenic/audio/mixer.hpp"
 #include "neurogenic/audio/slicing.hpp"
 #include "neurogenic/dsp/modulation.hpp"
+#include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/midi/routing.hpp"
 #include "neurogenic/timeline/model.hpp"
 #include <filesystem>
@@ -12,7 +13,7 @@
 
 namespace neurogenic {
 struct Project {
-    static constexpr unsigned format_version = 5;
+    static constexpr unsigned format_version = 6;
     std::string name{"Untitled"};
     Timeline timeline;
     SliceProject samples;
@@ -23,6 +24,7 @@ struct Project {
     ModulationConfiguration modulation;
     MacroProject performance_macros;
     MidiProjectConfiguration midi;
+    DeviceGraphConfiguration devices;
     std::vector<std::filesystem::path> missing_assets;
 };
 

@@ -604,6 +604,23 @@ bool ControllerSession::dispatch_legacy(const ControllerInput &input,
                             {"steps", steps}},
                            state_.session_id, input.sequence}, error);
         }
+        if (target.role == "generic-device-parameter") {
+            const auto instance = target.arguments.find("instance_id");
+            if (instance == target.arguments.end() ||
+                !std::holds_alternative<std::int64_t>(instance->second)) {
+                error = "generic device parameter target is invalid";
+                return false;
+            }
+            return submit(
+                {"device.parameter-adjust.v1",
+                 {{"instance_id", std::get<std::int64_t>(instance->second)},
+                  {"parameter_id", target.parameter_id},
+                  {"steps", steps},
+                  {"fine", state_.modifiers.shift ||
+                               state_.modifiers.shift_latched}},
+                 state_.session_id, input.sequence},
+                error);
+        }
         return submit({"parameter.adjust.v1",
                        {{"parameter_id", target.parameter_id}, {"steps", steps}},
                        state_.session_id, input.sequence},

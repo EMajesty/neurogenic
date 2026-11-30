@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -14,6 +15,70 @@
 namespace neurogenic {
 namespace {
 constexpr std::uintmax_t maximum_metadata_size = 16U * 1024U * 1024U;
+void bounded(const std::filesystem::path &path);
+
+std::string serialize_devices(const DeviceGraphConfiguration &graph) {
+    if (graph.instances.size() > DeviceGraphConfiguration::maximum_instances)
+        throw std::invalid_argument("too many device instances");
+    static constexpr char hex[] = "0123456789abcdef";
+    std::ostringstream output;
+    output << "NEUROGENIC_DEVICES 1\ncount " << graph.instances.size() << '\n';
+    for (const auto &instance : graph.instances) {
+        std::string state_error;
+        if (!validate_device_state(instance.state, state_error))
+            throw std::invalid_argument("invalid device state: " + state_error);
+        const auto bytes = serialize_device_state(instance.state);
+        output << "instance " << static_cast<unsigned>(instance.category) << ' '
+               << instance.track << ' ' << (instance.missing_allowed ? 1 : 0)
+               << ' ' << bytes.size() << ' ';
+        for (const auto byte : bytes)
+            output << hex[byte >> 4U] << hex[byte & 0x0fU];
+        output << '\n';
+    }
+    return output.str();
+}
+
+DeviceGraphConfiguration load_devices(const std::filesystem::path &path) {
+    bounded(path);
+    std::ifstream input(path);
+    std::string magic, kind;
+    unsigned version{};
+    std::size_t count{};
+    if (!(input >> magic >> version >> kind >> count) ||
+        magic != "NEUROGENIC_DEVICES" || version != 1 || kind != "count" ||
+        count > DeviceGraphConfiguration::maximum_instances)
+        throw std::runtime_error("unsupported or malformed device metadata");
+    DeviceGraphConfiguration graph;
+    for (std::size_t index = 0; index < count; ++index) {
+        unsigned category{}, missing{};
+        std::size_t byte_count{};
+        std::string tag, encoded;
+        DeviceInstanceConfiguration entry;
+        if (!(input >> tag >> category >> entry.track >> missing >> byte_count >>
+              encoded) || tag != "instance" ||
+            category > static_cast<unsigned>(DeviceCategory::note_processor_reserved) ||
+            missing > 1 || byte_count > DeviceInstanceState::maximum_opaque_bytes +
+                                            64U * 1024U ||
+            encoded.size() != byte_count * 2U)
+            throw std::runtime_error("malformed device instance metadata");
+        std::vector<std::uint8_t> bytes(byte_count);
+        for (std::size_t byte = 0; byte < byte_count; ++byte) {
+            unsigned value{};
+            const auto *begin = encoded.data() + byte * 2U;
+            const auto parsed = std::from_chars(begin, begin + 2, value, 16);
+            if (parsed.ec != std::errc{} || parsed.ptr != begin + 2)
+                throw std::runtime_error("malformed device state encoding");
+            bytes[byte] = static_cast<std::uint8_t>(value);
+        }
+        std::string state_error;
+        if (!deserialize_device_state(bytes, entry.state, state_error))
+            throw std::runtime_error("invalid device state: " + state_error);
+        entry.category = static_cast<DeviceCategory>(category);
+        entry.missing_allowed = missing != 0;
+        graph.instances.push_back(std::move(entry));
+    }
+    return graph;
+}
 void bounded(const std::filesystem::path &path) {
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
@@ -919,6 +984,8 @@ void save_project(const Project &project,
         checked_write(temporary / "macros.ngm",
                       serialize_macros(project.performance_macros));
         checked_write(temporary / "midi.ngm", serialize_midi(project.midi));
+        checked_write(temporary / "devices.ngd",
+                      serialize_devices(project.devices));
         std::filesystem::rename(temporary, committed);
         std::ostringstream manifest;
         manifest << "NEUROGENIC_PROJECT " << Project::format_version << '\n'
@@ -945,7 +1012,8 @@ void save_project(const Project &project,
             std::filesystem::file_size(committed / "mixer.ngm") +
             std::filesystem::file_size(committed / "scenes.ngr") +
             std::filesystem::file_size(committed / "modulation.ngm") +
-            std::filesystem::file_size(committed / "macros.ngm");
+            std::filesystem::file_size(committed / "macros.ngm") +
+            std::filesystem::file_size(committed / "devices.ngd");
     }
 }
 
@@ -1020,6 +1088,8 @@ Project load_project(const std::filesystem::path &directory,
                                  modulation_owner_error);
     if (std::filesystem::exists(files / "midi.ngm"))
         result.midi = load_midi(files / "midi.ngm");
+    if (std::filesystem::exists(files / "devices.ngd"))
+        result.devices = load_devices(files / "devices.ngd");
     for (auto &[slot, path] : result.samples.sample_paths) {
         path = resolve_reference(directory, path);
         if (!std::filesystem::exists(path))
@@ -1055,6 +1125,9 @@ Project load_project(const std::filesystem::path &directory,
                  : 0) +
             (std::filesystem::exists(files / "modulation.ngm")
                  ? std::filesystem::file_size(files / "modulation.ngm")
+                 : 0) +
+            (std::filesystem::exists(files / "devices.ngd")
+                 ? std::filesystem::file_size(files / "devices.ngd")
                  : 0);
     }
     return result;

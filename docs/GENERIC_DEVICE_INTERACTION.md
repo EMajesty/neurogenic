@@ -1,5 +1,10 @@
 # Generic device interaction
 
+Task 101C2 adds acknowledged authored graph operations and a shared revisioned
+presentation snapshot. Sound/FX Slint pages and Reference Controller V2 P1-P8
+resolve the same stable pages and normalized values. Structural changes are
+prepared off the callback and adopted only after callback acknowledgement.
+
 The Task 101C generic path connects registered devices to ordinary timeline,
 mixer and parameter authorities without device-type dispatch branches.
 

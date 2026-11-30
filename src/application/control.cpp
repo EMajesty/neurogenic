@@ -262,6 +262,19 @@ ActionRegistry::ActionRegistry() {
                 {"parameter_id", ValueType::text},
                 {"value", ValueType::real}}));
     add(action("device.browser-open.v1", "Browse registered devices", "Devices"));
+    add(action("device.instrument-set.v1", "Set generic track instrument",
+               "Devices", {{"track_id", ValueType::integer},
+                            {"type_id", ValueType::text},
+                            {"instance_id", ValueType::integer}}));
+    add(action("device.effect-insert.v1", "Insert generic track effect",
+               "Devices", {{"track_id", ValueType::integer},
+                            {"type_id", ValueType::text},
+                            {"instance_id", ValueType::integer}}));
+    add(action("device.instance-remove.v1", "Remove generic device instance",
+               "Devices", {{"instance_id", ValueType::integer}}));
+    add(action("device.effect-move.v1", "Move generic track effect",
+               "Devices", {{"instance_id", ValueType::integer},
+                            {"direction", ValueType::integer}}));
     add(action("device.instance-select.v1", "Select device instance", "Devices",
                {{"instance_id", ValueType::integer}}));
     add(action("device.parameter-page-select.v1", "Select device parameter page",
@@ -2903,6 +2916,100 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         bool accepted{};
         if (command.action_id == "device.browser-open.v1")
             accepted = true;
+        else if (command.action_id == "device.instrument-set.v1" ||
+                 command.action_id == "device.effect-insert.v1") {
+            if (pending_device_graph_)
+                error = "a device graph edit is awaiting activation";
+            else {
+                const auto track = static_cast<TrackId>(
+                    *argument<std::int64_t>(command, "track_id"));
+                const auto instance = DeviceInstanceId{static_cast<std::uint64_t>(
+                    *argument<std::int64_t>(command, "instance_id"))};
+                const auto type = DeviceTypeId{
+                    *argument<std::string>(command, "type_id")};
+                const auto *descriptor = device_registry_.resolve(type.value);
+                const auto category = command.action_id ==
+                                              "device.instrument-set.v1"
+                                          ? DeviceCategory::instrument
+                                          : DeviceCategory::audio_effect;
+                auto candidate = device_parameters_.configuration();
+                if (!track || !instance.value ||
+                    instance.value > std::numeric_limits<InstrumentInstanceId>::max() ||
+                    !descriptor ||
+                    descriptor->category != category)
+                    error = "device type, instance, or track is incompatible";
+                else if (std::any_of(candidate.instances.begin(),
+                                     candidate.instances.end(), [&](const auto &v) {
+                                         return v.state.instance == instance;
+                                     }))
+                    error = "device instance identity already exists";
+                else {
+                    if (category == DeviceCategory::instrument)
+                        std::erase_if(candidate.instances, [&](const auto &v) {
+                            return v.track == track &&
+                                   v.category == DeviceCategory::instrument;
+                        });
+                    DeviceInstanceConfiguration added;
+                    added.track = track;
+                    added.category = category;
+                    added.state.type = type;
+                    added.state.instance = instance;
+                    added.state.implementation_version =
+                        descriptor->implementation_version;
+                    added.state.state_format = descriptor->state_format;
+                    added.state.audio_inputs = descriptor->ports.minimum_audio_inputs;
+                    added.state.audio_outputs = descriptor->ports.maximum_audio_outputs;
+                    for (const auto &parameter : descriptor->parameters)
+                        added.state.parameter_values.push_back(
+                            {parameter.id, parameter.default_value});
+                    candidate.instances.push_back(std::move(added));
+                    accepted = publish_device_graph_locked(std::move(candidate),
+                                                           error);
+                }
+            }
+        }
+        else if (command.action_id == "device.instance-remove.v1" ||
+                 command.action_id == "device.effect-move.v1") {
+            if (pending_device_graph_)
+                error = "a device graph edit is awaiting activation";
+            else {
+                auto candidate = device_parameters_.configuration();
+                const auto identity = DeviceInstanceId{static_cast<std::uint64_t>(
+                    *argument<std::int64_t>(command, "instance_id"))};
+                const auto found = std::find_if(candidate.instances.begin(),
+                    candidate.instances.end(), [&](const auto &v) {
+                        return v.state.instance == identity;
+                    });
+                if (found == candidate.instances.end())
+                    error = "unknown device instance";
+                else if (command.action_id == "device.instance-remove.v1") {
+                    candidate.instances.erase(found);
+                    accepted = publish_device_graph_locked(std::move(candidate),
+                                                           error);
+                } else if (found->category != DeviceCategory::audio_effect)
+                    error = "only effects can be reordered";
+                else {
+                    const auto direction = *argument<std::int64_t>(command,
+                                                                    "direction");
+                    const auto index = static_cast<std::size_t>(
+                        found - candidate.instances.begin());
+                    const auto other = direction < 0
+                        ? (index == 0 ? candidate.instances.size() : index - 1)
+                        : index + 1;
+                    if (other >= candidate.instances.size() ||
+                        candidate.instances[other].track != found->track ||
+                        candidate.instances[other].category !=
+                            DeviceCategory::audio_effect)
+                        error = "effect cannot move beyond its track chain";
+                    else {
+                        std::swap(candidate.instances[index],
+                                  candidate.instances[other]);
+                        accepted = publish_device_graph_locked(
+                            std::move(candidate), error);
+                    }
+                }
+            }
+        }
         else if (command.action_id == "device.instance-select.v1")
             accepted = device_parameters_.select_instance(
                 {static_cast<std::uint64_t>(*argument<std::int64_t>(
@@ -2935,11 +3042,34 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                     command, "instance_id"))},
                 {*argument<std::string>(command, "parameter_id")}, error);
         else if (command.action_id == "device.effect-bypass-set.v1")
-            accepted = device_parameters_.set_bypass(
-                {static_cast<std::uint64_t>(*argument<std::int64_t>(
-                    command, "instance_id"))},
-                *argument<bool>(command, "enabled"), error);
-        if (accepted) changed_locked();
+        {
+            if (pending_device_graph_)
+                error = "a device graph edit is awaiting activation";
+            else {
+                auto candidate = device_parameters_.configuration();
+                DeviceParameterService editor(device_registry_, {});
+                if (!editor.adopt_configuration(candidate, error) ||
+                    !editor.set_bypass(
+                        {static_cast<std::uint64_t>(*argument<std::int64_t>(
+                            command, "instance_id"))},
+                        *argument<bool>(command, "enabled"), error))
+                    accepted = false;
+                else
+                    accepted = publish_device_graph_locked(
+                        editor.configuration(), error);
+            }
+        }
+        if (accepted) {
+            const auto persistent =
+                command.action_id == "device.parameter-set.v1" ||
+                command.action_id == "device.parameter-adjust.v1" ||
+                command.action_id == "device.parameter-reset.v1";
+            if (persistent) {
+                project_.devices = device_parameters_.configuration();
+                state_.project_dirty = true;
+            }
+            changed_locked();
+        }
         return {accepted, sequence, snapshot().revision,
                 accepted ? std::string{} : std::move(error)};
     }
@@ -5908,6 +6038,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                         saving.parameters["instance." +
                                           std::to_string(instance) + "." + id] =
                             value;
+                saving.devices = device_parameters_.configuration();
                 {
                     std::lock_guard lock(mutex_);
                     state_.project_saving = true;
@@ -6099,6 +6230,9 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                                  id);
                     }
                 }
+                if (!publish_device_graph_locked(loaded.devices, error))
+                    throw std::runtime_error("cannot restore device graph: " +
+                                             error);
                 {
                     std::lock_guard lock(mutex_);
                     project_ = std::move(loaded);
@@ -11910,8 +12044,118 @@ void ApplicationService::synchronize_checkpoint_locked() const {
     }
 }
 
+bool ApplicationService::publish_device_graph_locked(
+    DeviceGraphConfiguration configuration, std::string &error) {
+    if (pending_device_graph_) {
+        error = "a device graph edit is awaiting activation";
+        return false;
+    }
+    // Validate and normalize identity-owned state before consuming a prepared
+    // graph slot. The temporary service never publishes parameter events.
+    DeviceParameterService validator(device_registry_, {});
+    if (!validator.adopt_configuration(configuration, error)) return false;
+    configuration = validator.configuration();
+    const auto previous_timeline = timeline_.snapshot().timeline;
+    auto timeline_edit = timeline_.edit();
+    auto &desired_timeline = timeline_edit.timeline();
+    for (const auto &previous : device_parameters_.configuration().instances)
+        if (previous.category == DeviceCategory::instrument &&
+            std::none_of(configuration.instances.begin(),
+                         configuration.instances.end(), [&](const auto &next) {
+                             return next.category == DeviceCategory::instrument &&
+                                    next.track == previous.track;
+                         }))
+            if (auto track = std::find_if(
+                    desired_timeline.tracks.begin(), desired_timeline.tracks.end(),
+                    [&](const auto &candidate) {
+                        return candidate.id == previous.track;
+                    }); track != desired_timeline.tracks.end() &&
+                        track->instrument_id == previous.state.type.value) {
+                track->instrument_id.clear();
+                track->instrument_instance_id = 0;
+            }
+    for (const auto &instance : configuration.instances)
+        if (instance.category == DeviceCategory::instrument) {
+            const auto track = std::find_if(
+                desired_timeline.tracks.begin(), desired_timeline.tracks.end(),
+                [&](const auto &candidate) { return candidate.id == instance.track; });
+            if (track == desired_timeline.tracks.end()) {
+                error = "device instrument track does not exist";
+                return false;
+            }
+            track->instrument_id = instance.state.type.value;
+            track->instrument_instance_id = static_cast<InstrumentInstanceId>(
+                instance.state.instance.value);
+        }
+    if (!timeline_.validate(timeline_edit, error)) return false;
+    std::uint8_t graph_slot{0xff};
+    if (!engine_.prepare_device_graph(configuration, device_registry_,
+                                      project_generation_, graph_slot, error))
+        return false;
+    auto modulation = modulation_configuration_;
+    if (!performance_macros_.compile(modulation_configuration_, modulation,
+                                     error))
+        return false;
+    std::uint64_t transaction{};
+    const auto publisher = [this, &transaction, graph_slot, &modulation](
+                               const Timeline &timeline,
+                               std::string &publish_error) {
+        return engine_.publish_prepared_transaction(
+            timeline, mixer_configuration_, modulation, project_generation_, 0,
+            VoiceTransitionPolicy::stop_outgoing, transaction, publish_error,
+            {}, graph_slot);
+    };
+    if (!timeline_.commit_transient_with(
+            std::move(timeline_edit),
+            TimelineCommitPolicy::next_audio_callback, publisher, error))
+        return false;
+    pending_device_graph_ =
+        PendingDeviceGraph{std::move(configuration), previous_timeline,
+                           transaction};
+    error.clear();
+    return true;
+}
+
+void ApplicationService::synchronize_device_graph_locked() const {
+    if (!pending_device_graph_) return;
+    const auto status = engine_.prepared_transaction_status(
+        pending_device_graph_->transaction);
+    if (status.state ==
+        AudioEngine::PreparedPublicationStatus::State::activated) {
+        std::string error;
+        if (device_parameters_.adopt_configuration(
+                pending_device_graph_->configuration, error)) {
+            project_.devices = pending_device_graph_->configuration;
+            state_.project_dirty = true;
+        } else {
+            state_.project_error = "device graph adoption failed: " + error;
+        }
+        (void)engine_.finalize_prepared_transaction(
+            pending_device_graph_->transaction);
+        pending_device_graph_.reset();
+        ++state_.revision;
+    } else if (status.state ==
+               AudioEngine::PreparedPublicationStatus::State::cancelled) {
+        auto restore = timeline_.edit();
+        restore.timeline() = pending_device_graph_->previous_timeline;
+        std::string ignored;
+        const auto no_publication = [](const Timeline &, std::string &) {
+            return true;
+        };
+        (void)timeline_.commit_transient_with(
+            std::move(restore), TimelineCommitPolicy::next_audio_callback,
+            no_publication, ignored);
+        state_.project_error = "device graph activation was cancelled";
+        (void)engine_.finalize_prepared_transaction(
+            pending_device_graph_->transaction);
+        pending_device_graph_.reset();
+        ++state_.revision;
+    }
+}
+
 void ApplicationService::synchronize_locked() const {
     synchronize_checkpoint_locked();
+    synchronize_device_graph_locked();
     const auto previous_live_loops = state_.live_loops;
     live_loops_.update();
     state_.live_loops = live_loops_.sessions();
@@ -12950,6 +13194,7 @@ void ApplicationService::synchronize_locked() const {
     (void)validate_modulation_graph(state_.modulation, graph);
     state_.modulation_graph = std::move(graph);
     state_.performance_macros = performance_macros_.snapshot();
+    state_.generic_devices = device_parameters_.snapshot();
     const auto runtime_morphs = engine_.macro_morphs();
     for (const auto &macro : state_.performance_macros.macros) {
         auto effective = macro.value;

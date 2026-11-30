@@ -118,6 +118,10 @@ bool DeviceParameterService::deliver(Resolved &resolved, float value,
         error = "device parameter is unavailable";
         return false;
     }
+    if (!std::isfinite(value)) {
+        error = "device parameter value must be finite";
+        return false;
+    }
     value = quantize_device_parameter(*resolved.parameter, value);
     DeviceEvent event{type, frame_offset, resolved.runtime_index,
                       resolved.instance->state.instance, {}, value, 0};
@@ -162,7 +166,13 @@ bool DeviceParameterService::adjust(DeviceInstanceId instance,
     Resolved resolved;
     if (!resolve(instance, parameter, resolved, error) || !std::isfinite(steps))
         return false;
-    const auto scale = fine ? 0.1F : 1.0F;
+    // Fine mode refines continuous domains. Discrete parameters always move
+    // by complete declared steps so an encoder detent cannot become a no-op.
+    const auto scale = fine &&
+                               resolved.parameter->kind ==
+                                   DeviceParameterKind::continuous
+                           ? 0.1F
+                           : 1.0F;
     if (resolved.parameter->mapping == DeviceParameterMapping::logarithmic) {
         const auto normalized = normalize_device_parameter(
             *resolved.parameter, resolved.value->value);

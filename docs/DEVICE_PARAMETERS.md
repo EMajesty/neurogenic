@@ -1,5 +1,11 @@
 # Unified device parameters
 
+Task 101C2 makes page identity independent of display labels through stable
+`group_id`/`page_id` metadata. Discrete parameters move in declared integral
+steps, and non-finite values are rejected at the application boundary. The same
+quantizer is used by defaults, reset, normalization, direct setting, controller
+adjustment and NDS2 restoration.
+
 Task 101C introduces the host-facing parameter contract used by registered
 devices. `DeviceParameterDescriptor` owns a stable namespaced identity, runtime
 ordering, labels, unit, kind, range, default, step, linear or logarithmic

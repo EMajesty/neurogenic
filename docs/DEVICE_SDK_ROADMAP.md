@@ -1,5 +1,9 @@
 # Device SDK roadmap
 
+Task 101C2 establishes project-owned generic graph persistence and shared
+presentation/controller pages. T100-009 retains coherent structural history
+and ordinary automation/modulation authoring as gates to full workflow parity.
+
 This document proposes an out-of-tree development workflow after the unified
 host model is proven. Task 100 does not publish or freeze an SDK or binary ABI.
 

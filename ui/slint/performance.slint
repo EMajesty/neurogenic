@@ -3,7 +3,7 @@ import { Theme } from "theme.slint";
 import { PerformancePage, PadItem, SceneItem, PerformanceBankItem, PerformanceAssignmentTargetItem, PerformancePositionItem } from "performance_page.slint";
 import { SequencerPage, StepItem, PatternItem, ArrangementItem, TrackItem } from "sequencer_page.slint";
 import { SamplePage, SliceItem, RegionItem } from "sample_page.slint";
-import { SoundPage, SoundParameterItem, SoundModulationItem } from "sound_page.slint";
+import { SoundPage, SoundParameterItem, SoundModulationItem, SoundDeviceTypeItem } from "sound_page.slint";
 import { MixerPage, MixerChannelItem, MixerFxItem } from "mixer_page.slint";
 import { FxPage, FxOwnerItem, FxInstanceItem, FxParameterItem, FxModulatorItem, FxModulatorParameterItem, FxModulatorTypeItem, FxDestinationItem, FxRouteItem, FxMacroItem, FxMacroAssignmentItem, FxSceneItem } from "fx_page.slint";
 import { BrowserPage, BrowserEntryItem } from "browser_page.slint";
@@ -152,6 +152,7 @@ export component PerformanceWindow inherits Window {
     in property <bool> sound-is-sample: false;
     in property <string> sound-subview: "instrument";
     in property <[SoundParameterItem]> sound-parameters;
+    in property <[SoundDeviceTypeItem]> sound-device-types;
     in property <[SoundModulationItem]> sound-modulation;
     in property <int> sound-selected-parameter: 0;
     in property <int> sound-selected-modulation: 0;
@@ -443,7 +444,7 @@ export component PerformanceWindow inherits Window {
         if root.page-id == "sound": SoundPage {
             vertical-stretch: 1; track: root.sound-track; instrument: root.sound-instrument; instrument-id: root.sound-instrument-id;
             instrument-available: root.sound-instrument-available; is-synth: root.sound-is-synth; is-sample: root.sound-is-sample;
-            subview: root.sound-subview; parameters: root.sound-parameters; modulation: root.sound-modulation;
+            subview: root.sound-subview; parameters: root.sound-parameters; device-types: root.sound-device-types; modulation: root.sound-modulation;
             selected-parameter: root.sound-selected-parameter; selected-modulation: root.sound-selected-modulation;
             sample-mode: root.sound-sample-mode; sample-envelope: root.sound-sample-envelope; sample-tuning: root.sound-sample-tuning;
             preset-status: root.sound-preset-status; error: root.sound-error; preset-library <=> root.sound-preset-library; preset-id <=> root.sound-preset-id;

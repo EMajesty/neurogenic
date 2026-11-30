@@ -36,6 +36,9 @@ enum class DeviceParameterMapping : std::uint8_t { linear, logarithmic };
 struct DeviceParameterDescriptor {
     DeviceParameterId id;
     std::string name, short_label, description, unit, group, page;
+    // Stable identities used for persistence/focus. Display labels may change
+    // without changing the page addressed by a controller or frontend.
+    std::string group_id, page_id;
     DeviceParameterKind kind{DeviceParameterKind::continuous};
     DeviceParameterMapping mapping{DeviceParameterMapping::linear};
     float minimum{}, maximum{1.0F}, default_value{};

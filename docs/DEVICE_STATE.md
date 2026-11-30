@@ -1,5 +1,11 @@
 # Versioned device state foundations
 
+Project format 6 adds bounded `devices.ngd` graph configuration using the NDS2
+identity-owned state envelope. Missing implementations preserve configuration
+and opaque state; instruments are silent and effects bypass until the exact
+stable type becomes available. Runtime pointers, voices and graph slots are
+never serialized.
+
 Task 101C adds NDS2 identity-owned parameter values. NDS1 positional fixtures
 remain readable and migrate against validated descriptor order.
 

@@ -1,5 +1,11 @@
 # Slint UI foundation
 
+The generated Sound and FX views consume the copied `generic_devices`
+application snapshot. Registered instruments, selected instances, effect
+chains, descriptor pages, formatted values, bypass and missing-device state are
+authoritative application data; callbacks invoke shared semantic actions.
+Dedicated sampler and subtractive-synth views remain during migration.
+
 The Performance page projects authoritative checkpoint status and invokes
 shared Capture/Restore/Clear actions. The generated component owns no checkpoint
 data; callbacks round-trip through `SlintPresentationAdapter` and

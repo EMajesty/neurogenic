@@ -239,6 +239,10 @@ struct SlintSoundParameterItem {
     double minimum{}, maximum{}, normalized{};
     bool available{}, automatable{}, modulatable{};
 };
+struct SlintDeviceTypeItem {
+    std::string id, name, vendor;
+    bool selected{}, available{};
+};
 
 struct SlintSoundModulationItem {
     std::uint64_t id{}, source_id{};
@@ -252,9 +256,11 @@ struct SlintSoundPageState {
     std::string track{"Unavailable"}, instrument_id, instrument{"None"},
         subview{"instrument"}, preset_library, preset_id,
         preset_status{"Idle"}, error;
-    bool synth{}, sample{}, instrument_available{};
+    bool synth{}, sample{}, generic{}, instrument_available{};
+    std::uint64_t generic_instance{};
     std::size_t selected_parameter{}, selected_modulation{};
     std::vector<std::string> groups;
+    std::vector<SlintDeviceTypeItem> device_types;
     std::vector<SlintSoundParameterItem> parameters;
     std::vector<SlintSoundModulationItem> modulation;
     SamplePlaybackSettings sample_settings;

@@ -216,7 +216,6 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
                                   std::string &error) {
     if (!spec.maximum_block_size || !spec.maximum_events ||
         spec.maximum_events > maximum_events_per_block ||
-        configuration.instances.empty() ||
         configuration.instances.size() > configuration.maximum_instances) {
         error = "invalid prepared device graph capacity"; return false;
     }
@@ -616,6 +615,7 @@ void register_proof_device_factories(DeviceRegistry &registry,
         value.modulatable = kind == DeviceParameterKind::continuous;
         value.lockable = true;
         value.group = "Main";
+        value.group_id = "main";
         return value;
     };
     DeviceDescriptor instrument;

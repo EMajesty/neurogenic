@@ -1529,6 +1529,53 @@ bool SlintFrontendAdapter::refresh() {
         next.sound.instrument = next.sound.synth ? "Subtractive Synth"
             : next.sound.sample ? "Sample Instrument" : "Unavailable";
     }
+    if (const auto generic = std::find_if(
+            snapshot.generic_devices.instances.begin(),
+            snapshot.generic_devices.instances.end(), [&](const auto &candidate) {
+                return candidate.track == snapshot.selected_track &&
+                       candidate.category == DeviceCategory::instrument;
+            }); generic != snapshot.generic_devices.instances.end()) {
+        next.sound.generic = true;
+        next.sound.generic_instance = generic->instance.value;
+        next.sound.instrument_id = generic->type.value;
+        next.sound.instrument_available = !generic->missing;
+        const auto descriptor = std::find_if(
+            snapshot.generic_devices.devices.begin(),
+            snapshot.generic_devices.devices.end(), [&](const auto &candidate) {
+                return candidate.type == generic->type;
+            });
+        next.sound.instrument = descriptor == snapshot.generic_devices.devices.end()
+            ? "Missing device: " + generic->type.value
+            : descriptor->display_name;
+        next.sound.groups.clear();
+        next.sound.parameters.clear();
+        if (descriptor != snapshot.generic_devices.devices.end()) {
+            for (const auto &parameter : descriptor->parameters) {
+                const auto value = std::find_if(
+                    generic->parameters.begin(), generic->parameters.end(),
+                    [&](const auto &candidate) { return candidate.id == parameter.id; });
+                if (value == generic->parameters.end()) continue;
+                const auto group = parameter.group.empty() ? "Parameters"
+                                                            : parameter.group;
+                if (std::find(next.sound.groups.begin(), next.sound.groups.end(),
+                              group) == next.sound.groups.end())
+                    next.sound.groups.push_back(group);
+                next.sound.parameters.push_back(
+                    {parameter.id.value, parameter.name,
+                     format_device_parameter(parameter, value->value),
+                     parameter.unit, group, parameter.minimum, parameter.maximum,
+                     normalize_device_parameter(parameter, value->value),
+                     parameter.available && !parameter.read_only,
+                     parameter.automatable, parameter.modulatable});
+            }
+        }
+    }
+    for (const auto &device : snapshot.generic_devices.devices)
+        if (device.category == DeviceCategory::instrument)
+            next.sound.device_types.push_back(
+                {device.type.value, device.display_name, device.vendor,
+                 device.type.value == next.sound.instrument_id,
+                 device.source_factory != nullptr});
     next.sound.groups = next.sound.synth
         ? std::vector<std::string>{"Oscillator", "Filter", "Envelope", "Output"}
         : std::vector<std::string>{"Playback", "Envelope", "Voice"};
@@ -1748,6 +1795,24 @@ bool SlintFrontendAdapter::refresh() {
                 instance->bypass, false});
         }
     }
+    if (next.fx.owner_kind == "track" && next.fx.owner_index >= 0 &&
+        static_cast<std::size_t>(next.fx.owner_index) < configuration.track_count) {
+        const auto track = configuration.tracks[next.fx.owner_index].track;
+        for (const auto &generic : snapshot.generic_devices.instances) {
+            if (generic.track != track ||
+                generic.category != DeviceCategory::audio_effect) continue;
+            const auto descriptor = std::find_if(
+                snapshot.generic_devices.devices.begin(),
+                snapshot.generic_devices.devices.end(), [&](const auto &candidate) {
+                    return candidate.type == generic.type;
+                });
+            next.fx.effects.push_back(
+                {static_cast<std::uint32_t>(generic.instance.value),
+                 descriptor == snapshot.generic_devices.devices.end()
+                     ? "Missing: " + generic.type.value : descriptor->display_name,
+                 generic.type.value, generic.bypass, false});
+        }
+    }
     if (next.fx.selected_effect >= next.fx.effects.size()) next.fx.selected_effect = 0;
     if (!next.fx.effects.empty()) {
         next.fx.effects[next.fx.selected_effect].selected = true;
@@ -1771,6 +1836,32 @@ bool SlintFrontendAdapter::refresh() {
                               (descriptor.maximum - descriptor.minimum) : 0.0,
                     descriptor.automatable, descriptor.modulatable, false});
             }
+        } else if (const auto generic = std::find_if(
+                       snapshot.generic_devices.instances.begin(),
+                       snapshot.generic_devices.instances.end(), [&](const auto &candidate) {
+                           return candidate.instance.value == id;
+                       }); generic != snapshot.generic_devices.instances.end()) {
+            const auto descriptor = std::find_if(
+                snapshot.generic_devices.devices.begin(),
+                snapshot.generic_devices.devices.end(), [&](const auto &candidate) {
+                    return candidate.type == generic->type;
+                });
+            if (descriptor != snapshot.generic_devices.devices.end())
+                for (std::size_t parameter_index = 0;
+                     parameter_index < descriptor->parameters.size(); ++parameter_index) {
+                    const auto &parameter = descriptor->parameters[parameter_index];
+                    const auto value = std::find_if(
+                        generic->parameters.begin(), generic->parameters.end(),
+                        [&](const auto &candidate) { return candidate.id == parameter.id; });
+                    if (value == generic->parameters.end()) continue;
+                    next.fx.parameters.push_back(
+                        {static_cast<std::uint32_t>(parameter_index),
+                         parameter.id.value, parameter.name,
+                         format_device_parameter(parameter, value->value),
+                         parameter.unit, parameter.minimum, parameter.maximum,
+                         normalize_device_parameter(parameter, value->value),
+                         parameter.automatable, parameter.modulatable, false});
+                }
         }
     }
     if (next.fx.selected_parameter >= next.fx.parameters.size()) next.fx.selected_parameter = 0;
@@ -4136,9 +4227,20 @@ bool SlintFrontendAdapter::select_sound_subview(std::string subview) {
 bool SlintFrontendAdapter::set_track_instrument(std::string instrument_id) {
     if (instrument_id != sample_instrument_id &&
         instrument_id != subtractive_instrument_id) {
-        last_error_ = "Instrument type is unsupported";
-        state_.shell.notification = last_error_;
-        return false;
+        const auto inventory = application_.device_registry().resolve(instrument_id);
+        if (!inventory || inventory->category != DeviceCategory::instrument) {
+            last_error_ = "Instrument type is unsupported";
+            state_.shell.notification = last_error_;
+            return false;
+        }
+        std::uint64_t instance = 1;
+        for (const auto &entry : application_.snapshot().generic_devices.instances)
+            instance = std::max(instance, entry.instance.value + 1);
+        return execute({"device.instrument-set.v1",
+                        {{"track_id", static_cast<std::int64_t>(state_.sound.track_id)},
+                         {"type_id", std::move(instrument_id)},
+                         {"instance_id", static_cast<std::int64_t>(instance)}},
+                        {}, 0});
     }
     return execute({"track.instrument-set.v1",
                     {{"instrument_id", std::move(instrument_id)}}, {}, 0});
@@ -4161,6 +4263,12 @@ bool SlintFrontendAdapter::adjust_sound_parameter(std::size_t index,
         return false;
     }
     const auto &parameter = state_.sound.parameters[index];
+    if (state_.sound.generic)
+        return execute({"device.parameter-adjust.v1",
+                        {{"instance_id", static_cast<std::int64_t>(
+                                             state_.sound.generic_instance)},
+                         {"parameter_id", parameter.id}, {"steps", steps},
+                         {"fine", false}}, {}, 0});
     const auto descriptor = application_.parameters().get(parameter.id);
     if (!descriptor) {
         last_error_ = "Sound parameter is stale";
@@ -4632,6 +4740,11 @@ bool SlintFrontendAdapter::adjust_effect_parameter(double steps) {
         !std::isfinite(steps)) return false;
     const auto &effect = state_.fx.effects[state_.fx.selected_effect];
     const auto &parameter = state_.fx.parameters[state_.fx.selected_parameter];
+    if (effect.type.starts_with("org."))
+        return execute({"device.parameter-adjust.v1",
+                        {{"instance_id", static_cast<std::int64_t>(effect.id)},
+                         {"parameter_id", parameter.stable_id},
+                         {"steps", steps}, {"fine", false}}, {}, 0});
     const auto current = parameter.minimum + parameter.normalized *
         (parameter.maximum - parameter.minimum);
     const auto value = std::clamp(current + steps *

@@ -28,6 +28,7 @@ struct PublicationModels {
     std::shared_ptr<slint::VectorModel<SliceItem>> slices;
     std::shared_ptr<slint::VectorModel<RegionItem>> regions;
     std::shared_ptr<slint::VectorModel<SoundParameterItem>> sound_parameters;
+    std::shared_ptr<slint::VectorModel<SoundDeviceTypeItem>> sound_device_types;
     std::shared_ptr<slint::VectorModel<SoundModulationItem>> sound_modulation;
     std::shared_ptr<slint::VectorModel<MixerChannelItem>> mixer_channels;
     std::shared_ptr<slint::VectorModel<MixerFxItem>> mixer_fx;
@@ -214,6 +215,13 @@ void publish(const SlintUiState &state,
                                  step.selected, step.playhead, step.available});
             publish_model(models.steps, std::move(steps), [&](auto value) { window->set_steps(value); });
         } else if (state.shell.page_id == "sound") {
+            std::vector<SoundDeviceTypeItem> devices;
+            for (const auto &device : state.sound.device_types)
+                devices.push_back({text(device.id), text(device.name),
+                                   text(device.vendor), device.selected,
+                                   device.available});
+            publish_model(models.sound_device_types, std::move(devices),
+                          [&](auto value) { window->set_sound_device_types(value); });
             std::vector<SoundParameterItem> parameters;
             for (const auto &parameter : state.sound.parameters)
                 parameters.push_back({text(parameter.id), text(parameter.name),
@@ -544,6 +552,13 @@ void publish(const SlintUiState &state,
              static_cast<float>(parameter.normalized), parameter.available,
              parameter.automatable, parameter.modulatable});
     publish_model(models.sound_parameters, std::move(sound_parameters), [&](auto value) { window->set_sound_parameters(value); });
+    std::vector<SoundDeviceTypeItem> sound_devices;
+    for (const auto &device : state.sound.device_types)
+        sound_devices.push_back({text(device.id), text(device.name),
+                                 text(device.vendor), device.selected,
+                                 device.available});
+    publish_model(models.sound_device_types, std::move(sound_devices),
+                  [&](auto value) { window->set_sound_device_types(value); });
     std::vector<SoundModulationItem> sound_modulation;
     for (const auto &route : state.sound.modulation)
         sound_modulation.push_back(

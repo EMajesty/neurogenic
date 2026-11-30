@@ -12,6 +12,15 @@ bool validate_device_parameter_descriptor(
                         std::isfinite(value.maximum) &&
                         std::isfinite(value.default_value) &&
                         std::isfinite(value.step);
+    const auto discrete = value.kind == DeviceParameterKind::integer ||
+                          value.kind == DeviceParameterKind::boolean ||
+                          value.kind == DeviceParameterKind::enumeration;
+    const auto integral = [](float number) {
+        return std::fabs(number - std::round(number)) <= 0.000001F;
+    };
+    const auto default_steps = finite
+        ? (value.default_value - value.minimum) / value.step
+        : 0.0F;
     if (value.id.value.empty() || value.name.empty() || !finite ||
         value.minimum >= value.maximum || value.step <= 0.0F ||
         value.default_value < value.minimum ||
@@ -19,7 +28,11 @@ bool validate_device_parameter_descriptor(
         (value.mapping == DeviceParameterMapping::logarithmic &&
          value.minimum <= 0.0F) ||
         (value.kind == DeviceParameterKind::boolean &&
-         (value.minimum != 0.0F || value.maximum != 1.0F)) ||
+         (value.minimum != 0.0F || value.maximum != 1.0F ||
+          value.step != 1.0F)) ||
+        (discrete &&
+         (!integral(value.minimum) || !integral(value.maximum) ||
+          !integral(value.step) || !integral(default_steps))) ||
         (value.kind == DeviceParameterKind::enumeration &&
          (value.enumeration_labels.empty() || value.minimum != 0.0F ||
           value.maximum != value.enumeration_labels.size() - 1U)) ||
@@ -38,13 +51,10 @@ bool validate_device_parameter_descriptor(
 
 float quantize_device_parameter(const DeviceParameterDescriptor &descriptor,
                                 float value) noexcept {
+    if (!std::isfinite(value)) return descriptor.default_value;
     value = std::clamp(value, descriptor.minimum, descriptor.maximum);
     if (descriptor.kind == DeviceParameterKind::boolean)
         return value >= 0.5F ? 1.0F : 0.0F;
-    if (descriptor.kind == DeviceParameterKind::integer ||
-        descriptor.kind == DeviceParameterKind::enumeration)
-        return std::clamp(std::round(value), descriptor.minimum,
-                          descriptor.maximum);
     const auto steps = std::round((value - descriptor.minimum) / descriptor.step);
     return std::clamp(descriptor.minimum + steps * descriptor.step,
                       descriptor.minimum, descriptor.maximum);
@@ -52,6 +62,7 @@ float quantize_device_parameter(const DeviceParameterDescriptor &descriptor,
 
 float normalize_device_parameter(const DeviceParameterDescriptor &descriptor,
                                  float value) noexcept {
+    if (!std::isfinite(value)) return 0.0F;
     value = std::clamp(value, descriptor.minimum, descriptor.maximum);
     if (descriptor.mapping == DeviceParameterMapping::logarithmic)
         return std::log(value / descriptor.minimum) /
@@ -62,6 +73,7 @@ float normalize_device_parameter(const DeviceParameterDescriptor &descriptor,
 
 float denormalize_device_parameter(const DeviceParameterDescriptor &descriptor,
                                    float normalized) noexcept {
+    if (!std::isfinite(normalized)) return descriptor.default_value;
     normalized = std::clamp(normalized, 0.0F, 1.0F);
     const auto value = descriptor.mapping == DeviceParameterMapping::logarithmic
         ? descriptor.minimum * std::pow(descriptor.maximum / descriptor.minimum,
@@ -73,6 +85,7 @@ float denormalize_device_parameter(const DeviceParameterDescriptor &descriptor,
 
 std::string format_device_parameter(const DeviceParameterDescriptor &descriptor,
                                     float value) {
+    if (!std::isfinite(value)) return "Unavailable";
     value = quantize_device_parameter(descriptor, value);
     if (descriptor.kind == DeviceParameterKind::boolean)
         return value != 0.0F ? "On" : "Off";
@@ -95,14 +108,23 @@ std::string format_device_parameter(const DeviceParameterDescriptor &descriptor,
 
 std::vector<DeviceParameterPage>
 resolve_device_parameter_pages(const DeviceDescriptor &device) {
-    std::map<std::pair<std::uint16_t, std::string>,
+    struct GroupKey {
+        std::uint16_t preferred{};
+        std::string identity, label;
+        auto operator<=>(const GroupKey &) const = default;
+    };
+    std::map<GroupKey,
              std::vector<const DeviceParameterDescriptor *>> groups;
     for (const auto &parameter : device.parameters) {
         const auto label = !parameter.page.empty()
                                ? parameter.page
                                : (!parameter.group.empty() ? parameter.group
                                                            : "Parameters");
-        groups[{parameter.preferred_page, label}].push_back(&parameter);
+        const auto identity = !parameter.page_id.empty()
+            ? parameter.page_id
+            : (!parameter.group_id.empty() ? parameter.group_id
+                                            : label);
+        groups[{parameter.preferred_page, identity, label}].push_back(&parameter);
     }
     std::vector<DeviceParameterPage> result;
     for (auto &[key, values] : groups) {
@@ -114,9 +136,10 @@ resolve_device_parameter_pages(const DeviceDescriptor &device) {
         });
         for (std::size_t begin = 0; begin < values.size(); begin += 8) {
             DeviceParameterPage page;
-            page.label = key.second;
-            page.id = device.type.value + "." + std::to_string(key.first) +
-                      "." + std::to_string(begin / 8);
+            page.label = key.label;
+            page.id = device.type.value + "." + std::to_string(key.preferred) +
+                      "." + key.identity + "." +
+                      std::to_string(begin / 8);
             const auto end = std::min(begin + 8, values.size());
             for (auto index = begin; index < end; ++index)
                 page.parameters.push_back(values[index]->id);
