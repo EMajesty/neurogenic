@@ -264,7 +264,7 @@ bool SampleAnalysisService::start(SampleSlotId slot,
                     raw->state.progress = value;
                 });
             std::lock_guard guard(mutex_);
-            if (stop.stop_requested()) {
+            if (stop.stop_requested() || raw->cancellation_requested) {
                 raw->state.status = SampleAnalysisStatus::cancelled;
                 raw->state.error = "analysis cancelled";
             } else {
@@ -313,7 +313,16 @@ bool SampleAnalysisService::cancel(SampleAnalysisSessionId id,
     std::lock_guard lock(mutex_);
     const auto found = sessions_.find(id);
     if (found == sessions_.end()) { error = "analysis session does not exist"; return false; }
+    found->second->cancellation_requested = true;
     found->second->worker.request_stop();
+    // A worker may have completed between start() returning and this control-
+    // thread request acquiring the service mutex. Cancellation still owns the
+    // unconsumed session result, so discard that result deterministically.
+    if (found->second->state.status == SampleAnalysisStatus::complete ||
+        found->second->state.status == SampleAnalysisStatus::stale) {
+        found->second->state.status = SampleAnalysisStatus::cancelled;
+        found->second->state.error = "analysis cancelled";
+    }
     error.clear(); return true;
 }
 bool SampleAnalysisService::discard(SampleAnalysisSessionId id,

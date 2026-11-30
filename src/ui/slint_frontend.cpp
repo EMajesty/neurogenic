@@ -7,6 +7,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 
@@ -846,6 +847,30 @@ int run_slint_frontend(ApplicationService &application,
             wayland && *wayland, display && *display,
             options.interaction_test, capabilities, error))
         return 1;
+    const auto linuxkms_selected = !options.interaction_test &&
+        (capabilities.linuxkms_software || capabilities.linuxkms_femtovg) &&
+        (!selected || !*selected ||
+         std::string_view(selected).starts_with("linuxkms"));
+    if (linuxkms_selected) {
+        std::error_code filesystem_error;
+        bool drm_card_available{};
+        const std::filesystem::path drm_directory{"/dev/dri"};
+        for (std::filesystem::directory_iterator entry(
+                 drm_directory, filesystem_error), end;
+             !filesystem_error && entry != end;
+             entry.increment(filesystem_error)) {
+            const auto name = entry->path().filename().string();
+            if (name.starts_with("card")) {
+                drm_card_available = true;
+                break;
+            }
+        }
+        if (!drm_card_available) {
+            error = "Slint LinuxKMS backend cannot start: no DRM card found "
+                    "under /dev/dri";
+            return 1;
+        }
+    }
     const auto backend_name = selected && *selected ? selected : "automatic";
     std::cerr << "Slint frontend backend: " << backend_name << '\n';
 #endif

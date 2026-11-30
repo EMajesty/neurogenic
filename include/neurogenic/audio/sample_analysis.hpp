@@ -122,6 +122,7 @@ class SampleAnalysisService {
     struct Session {
         SampleAnalysisSnapshot state;
         std::shared_ptr<const Sample> source;
+        bool cancellation_requested{};
         std::jthread worker;
     };
     [[nodiscard]] bool editable_locked(Session &, std::string &) const;

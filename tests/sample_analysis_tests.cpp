@@ -162,6 +162,15 @@ int main() try {
     check(service.snapshot(cancelled)->status == SampleAnalysisStatus::cancelled,
           "analysis did not acknowledge cancellation");
 
+    SampleAnalysisSessionId completed_before_cancel{};
+    check(service.start(SampleSlotId{0}, equal, completed_before_cancel, error),
+          "completed-analysis cancellation fixture did not start");
+    wait_complete(service, completed_before_cancel);
+    check(service.cancel(completed_before_cancel, error) &&
+              service.snapshot(completed_before_cancel)->status ==
+                  SampleAnalysisStatus::cancelled,
+          "cancellation did not own an unconsumed completed result");
+
     std::cout << "neurogenic.sample-analysis-tests.v1 passed\n";
     return 0;
 } catch (const std::exception &exception) {

@@ -537,11 +537,23 @@ if(NEUROGENIC_BUILD_TESTS)
     COMMAND neurogenic --frontend invalid)
   set_tests_properties(neurogenic_frontend_selection_validation PROPERTIES
     WILL_FAIL TRUE TIMEOUT 10)
-  if(NEUROGENIC_ENABLE_SLINT)
+  if(NEUROGENIC_ENABLE_SLINT AND NOT NEUROGENIC_ENABLE_SLINT_LINUXKMS)
     add_test(NAME neurogenic_slint_missing_display
       COMMAND neurogenic --frontend slint --headless --run-for 0.05)
     set_tests_properties(neurogenic_slint_missing_display PROPERTIES
-      WILL_FAIL TRUE TIMEOUT 10 ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY=")
+      WILL_FAIL TRUE TIMEOUT 10 ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY="
+      PASS_REGULAR_EXPRESSION
+        "Slint desktop backend requires an available Wayland or X11 display")
+  endif()
+  if(NEUROGENIC_ENABLE_SLINT_LINUXKMS)
+    add_test(NAME neurogenic_slint_missing_drm
+      COMMAND neurogenic --frontend slint --headless --run-for 0.05)
+    set_tests_properties(neurogenic_slint_missing_drm PROPERTIES
+      WILL_FAIL TRUE TIMEOUT 10
+      ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY=;SLINT_BACKEND=linuxkms-software"
+      PASS_REGULAR_EXPRESSION "no DRM card found under /dev/dri")
+  endif()
+  if(NEUROGENIC_ENABLE_SLINT)
     add_executable(neurogenic_slint_rendered_tests
       tests/slint_rendered_tests.cpp)
     target_link_libraries(neurogenic_slint_rendered_tests PRIVATE
