@@ -177,6 +177,8 @@ void register_proof_device_factories(DeviceRegistry &, std::string &);
 [[nodiscard]] std::unique_ptr<DeviceProcessor>
 native_subtractive_synth_device_factory();
 [[nodiscard]] std::unique_ptr<DeviceProcessor>
+native_granular_synth_device_factory();
+[[nodiscard]] std::unique_ptr<DeviceProcessor>
 native_sampler_adapter_factory();
 
 inline constexpr std::string_view proof_instrument_type =

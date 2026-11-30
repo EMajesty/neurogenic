@@ -73,6 +73,8 @@ class Kernel {
 
     void set_source(SourceView) noexcept;
     void set_parameters(Parameters) noexcept;
+    void set_grain_limit(std::uint16_t limit) noexcept;
+    void set_voice_gain(std::uint32_t voice, float gain) noexcept;
     [[nodiscard]] const Parameters &parameters() const noexcept { return parameters_; }
     [[nodiscard]] bool note_on(std::uint32_t voice, float pitch_semitones = 0.0F) noexcept;
     void note_off(std::uint32_t voice) noexcept;
@@ -94,6 +96,7 @@ class Kernel {
         float pitch{};
         double frames_until_spawn{};
         std::uint64_t random_state{};
+        float gain{1.0F};
     };
     struct Grain {
         bool active{};
@@ -125,6 +128,7 @@ class Kernel {
     std::array<Voice, maximum_voices> voices_{};
     std::array<Grain, maximum_grains> grains_{};
     Diagnostics diagnostics_{};
+    std::uint16_t grain_limit_{maximum_grains};
 };
 
 } // namespace neurogenic::granular

@@ -23,6 +23,9 @@ not an implemented public device ABI.
 The provisional source SDK now includes a reusable bounded granular DSP kernel
 and experimental prepared-asset reference device; see
 [`docs/GRANULAR_DSP.md`](docs/GRANULAR_DSP.md).
+The production catalogue also contains the bounded dual-cloud milestone
+`synth.granular.v1`; see
+[`docs/GRANULAR_INSTRUMENT.md`](docs/GRANULAR_INSTRUMENT.md).
 
 # NEUROGENIC
 

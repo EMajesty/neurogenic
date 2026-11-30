@@ -4,8 +4,10 @@ SDK 0.1 packages registry, lifecycle, descriptors, state, assets, examples,
 validation and offline rendering as a provisional source boundary. Task 103
 now supplies its first substantial consumer: deterministic granular scheduling,
 interpolation, windows, bounded grains and voices, immutable sources and offline
-fixtures. Tasks 104A–104C build the granular instrument, effect and rolling
-buffer; Task 104D drone and Task 104E drum synthesis remain independent.
+fixtures. Task 104A now has a bounded dual-cloud production milestone; its
+tempo/pitch-mode and richer visualization gates remain open. Tasks 104B–104C
+build the granular effect and rolling buffer; Task 104D drone and Task 104E
+drum synthesis remain independent.
 
 Task 101C3 establishes the mixed legacy/generic processing bridge, unified
 graph history and stable ordinary automation/modulation destinations needed by

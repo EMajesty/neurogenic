@@ -260,6 +260,101 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     }
     if (!registry.register_device(std::move(synth), {{"native.subtractive.v1"}}, error))
         return false;
+    DeviceDescriptor granular = instrument("synth.granular.v1",
+        "Dual-cloud Granular Synthesizer",
+        DeviceCapability::parameters | DeviceCapability::assets);
+    granular.description = "Production dual-cloud native granular instrument";
+    granular.factory = DeviceFactoryBoundary::source_factory_reserved;
+    granular.source_factory = &native_granular_synth_device_factory;
+    granular.implementation_version = {1, 0, 0};
+    granular.state_format = {2};
+    granular.asset_requirements = {"cloud-a.sample", "cloud-b.sample"};
+    const auto add = [&](std::string id, std::string name, std::string unit,
+                         float minimum, float maximum, float initial,
+                         std::string group, std::uint16_t page,
+                         DeviceParameterKind kind = DeviceParameterKind::continuous,
+                         DeviceParameterMapping mapping = DeviceParameterMapping::linear,
+                         std::vector<std::string> labels = {}) {
+        auto parameter = make_parameter(id, std::move(name), std::move(unit),
+                                        minimum, maximum, initial, mapping);
+        parameter.kind = kind;
+        parameter.step = kind == DeviceParameterKind::continuous
+                             ? (maximum - minimum) / 200.0F : 1.0F;
+        parameter.enumeration_labels = std::move(labels);
+        parameter.group = group;
+        parameter.group_id = group;
+        parameter.page_id = group;
+        parameter.preferred_page = page;
+        parameter.preferred_order = static_cast<std::uint16_t>(granular.parameters.size());
+        granular.parameters.push_back(std::move(parameter));
+    };
+    add("continuous", "Continuous", "", 0, 1, 0, "overview", 0,
+        DeviceParameterKind::boolean);
+    add("polyphony", "Polyphony", "voices", 1, 15, 8, "overview", 0,
+        DeviceParameterKind::integer);
+    add("grain-budget", "Grain Budget", "grains", 1, 256, 64, "overview", 0,
+        DeviceParameterKind::integer);
+    add("attack", "Attack", "s", 0.001F, 5, 0.02F, "overview", 0,
+        DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
+    add("release", "Release", "s", 0.005F, 10, 0.5F, "overview", 0,
+        DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
+    add("cutoff", "Cutoff", "Hz", 20, 20000, 18000, "overview", 0,
+        DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
+    add("resonance", "Resonance", "%", 0, 0.95F, 0.1F, "overview", 0);
+    add("drive", "Drive", "%", 0, 1, 0, "overview", 0);
+    add("output", "Output", "x", 0, 2, 0.7F, "overview", 0);
+    add("cloud-balance", "Cloud Balance", "%", -1, 1, 0, "overview", 0);
+    for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+        const auto prefix = cloud == 0 ? "cloud-a-" : "cloud-b-";
+        const auto label = cloud == 0 ? "cloud-a" : "cloud-b";
+        const auto source_page = static_cast<std::uint16_t>(1 + cloud * 2);
+        const auto grain_page = static_cast<std::uint16_t>(2 + cloud * 2);
+        add(prefix + std::string("enabled"), "Enabled", "", 0, 1, 1,
+            label + std::string("-source"), source_page, DeviceParameterKind::boolean);
+        add(prefix + std::string("level"), "Level", "x", 0, 2, 1,
+            label + std::string("-source"), source_page);
+        add(prefix + std::string("root-note"), "Root Note", "MIDI", 0, 127, 60,
+            label + std::string("-source"), source_page, DeviceParameterKind::integer);
+        add(prefix + std::string("region-start"), "Region Start", "%", 0, 1, 0,
+            label + std::string("-source"), source_page);
+        add(prefix + std::string("region-end"), "Region End", "%", 0, 1, 1,
+            label + std::string("-source"), source_page);
+        add(prefix + std::string("position"), "Position", "%", 0, 1, 0.5F,
+            label + std::string("-source"), source_page);
+        add(prefix + std::string("freeze"), "Freeze", "", 0, 1, 0,
+            label + std::string("-source"), source_page, DeviceParameterKind::boolean);
+        add(prefix + std::string("scan-speed"), "Scan Speed", "regions/s", -4, 4, 0,
+            label + std::string("-source"), source_page);
+        add(prefix + std::string("spray"), "Position Spray", "%", 0, 1, 0.1F,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("duration"), "Duration", "ms", 5, 1000, 80,
+            label + std::string("-grain"), grain_page,
+            DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
+        add(prefix + std::string("density"), "Density", "grains/s", 0, 1000, 12,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("timing-variation"), "Timing Variation", "%", 0, 1, 0,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("duration-variation"), "Duration Variation", "%", 0, 1, 0,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("pitch"), "Pitch", "st", -48, 48, 0,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("pitch-variation"), "Pitch Variation", "st", 0, 24, 0,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("reverse"), "Reverse Probability", "%", 0, 1, 0,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("stereo-width"), "Stereo Width", "%", 0, 1, 0.5F,
+            label + std::string("-grain"), grain_page);
+        add(prefix + std::string("window"), "Window", "", 0, 3, 0,
+            label + std::string("-grain"), grain_page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear, {"Hann", "Triangle", "Tukey", "Rectangular"});
+        add(prefix + std::string("interpolation"), "Interpolation", "", 0, 1, 1,
+            label + std::string("-grain"), grain_page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear, {"Linear", "Cubic"});
+        add(prefix + std::string("boundary"), "Boundary", "", 0, 2, 1,
+            label + std::string("-grain"), grain_page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear, {"Stop", "Wrap", "Clamp"});
+    }
+    if (!registry.register_device(std::move(granular), {}, error)) return false;
     for (const auto [type, name] : {
              std::pair{EffectProcessorType::gain, "Gain"},
              std::pair{EffectProcessorType::stereo_delay, "Stereo Delay"},

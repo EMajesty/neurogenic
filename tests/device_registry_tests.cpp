@@ -46,15 +46,21 @@ int main() {
     const auto registered = register_builtin_devices(registry, error);
     require(registered, error.c_str());
     const auto builtins = registry.snapshot();
-    require(builtins.devices.size() == 6 && builtins.revision == 6,
+    require(builtins.devices.size() == 7 && builtins.revision == 7,
             "built-in inventory or revision mismatch");
+    const auto *granular = registry.resolve("synth.granular.v1");
+    require(granular && granular->category == DeviceCategory::instrument &&
+                granular->source_factory && granular->parameters.size() == 50 &&
+                granular->asset_requirements.size() == 2,
+            "production granular inventory is inaccurate");
     require(std::all_of(builtins.devices.begin(), builtins.devices.end(),
                         [](const auto &device) {
                             const auto expected =
                                 device.category == DeviceCategory::audio_effect ||
                                         device.type.value ==
                                             subtractive_instrument_id ||
-                                        device.type.value == sample_instrument_id
+                                        device.type.value == sample_instrument_id ||
+                                        device.type.value == "synth.granular.v1"
                                     ? DeviceFactoryBoundary::source_factory_reserved
                                     : DeviceFactoryBoundary::legacy_adapter;
                             return device.backend == DeviceBackend::native &&

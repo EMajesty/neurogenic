@@ -1,8 +1,13 @@
 # Implementation status
 
-Task 103 implements the first shared creative DSP library: a deterministic,
-fixed-pool granular kernel plus an experimental SDK reference device. Production
-granular instrument/effect/live-buffer workflows remain Tasks 104A–104C.
+Task 104A now has a playable production milestone: `synth.granular.v1` uses two
+independent prepared sample clouds and one bounded grain budget through the
+common native lifecycle. Stable dual-cloud parameters, polyphonic NoteIdentity
+ownership, per-note attack/release, explicit continuous generation and generic
+presentation are implemented. Tempo sync, scale-constrained pitch variation,
+dedicated activity UI and portable listening presets remain open, so full
+Task 104A acceptance is not claimed. Granular effect/live-buffer workflows
+remain Tasks 104B–104C.
 
 Task 102 adds provisional source SDK 0.1, explicit source-linked registration,
 installed CMake metadata, examples, validation and offline rendering. Dynamic

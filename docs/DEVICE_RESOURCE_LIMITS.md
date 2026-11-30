@@ -23,3 +23,10 @@ The Task 103 kernel provides 16 parent voices, 256 active grains and at most 16
 starts per sample. Duration is at most 1000 ms and density at most 1000
 grains/second. Pool pressure rejects new grains and increments diagnostics; it
 never steals existing grains or expands the host event buffer.
+
+`synth.granular.v1` applies one 1–256 grain budget across its two clouds
+(default 64). With both enabled the split is deterministic and near-equal;
+disabling one cloud assigns the admitted budget to the other. It reserves one
+kernel voice for explicit continuous generation and admits up to fifteen note
+voices (default eight). These are desktop-validated engineering limits, not
+G10 performance guarantees.

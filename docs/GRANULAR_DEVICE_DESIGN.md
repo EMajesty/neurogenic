@@ -8,6 +8,11 @@ fixture, not a production instrument.
 
 ## Task 104A — granular instrument
 
+The first production milestone is registered as `synth.granular.v1`: two
+independent prepared sample clouds share one deterministic per-instance grain
+budget and ordinary polyphonic note ownership. See `GRANULAR_INSTRUMENT.md` for
+implemented controls and the remaining tempo/pitch-mode/visualization gates.
+
 Build a project-authored sample selector on the prepared asset handoff; retain
 stable NoteIdentity-to-voice ownership; add note envelopes, source traversal,
 freeze semantics, musical defaults, modulation and generic pages. Preserve old

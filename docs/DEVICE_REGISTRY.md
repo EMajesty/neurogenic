@@ -39,12 +39,16 @@ source factory whose callback must be present consistently with the descriptor.
 Factories return independently owned `DeviceProcessor` instances and run only
 during graph preparation. A descriptor may expose an explicit state-format
 migration callback; preparation requires the candidate to reach the registered
-version and pass validation again. No C++ shared-library ABI is frozen.
+version and pass validation again. The production inventory includes the
+functional `synth.granular.v1` dual-cloud prepared-asset factory; the Task 103
+granular reference remains a separate SDK development fixture. No C++
+shared-library ABI is frozen.
 
 ## Native inventory
 
 The built-in entry point registers sample instrument (`sample.main`),
-subtractive synthesizer (`synth.subtractive.v1`), gain, stereo delay, low-pass
+subtractive synthesizer (`synth.subtractive.v1`), dual-cloud granular
+synthesizer (`synth.granular.v1`), gain, stereo delay, low-pass
 filter and saturation using their existing persisted IDs and existing effect
 parameter inventories. Task 101D promotes the four effects to functional source
 factories while preserving their canonical IDs. External MIDI/audio routes

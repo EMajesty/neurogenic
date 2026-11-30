@@ -35,6 +35,15 @@ Kernel::Kernel(std::uint32_t sample_rate, std::uint64_t seed) noexcept
 
 void Kernel::set_source(SourceView source) noexcept { source_ = source; }
 
+void Kernel::set_grain_limit(std::uint16_t limit) noexcept {
+    grain_limit_ = std::min<std::uint16_t>(limit, maximum_grains);
+}
+
+void Kernel::set_voice_gain(std::uint32_t index, float gain) noexcept {
+    if (index < voices_.size())
+        voices_[index].gain = finite_clamp(gain, 0.0F, 1.0F, 0.0F);
+}
+
 void Kernel::set_parameters(Parameters value) noexcept {
     value.position = finite_clamp(value.position, 0.0F, 1.0F, 0.0F);
     value.position_spray = finite_clamp(value.position_spray, 0.0F, 1.0F, 0.0F);
@@ -92,6 +101,9 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     if (!source_.valid() || voice_index >= voices_.size()) {
         ++diagnostics_.rejected; return false;
     }
+    const auto active = std::count_if(grains_.begin(), grains_.end(),
+                                      [](const Grain &g) { return g.active; });
+    if (active >= grain_limit_) { ++diagnostics_.rejected; return false; }
     auto slot = std::find_if(grains_.begin(), grains_.end(), [](const Grain &g) { return !g.active; });
     if (slot == grains_.end()) { ++diagnostics_.rejected; return false; }
     auto &voice = voices_[voice_index];
@@ -226,7 +238,8 @@ void Kernel::process(std::span<float> left, std::span<float> right,
             if (grain.age >= grain.duration || !position_valid(grain.source, grain.position, grain.boundary)) {
                 grain.active = false; ++diagnostics_.retired; continue;
             }
-            const auto envelope = grain_window(grain) * grain.amplitude;
+            const auto envelope = grain_window(grain) * grain.amplitude *
+                                  voices_[grain.voice].gain;
             sum_left += read(grain, 0) * envelope * grain.left_gain;
             sum_right += read(grain, grain.source.channels == 1 ? 0 : 1) * envelope * grain.right_gain;
             grain.position += grain.increment;

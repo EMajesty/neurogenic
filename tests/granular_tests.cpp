@@ -154,6 +154,13 @@ int main() {
             accepted += pressure.trigger(0) ? 1 : 0;
         require(accepted == Kernel::maximum_grains, "bounded grain pool");
         require(pressure.diagnostics().rejected == 10, "pressure diagnostics");
+        pressure.reset(); pressure.set_source(source_view(constant, 48000));
+        pressure.set_parameters(edge); pressure.set_grain_limit(7);
+        accepted = 0;
+        for (std::size_t i = 0; i < 12; ++i)
+            accepted += pressure.trigger(0) ? 1 : 0;
+        require(accepted == 7 && pressure.diagnostics().rejected == 5,
+                "configured grain admission limit");
         pressure.reset(); require(pressure.diagnostics().active_grains == 0, "panic reset");
 
         DeviceRegistry registry; std::string error;
@@ -201,6 +208,66 @@ int main() {
                             [](float value) { return std::abs(value) > 1e-7F; }),
                 "ordinary graph audible granular PCM");
         graph.reset(); graph.deactivate();
+
+        DeviceRegistry production_registry;
+        require(register_builtin_devices(production_registry, error),
+                "register production granular instrument");
+        const auto *production = production_registry.resolve("synth.granular.v1");
+        require(production && production->source_factory &&
+                    production->parameters.size() == 50 &&
+                    production->asset_requirements.size() == 2,
+                "dual-cloud production descriptor");
+        auto second_sample = std::make_shared<Sample>(*sample);
+        for (std::size_t i = 0; i < second_sample->interleaved.size(); ++i)
+            second_sample->interleaved[i] = std::cos(static_cast<float>(i) * 0.021F);
+        const std::array<PreparedSampleAsset, 2> production_samples{{
+            {{9}, 3, sample}, {{10}, 4, second_sample}}};
+        PreparedDeviceAssets production_assets;
+        require(production_assets.prepare(production_samples, 48000, error),
+                "prepare independent cloud assets");
+        DeviceInstanceState production_state;
+        production_state.type = production->type;
+        production_state.instance = {104};
+        production_state.implementation_version = production->implementation_version;
+        production_state.state_format = production->state_format;
+        production_state.audio_outputs = 2;
+        production_state.assets = {{9}, {10}};
+        for (const auto &parameter : production->parameters)
+            production_state.parameter_values.push_back(
+                {parameter.id, parameter.default_value});
+        DevicePrepareSpecification production_spec;
+        production_spec.prepared_assets = &production_assets;
+        auto production_processor = production->source_factory();
+        require(production_processor->prepare(production_spec, production_state, error),
+                "prepare production granular instrument");
+        production_processor->activate();
+        std::array<float, 4096> production_left{}, production_right{}, silence{};
+        const std::array<DeviceEvent, 3> production_events{{
+            {DeviceEventType::note_on, 13, 0, {104}, {1, 7, 1}, 0.9F, 60},
+            {DeviceEventType::note_on, 29, 0, {104}, {1, 7, 2}, 0.7F, 60},
+            {DeviceEventType::note_off, 700, 0, {104}, {1, 7, 1}, 0.0F, 60}}};
+        DeviceProcessContext production_context{silence, silence, production_left,
+            production_right, production_events, {}, {104}, 48000};
+        production_processor->process(production_context);
+        require(std::any_of(production_left.begin() + 13, production_left.end(),
+                            [](float value) { return std::abs(value) > 1e-7F; }),
+                "production dual-cloud PCM through common processor");
+        require(std::all_of(production_left.begin(), production_left.end(),
+                            [](float value) { return std::isfinite(value); }),
+                "production output finite");
+        DeviceInstanceState production_captured;
+        require(production_processor->capture_state(production_captured, error) &&
+                    production_captured.assets == production_state.assets,
+                "production state retains independent assets");
+        production_processor->reset();
+        production_left.fill(0); production_right.fill(0);
+        const std::array<DeviceEvent, 1> no_events{{}};
+        production_context.events = no_events;
+        production_processor->process(production_context);
+        require(std::all_of(production_left.begin(), production_left.end(),
+                            [](float value) { return value == 0.0F; }),
+                "panic leaves continuous generation latched off");
+        production_processor->deactivate();
         std::cout << "neurogenic.granular-tests.v1 passed grains="
                   << Kernel::maximum_grains << '\n';
     } catch (const std::exception &exception) {
