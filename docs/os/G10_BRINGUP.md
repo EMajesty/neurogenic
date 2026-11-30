@@ -1,6 +1,12 @@
 # G10 bring-up checklist
 
-All results are **NOT RUN** until recorded from the arriving hardware.
+Owner-reported inventory as of OS-002A: AMD Ryzen 5 3500U (four cores/eight
+threads), 12 GiB visible RAM, Radeon Vega/amdgpu, NixOS 26.05, HDMI 1920x1200
+display powered through USB-C, CXDIS USB `0416:c168` touchscreen, and Conexant
+CX11880 analog ALSA playback/capture. DRM, seatd, required supplementary groups
+and libinput touch events are available. Application frontend, audio stream,
+performance and clean-shutdown acceptance remain **NOT RUN** until the owner
+records successful results.
 
 ## Inventory
 
@@ -25,6 +31,8 @@ All results are **NOT RUN** until recorded from the arriving hardware.
 4. Test `SLINT_BACKEND=linuxkms-software` first at the native advertised mode,
    including 1920x1200 when present. Then test `linuxkms-femtovg` and record the
    GPU/DRM/EGL driver and failure diagnostics.
+   Run with both `DISPLAY` and `WAYLAND_DISPLAY` unset; dummy desktop variables
+   are neither required nor acceptable evidence of LinuxKMS operation.
 5. Validate 1920x1200 and 1024x600 layout, physical orientation, refresh,
    touchscreen association, edges/corners, multi-touch behavior and any
    required libinput calibration. Never guess connector or input names.

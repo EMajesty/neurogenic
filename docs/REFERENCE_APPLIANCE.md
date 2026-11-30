@@ -131,6 +131,7 @@ software hardening measure, not physical MIDI validation.
 |---|---|---|
 | No audio hardware | Explicit headless/maintenance uses Null; normal exact selection degrades with an issue | Connect/configure an exact device |
 | No ALSA sequencer or permission | MIDI backend reports compiled-but-unavailable; audio/UI may continue | Restore `/dev/snd/seq` access, then reconnect |
+| No usable default ALSA PCM | Startup identifies the missing default instead of silently using Null | Configure the ALSA default, select a discovered output explicitly, or intentionally use `--headless` |
 | No MIDI endpoints | Empty available list; configured names remain unavailable | Connect the same endpoint; no substitution |
 | No udev monitor | No dependency on the optional monitor | None; udev metadata is intentionally absent |
 | Missing dedicated controller | Session remains reconnecting for the exact path | Reconnect or enter maintenance |

@@ -109,9 +109,13 @@ headless and SDL packages remain separate. `neurogenic-kms` explicitly selects
 `linuxkms-software` unless another KMS renderer is requested. The OS workstream
 documents minimal NixOS, Buildroot/Yocto feasibility, immutable storage,
 comparative measurement and G10 bring-up. The owner reports that the G10 mini
-PC is available and the reference display is pending; use
-`docs/os/OS_002_BRINGUP_CHECKLIST.md`. Builds are software evidence only;
-all physical DRM, touch, audio and latency results remain **NOT RUN**.
+PC, 1920x1200 display and CXDIS touchscreen are available. Initial inventory
+confirms Ryzen 5 3500U, 12 GiB RAM, Radeon Vega/amdgpu, NixOS 26.05, DRM,
+seatd and libinput touch events. OS-002A corrects the application preflight so
+compiled LinuxKMS backends no longer require desktop display variables, while
+desktop and unsupported-backend diagnostics remain explicit. Use
+`docs/os/OS_002_BRINGUP_CHECKLIST.md`. Successful application rendering,
+physical audio and latency acceptance remain **NOT RUN**.
 
 ## Task 097D production acceptance closure
 

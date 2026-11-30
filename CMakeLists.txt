@@ -186,6 +186,14 @@ if(NEUROGENIC_ENABLE_SLINT)
   endif()
   target_compile_options(neurogenic_slint_frontend PRIVATE
     -Wall -Wextra -Wpedantic)
+  if(NEUROGENIC_ENABLE_SLINT_LINUXKMS)
+    target_compile_definitions(neurogenic_slint_frontend PRIVATE
+      NEUROGENIC_SLINT_LINUXKMS)
+    if(NEUROGENIC_ENABLE_SLINT_LINUXKMS_GPU)
+      target_compile_definitions(neurogenic_slint_frontend PRIVATE
+        NEUROGENIC_SLINT_LINUXKMS_GPU)
+    endif()
+  endif()
   slint_target_sources(neurogenic_slint_frontend ui/slint/performance.slint
     EDITION 1.19)
   add_executable(neurogenic_slint apps/neurogenic_slint.cpp)
@@ -530,6 +538,16 @@ if(NEUROGENIC_BUILD_TESTS)
       neurogenic_slint_rendered_minimum PROPERTIES
       PASS_REGULAR_EXPRESSION "neurogenic.slint-rendered-tests.v1 passed"
       TIMEOUT 30 ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY=")
+    add_executable(neurogenic_slint_frontend_preflight_tests
+      tests/slint_frontend_preflight_tests.cpp)
+    target_link_libraries(neurogenic_slint_frontend_preflight_tests PRIVATE
+      neurogenic_slint_frontend)
+    add_test(NAME neurogenic_slint_frontend_preflight
+      COMMAND neurogenic_slint_frontend_preflight_tests)
+    set_tests_properties(neurogenic_slint_frontend_preflight PROPERTIES
+      PASS_REGULAR_EXPRESSION
+        "neurogenic.slint-frontend-preflight-tests.v1 passed"
+      TIMEOUT 10 ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY=")
   endif()
   add_executable(neurogenic_slint_benchmark tests/slint_benchmark.cpp)
   target_link_libraries(neurogenic_slint_benchmark PRIVATE

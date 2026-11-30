@@ -831,12 +831,21 @@ int run_slint_frontend(ApplicationService &application,
 #if defined(__linux__)
     const auto wayland = std::getenv("WAYLAND_DISPLAY");
     const auto display = std::getenv("DISPLAY");
-    if (!options.interaction_test &&
-        (wayland == nullptr || *wayland == '\0') &&
-        (display == nullptr || *display == '\0')) {
-        error = "Slint requires an available Wayland or X11 display";
+    const auto selected = std::getenv("SLINT_BACKEND");
+    SlintBackendCapabilities capabilities;
+#if defined(NEUROGENIC_SLINT_LINUXKMS)
+    capabilities.linuxkms_software = true;
+#if defined(NEUROGENIC_SLINT_LINUXKMS_GPU)
+    capabilities.linuxkms_femtovg = true;
+#endif
+#else
+    capabilities.desktop = true;
+#endif
+    if (!slint_frontend_preflight(
+            selected ? std::string_view(selected) : std::string_view{},
+            wayland && *wayland, display && *display,
+            options.interaction_test, capabilities, error))
         return 1;
-    }
 #endif
     try {
         SlintFrontendAdapter adapter(application, options.setup);

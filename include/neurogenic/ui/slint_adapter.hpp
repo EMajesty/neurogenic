@@ -828,6 +828,19 @@ struct SlintOptions {
     std::string screenshot_path;
 };
 
+struct SlintBackendCapabilities {
+    bool desktop{};
+    bool linuxkms_software{};
+    bool linuxkms_femtovg{};
+};
+
+// Production frontend preflight. Kept independently testable so backend
+// selection is validated before Slint attempts platform initialization.
+[[nodiscard]] bool slint_frontend_preflight(
+    std::string_view selected_backend, bool has_wayland_display,
+    bool has_x11_display, bool interaction_test,
+    SlintBackendCapabilities capabilities, std::string &error);
+
 [[nodiscard]] bool slint_available() noexcept;
 int run_slint_frontend(ApplicationService &, const SlintOptions &,
                        std::string &error);

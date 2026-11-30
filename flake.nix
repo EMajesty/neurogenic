@@ -123,7 +123,7 @@
               echo "Slint unexpectedly started without a display" >&2
               exit 1
             fi
-            grep -q 'Slint requires an available Wayland or X11 display' \
+            grep -q 'Slint desktop backend requires an available Wayland or X11 display' \
               missing-display.log
           fi
         '';

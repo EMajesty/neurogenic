@@ -24,6 +24,12 @@ SLINT_BACKEND=linuxkms-software ./result/bin/neurogenic-kms
 SLINT_BACKEND=linuxkms-femtovg ./result/bin/neurogenic-kms
 ```
 
+LinuxKMS initialization does not require `DISPLAY` or `WAYLAND_DISPLAY`.
+The application preflight admits only LinuxKMS renderers compiled into the
+binary and rejects a LinuxKMS selection in a desktop-only package. It does not
+silently fall back to winit. Conversely, desktop builds retain an explicit
+missing-X11/Wayland diagnostic.
+
 The wrapper defaults to `linuxkms-software`. The existing `.#production`,
 `.#headless` and `.#sdl` packages are unchanged.
 

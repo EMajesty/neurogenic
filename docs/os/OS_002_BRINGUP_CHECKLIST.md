@@ -1,8 +1,12 @@
 # OS-002 G10 bring-up checklist
 
-Status: the owner reports that the G10 reference mini PC is available; the
-reference display is expected separately. No physical acceptance has been run.
-Do not infer specifications or alter firmware, BIOS or disks from this list.
+Status: initial owner inspection is in progress. The reported reference system
+has an AMD Ryzen 5 3500U (four cores/eight threads), 12 GiB visible RAM, Radeon
+Vega/amdgpu, NixOS 26.05, a USB-C-powered 1920x1200 HDMI display, CXDIS
+touchscreen (USB `0416:c168`) and Conexant CX11880 analog ALSA playback/capture.
+DRM, seatd, supplementary groups and libinput touch events were verified. These
+facts do not establish successful NEUROGENIC frontend, audio or performance
+acceptance. Do not alter firmware, BIOS or disks from this list.
 
 - Record model/serial labels, supplied storage/RAM, power adapter markings and
   all connected display, touch, audio, MIDI and controller devices.
@@ -14,8 +18,9 @@ Do not infer specifications or alter firmware, BIOS or disks from this list.
 - When the display arrives, verify reported resolution and refresh rate.
 - Enumerate touch input, record event node identity, axes and coordinate mapping
   at both reference orientations/resolutions.
-- Run the installed direct-KMS frontend and record renderer, mode selection,
-  frame stability and clean exit behavior.
+- Run the installed direct-KMS frontend without `DISPLAY` or `WAYLAND_DISPLAY`
+  and record renderer, mode selection, frame stability and clean exit behavior.
+  Do not add dummy desktop variables. Record software and FemtoVG separately.
 - Enumerate ALSA playback/capture and MIDI endpoints; do not claim physical I/O
   until loopback or monitored evidence exists.
 - When available, enumerate the USB Reference Controller and run protocol 1.3/

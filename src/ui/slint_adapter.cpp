@@ -20,6 +20,54 @@
 #include <thread>
 
 namespace neurogenic {
+
+bool slint_frontend_preflight(std::string_view selected_backend,
+                              bool has_wayland_display,
+                              bool has_x11_display, bool interaction_test,
+                              SlintBackendCapabilities capabilities,
+                              std::string &error) {
+    if (interaction_test) {
+        error.clear();
+        return true;
+    }
+    const auto unsupported = [&](std::string_view backend) {
+        error = "Slint backend '" + std::string(backend) +
+                "' is not supported by this build";
+        return false;
+    };
+    if (selected_backend == "linuxkms-software") {
+        if (!capabilities.linuxkms_software)
+            return unsupported(selected_backend);
+        error.clear();
+        return true;
+    }
+    if (selected_backend == "linuxkms-femtovg") {
+        if (!capabilities.linuxkms_femtovg)
+            return unsupported(selected_backend);
+        error.clear();
+        return true;
+    }
+    if (!selected_backend.empty() && selected_backend != "winit" &&
+        selected_backend != "winit-software" &&
+        selected_backend != "winit-femtovg")
+        return unsupported(selected_backend);
+    if (!selected_backend.empty() && !capabilities.desktop)
+        return unsupported(selected_backend);
+    if (selected_backend.empty() && !capabilities.desktop) {
+        if (capabilities.linuxkms_software || capabilities.linuxkms_femtovg) {
+            error.clear();
+            return true;
+        }
+        return unsupported("default");
+    }
+    if (!has_wayland_display && !has_x11_display) {
+        error = "Slint desktop backend requires an available Wayland or X11 display; "
+                "select LinuxKMS only with a LinuxKMS-enabled build";
+        return false;
+    }
+    error.clear();
+    return true;
+}
 namespace {
 void hash_combine(std::uint64_t &seed, std::uint64_t value) noexcept {
     seed ^= value + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
