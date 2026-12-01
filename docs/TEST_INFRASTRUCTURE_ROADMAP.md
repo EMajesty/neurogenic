@@ -18,8 +18,11 @@ process-level appliance fixtures are the starting point.
   MIDI, sequencing, sample import, source-owned disconnect retirement and
   transactional granular asset binding; richer
   recording, automation, effect and frontend workflows remain explicit gaps.
-- **TEST-004 — PCM evidence.** Frame-exact assertions, tolerance-qualified
-  reference audio, onset/event diagnostics and compact failure artifacts.
+- **TEST-004 — PCM evidence (implemented foundation).** Bounded time-domain,
+  FFT, stereo, onset and PCM-difference analysis; capture provenance;
+  declarative assertions; reviewed versioned reference descriptions; and a
+  short production sampler/synth regression group. Comprehensive effect,
+  sequencer and granular reference matrices remain explicit follow-up work.
 - **TEST-005 — rendered Slint interaction.** Real generated callbacks,
   software-rendered 1920×1200 and 1024×600 layouts, and reviewed screenshot
   regression artifacts.
@@ -37,8 +40,8 @@ CI; longer fuzz/endurance suites run separately; physical acceptance runs only
 on owner hardware. TEST-001 through TEST-004 are the recommended foundation
 before Task 104A3 expands the granular instrument.
 
-TEST-001 through TEST-003 are documented in `TEST_HARNESS.md`,
+TEST-001 through TEST-004 are documented in `TEST_HARNESS.md`,
 `TEST_VIRTUAL_PERIPHERALS.md` and `TEST_WORKFLOW_FORMAT.md`. Their remaining
 former generic device-asset slot blocker is closed for identity-owned sample
-requirements. A custom asset browser remains UI follow-up; the harness is ready
-for TEST-004 PCM evidence and later drivers.
+requirements. A custom asset browser remains UI follow-up. TEST-004 evidence
+and limitations are defined in `TEST_AUDIO_ANALYSIS.md`.

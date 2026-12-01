@@ -700,6 +700,7 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=6"
     TIMEOUT 30)
   add_library(neurogenic_test_support STATIC
+    tests/support/audio_analysis.cpp
     tests/support/declarative_workflow.cpp
     tests/support/scenario_harness.cpp
     tests/support/virtual_peripherals.cpp)
@@ -762,6 +763,11 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION
       "neurogenic.declarative-workflow-tests.v1 passed=24"
     TIMEOUT 20)
+  add_executable(neurogenic_audio_analysis_tests tests/audio_analysis_tests.cpp)
+  target_link_libraries(neurogenic_audio_analysis_tests PRIVATE neurogenic_test_support)
+  add_test(NAME neurogenic_audio_analysis_tests COMMAND neurogenic_audio_analysis_tests)
+  set_tests_properties(neurogenic_audio_analysis_tests PROPERTIES
+    PASS_REGULAR_EXPRESSION "neurogenic.audio-analysis-tests.v1 passed=13" TIMEOUT 20)
   add_test(NAME neurogenic_workflows_declarative_commit
     COMMAND neurogenic-scenario-runner --workflow-directory
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios --group declarative-commit
@@ -770,6 +776,13 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION
       "neurogenic.workflow.summary.v1 passed="
     TIMEOUT 30)
+  add_test(NAME neurogenic_workflows_audio_regression
+    COMMAND neurogenic-scenario-runner --workflow-directory
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios --group audio-regression
+      --output ${CMAKE_CURRENT_BINARY_DIR}/audio-regression-artifacts)
+  set_tests_properties(neurogenic_workflows_audio_regression PROPERTIES
+    PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=2 selected=2"
+    TIMEOUT 30 LABELS "audio-regression")
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)
   target_link_libraries(neurogenic_integration_validation PRIVATE

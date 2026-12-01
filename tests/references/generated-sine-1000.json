@@ -1,0 +1,13 @@
+{
+  "schema":"neurogenic.audio-reference.v1",
+  "workflow":"unit.audio-analysis",
+  "capture":"generated-sine-1000",
+  "source":{"kind":"generated-sine","frequency_hz":1000.0,"amplitude":0.5,"frames":4800},
+  "sample_rate":48000,
+  "channels":2,
+  "seed":0,
+  "callback_partitions":[64],
+  "device_versions":[],
+  "comparison":{"method":"metrics","absolute_tolerance":0.001,"expect":{"peak":0.5,"rms":0.3535533905932738,"dominant_frequency_hz":1000.0}},
+  "provenance":"Analytically generated TEST-004 fixture; no third-party audio"
+}

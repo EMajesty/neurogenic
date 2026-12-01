@@ -1,4 +1,5 @@
 #include "declarative_workflow.hpp"
+#include "audio_analysis.hpp"
 #include "virtual_peripherals.hpp"
 #include "neurogenic/application/controller_v2_protocol.hpp"
 #include <algorithm>
@@ -446,8 +447,8 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             {"midi.clock", {"endpoint"}}, {"midi.start", {"endpoint"}},
             {"midi.continue", {"endpoint"}}, {"midi.stop", {"endpoint"}},
             {"assert.state", {"field", "equals", "tolerance", "minimum", "maximum", "instance_id", "slot_index"}},
-            {"assert.audio", {"capture", "predicate", "equals", "threshold", "minimum", "maximum"}},
-            {"assert.audio_equal", {"left", "right", "tolerance"}},
+            {"assert.audio", {"capture", "predicate", "equals", "threshold", "release_threshold", "minimum", "maximum", "tolerance", "start_frame", "frame_count", "minimum_separation", "fft_size", "channel", "minimum_hz", "maximum_hz"}},
+            {"assert.audio_equal", {"left", "right", "tolerance", "relative_tolerance"}},
             {"assert.midi_output", {"endpoint", "minimum"}},
             {"unsupported", {"capability"}}
         };
@@ -519,7 +520,7 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             if (field == "device_asset" && (!require_argument("instance_id") || !require_argument("slot_index"))) return false;
         }
         if (parsed.operation == "assert.audio") {
-            static const std::set<std::string> supported{"finite", "silence", "non_silence", "frame_count", "rms_range"};
+            static const std::set<std::string> supported{"finite", "silence", "non_silence", "frame_count", "rms_range", "peak_range", "mean_range", "energy_range", "onset_frame", "onset_count", "last_non_silent", "dominant_frequency", "band_energy", "stereo_correlation", "maximum_discontinuity", "clipped_count"};
             if (!require_argument("predicate") || !supported.contains(string_arg(parsed, "predicate"))) {
                 diagnostic.path = base + ".predicate"; diagnostic.reason = "unsupported audio assertion predicate"; return false;
             }
@@ -527,15 +528,25 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             if (predicate == "frame_count" && (!require_argument("equals") || integer_arg(parsed, "equals", -1) < 0)) {
                 diagnostic.path = base + ".equals"; diagnostic.reason = "frame-count assertion requires a non-negative integer"; return false;
             }
-            if (predicate == "rms_range" && (!require_argument("minimum") || !require_argument("maximum") ||
+            const bool range = predicate == "rms_range" || predicate == "peak_range" || predicate == "mean_range" || predicate == "energy_range" || predicate == "dominant_frequency" || predicate == "band_energy" || predicate == "stereo_correlation" || predicate == "maximum_discontinuity";
+            if (range && (!require_argument("minimum") || !require_argument("maximum") ||
                 !std::isfinite(numeric_arg(parsed, "minimum", -1)) || !std::isfinite(numeric_arg(parsed, "maximum", -1)) ||
-                numeric_arg(parsed, "minimum", -1) < 0 || numeric_arg(parsed, "maximum", -1) < numeric_arg(parsed, "minimum", -1))) {
-                diagnostic.path = base; diagnostic.reason = "RMS range assertion is invalid"; return false;
+                numeric_arg(parsed, "maximum", -1) < numeric_arg(parsed, "minimum", -1))) {
+                diagnostic.path = base; diagnostic.reason = "audio range assertion is invalid"; return false;
             }
+            if ((predicate == "onset_frame" || predicate == "onset_count" || predicate == "last_non_silent" || predicate == "clipped_count") &&
+                (!require_argument("equals") || integer_arg(parsed, "equals", -1) < 0)) { diagnostic.path = base + ".equals"; diagnostic.reason = "audio count/frame assertion requires a non-negative integer"; return false; }
+            for (const auto name : {"threshold", "release_threshold", "tolerance", "minimum_hz", "maximum_hz"})
+                if (parsed.arguments.contains(name) && (!std::isfinite(numeric_arg(parsed, name)) || numeric_arg(parsed, name) < 0)) { diagnostic.path = base + "." + name; diagnostic.reason = "audio assertion value must be finite and non-negative"; return false; }
+            if (parsed.arguments.contains("start_frame") && integer_arg(parsed, "start_frame", -1) < 0) { diagnostic.path = base + ".start_frame"; diagnostic.reason = "analysis window start must be non-negative"; return false; }
+            if (parsed.arguments.contains("frame_count") && integer_arg(parsed, "frame_count", -1) <= 0) { diagnostic.path = base + ".frame_count"; diagnostic.reason = "analysis window must contain frames"; return false; }
+            if ((predicate == "dominant_frequency" || predicate == "band_energy") && (!require_argument("fft_size") || integer_arg(parsed, "fft_size", -1) < 2)) { diagnostic.path = base + ".fft_size"; diagnostic.reason = "spectral assertion requires an FFT size"; return false; }
+            if (predicate == "band_energy" && (!require_argument("minimum_hz") || !require_argument("maximum_hz"))) return false;
         }
         if (parsed.operation == "assert.audio_equal" &&
             (!require_argument("left") || !require_argument("right") ||
-             !std::isfinite(numeric_arg(parsed, "tolerance", 0)) || numeric_arg(parsed, "tolerance", 0) < 0)) {
+             !std::isfinite(numeric_arg(parsed, "tolerance", 0)) || numeric_arg(parsed, "tolerance", 0) < 0 ||
+             !std::isfinite(numeric_arg(parsed, "relative_tolerance", 0)) || numeric_arg(parsed, "relative_tolerance", 0) < 0)) {
             diagnostic.path = base; diagnostic.reason = "audio equality requires captures and a finite non-negative tolerance"; return false;
         }
         if (parsed.operation.starts_with("controller.") && parsed.arguments.contains("control") &&
@@ -725,7 +736,12 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
             else if (step.operation == "audio.advance_ticks") (void)current->advance_ticks(MusicalTick(integer_arg(step, "ticks")));
             else if (step.operation == "audio.advance_beats") (void)current->advance_beats(numeric_arg(step, "beats"));
             else if (step.operation == "audio.advance_bars") (void)current->advance_bars(numeric_arg(step, "bars"));
-            else if (step.operation == "audio.capture") captures[string_arg(step, "name")] = current->advance_frames(std::uint64_t(integer_arg(step, "frames")));
+            else if (step.operation == "audio.capture") {
+                auto capture = current->advance_frames(std::uint64_t(integer_arg(step, "frames")));
+                capture.workflow_step = step.id;
+                capture.musical_position = current->application().snapshot().transport_tick;
+                captures[string_arg(step, "name")] = std::move(capture);
+            }
             else if (step.operation == "asset.generate") {
                 std::filesystem::path path;
                 accepted = current->generate_sample(string_arg(step, "name"),
@@ -824,17 +840,36 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
             } else if (step.operation == "assert.audio") {
                 ++result.assertions; const auto found = captures.find(string_arg(step, "capture")); if (found == captures.end()) throw std::runtime_error("unknown PCM capture");
                 const auto predicate = string_arg(step, "predicate");
+                const audio::Window window{std::size_t(integer_arg(step, "start_frame", 0)), std::size_t(integer_arg(step, "frame_count", 0))};
+                const auto measured = audio::metrics(found->second, window, numeric_arg(step, "threshold", 1e-6));
                 if (predicate == "finite") accepted = found->second.finite();
-                else if (predicate == "silence") accepted = found->second.finite() && found->second.peak() <= numeric_arg(step, "threshold", 1e-7);
-                else if (predicate == "non_silence") accepted = found->second.finite() && found->second.rms() >= numeric_arg(step, "minimum", 1e-6);
+                else if (predicate == "silence") accepted = found->second.finite() && measured.peak <= numeric_arg(step, "threshold", 1e-7);
+                else if (predicate == "non_silence") accepted = found->second.finite() && measured.rms >= numeric_arg(step, "minimum", 1e-6);
                 else if (predicate == "frame_count") accepted = found->second.frames() == std::size_t(integer_arg(step, "equals"));
-                else if (predicate == "rms_range") accepted = found->second.finite() && found->second.rms() >= numeric_arg(step, "minimum") && found->second.rms() <= numeric_arg(step, "maximum");
+                else if (predicate == "rms_range") accepted = measured.rms >= numeric_arg(step, "minimum") && measured.rms <= numeric_arg(step, "maximum");
+                else if (predicate == "peak_range") accepted = measured.peak >= numeric_arg(step, "minimum") && measured.peak <= numeric_arg(step, "maximum");
+                else if (predicate == "mean_range") accepted = measured.mean >= numeric_arg(step, "minimum") && measured.mean <= numeric_arg(step, "maximum");
+                else if (predicate == "energy_range") accepted = measured.energy >= numeric_arg(step, "minimum") && measured.energy <= numeric_arg(step, "maximum");
+                else if (predicate == "maximum_discontinuity") accepted = measured.maximum_discontinuity >= numeric_arg(step, "minimum") && measured.maximum_discontinuity <= numeric_arg(step, "maximum");
+                else if (predicate == "last_non_silent") accepted = measured.last_non_silent && *measured.last_non_silent == std::size_t(integer_arg(step, "equals"));
+                else if (predicate == "clipped_count") accepted = measured.clipped == std::size_t(integer_arg(step, "equals"));
+                else if (predicate == "onset_frame" || predicate == "onset_count") { const auto detected = audio::onsets(found->second, {.threshold=numeric_arg(step, "threshold", 1e-4), .release_threshold=numeric_arg(step, "release_threshold", 5e-5), .minimum_separation=std::size_t(integer_arg(step, "minimum_separation", 1))}, window);
+                    if (predicate == "onset_count") accepted = detected.size() == std::size_t(integer_arg(step, "equals"));
+                    else accepted = !detected.empty() && std::abs(std::int64_t(detected.front()) - integer_arg(step, "equals")) <= integer_arg(step, "tolerance", 0); }
+                else if (predicate == "dominant_frequency" || predicate == "band_energy") { const auto spectral = audio::spectrum(found->second, std::size_t(integer_arg(step, "fft_size")), std::uint16_t(integer_arg(step, "channel", 0)), window);
+                    const auto value = predicate == "dominant_frequency" ? spectral.dominant_frequency : spectral.band_energy(numeric_arg(step, "minimum_hz"), numeric_arg(step, "maximum_hz"));
+                    accepted = value >= numeric_arg(step, "minimum") && value <= numeric_arg(step, "maximum"); }
+                else if (predicate == "stereo_correlation") { const auto value = audio::stereo(found->second, window).correlation; accepted = value >= numeric_arg(step, "minimum") && value <= numeric_arg(step, "maximum"); }
                 else throw std::runtime_error("unsupported audio predicate: " + predicate);
+                observed = "peak=" + std::to_string(measured.peak) + " rms=" + std::to_string(measured.rms) + " mean=" + std::to_string(measured.mean);
+                if (found->second.channels() == 2)
+                    observed += " correlation=" + std::to_string(audio::stereo(found->second, window).correlation);
             } else if (step.operation == "assert.audio_equal") {
                 ++result.assertions; const auto left = captures.find(string_arg(step, "left"));
                 const auto right = captures.find(string_arg(step, "right"));
                 if (left == captures.end() || right == captures.end()) throw std::runtime_error("unknown PCM comparison capture");
-                accepted = left->second.equals(right->second, float(numeric_arg(step, "tolerance", 0)));
+                const auto comparison = audio::compare(left->second, right->second, numeric_arg(step, "tolerance", 0), numeric_arg(step, "relative_tolerance", 0));
+                accepted = comparison.equal; observed = comparison.diagnostic + " max_error=" + std::to_string(comparison.maximum_error) + " rms_error=" + std::to_string(comparison.rms_error);
             } else if (step.operation == "assert.midi_output") {
                 ++result.assertions; const auto packets = endpoint(step).drain_output(); accepted = packets.size() >= std::size_t(integer_arg(step, "minimum", 1));
             } else if (step.operation == "unsupported") {

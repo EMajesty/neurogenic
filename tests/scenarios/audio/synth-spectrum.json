@@ -1,0 +1,23 @@
+{
+  "schema":"neurogenic.workflow.v1",
+  "id":"audio.synth-spectrum",
+  "name":"Subtractive synth spectral and retirement evidence",
+  "group":"audio-regression",
+  "peripherals":{"midi":[{"id":"keys","port":2}]},
+  "steps":[
+    {"id":"new","op":"application.command","action":"project.new.v1","name":"Audio synth"},
+    {"id":"track","op":"application.command","action":"track.create.v1","track_id":2,"name":"Synth","length":3840,"instrument_id":"synth.subtractive.v1","instance_id":2},
+    {"id":"sync","op":"audio.advance_frames","frames":128},
+    {"id":"select","op":"application.command","action":"track.select.v1","track_id":2},
+    {"id":"connect","op":"midi.connect","endpoint":"keys"},
+    {"id":"on","op":"midi.note_on","endpoint":"keys","channel":0,"note":69,"velocity":120},
+    {"id":"settle","op":"audio.advance_frames","frames":2048},
+    {"id":"capture","op":"audio.capture","name":"note","frames":8192},
+    {"id":"frequency","op":"assert.audio","capture":"note","predicate":"dominant_frequency","fft_size":4096,"minimum":200.0,"maximum":2000.0},
+    {"id":"finite","op":"assert.audio","capture":"note","predicate":"finite"},
+    {"id":"off","op":"midi.note_off","endpoint":"keys","channel":0,"note":69,"velocity":0},
+    {"id":"release","op":"audio.advance_frames","frames":48000},
+    {"id":"retired","op":"audio.capture","name":"retired","frames":512},
+    {"id":"silent","op":"assert.audio","capture":"retired","predicate":"silence","threshold":0.000001}
+  ]
+}

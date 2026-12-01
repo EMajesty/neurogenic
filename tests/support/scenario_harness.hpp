@@ -20,6 +20,12 @@ namespace neurogenic::testing {
 
 struct PcmCapture {
     std::vector<float> left, right;
+    std::uint32_t sample_rate{48'000};
+    std::uint64_t absolute_frame_origin{};
+    std::uint64_t relative_frame_origin{};
+    std::string workflow_step;
+    std::optional<MusicalTick> musical_position;
+    bool synchronization_advance{};
     [[nodiscard]] std::uint16_t channels() const noexcept;
     [[nodiscard]] std::size_t frames() const noexcept;
     [[nodiscard]] bool finite() const noexcept;

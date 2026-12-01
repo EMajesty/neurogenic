@@ -1,0 +1,24 @@
+{
+  "schema":"neurogenic.workflow.v1",
+  "id":"audio.sample-analysis",
+  "name":"Sampler PCM analysis",
+  "group":"audio-regression",
+  "steps":[
+    {"id":"new","op":"application.command","action":"project.new.v1","name":"Audio sampler"},
+    {"id":"generate","op":"asset.generate","name":"tone","frames":48000,"channels":2,"frequency":440.0},
+    {"id":"import","op":"asset.import","asset":"tone","slot":0},
+    {"id":"track","op":"application.command","action":"track.create.v1","track_id":1,"name":"Sampler","length":3840,"instrument_id":"sample.main","instance_id":1},
+    {"id":"sync","op":"audio.advance_frames","frames":128},
+    {"id":"select","op":"application.command","action":"track.select.v1","track_id":1},
+    {"id":"on","op":"application.command","action":"instrument.note-on.v1","note":60,"velocity":1.0,"instance_id":1},
+    {"id":"capture","op":"audio.capture","name":"tone","frames":8192},
+    {"id":"finite","op":"assert.audio","capture":"tone","predicate":"finite"},
+    {"id":"audible","op":"assert.audio","capture":"tone","predicate":"rms_range","minimum":0.00001,"maximum":1.0},
+    {"id":"unclipped","op":"assert.audio","capture":"tone","predicate":"clipped_count","equals":0},
+    {"id":"stereo","op":"assert.audio","capture":"tone","predicate":"stereo_correlation","minimum":0.999,"maximum":1.001},
+    {"id":"off","op":"application.command","action":"instrument.note-off.v1","note":60,"instance_id":1},
+    {"id":"retire","op":"audio.advance_frames","frames":48000},
+    {"id":"tail","op":"audio.capture","name":"tail","frames":512},
+    {"id":"silent","op":"assert.audio","capture":"tail","predicate":"silence","threshold":0.000001}
+  ]
+}

@@ -7,6 +7,11 @@ see `TEST_HARNESS.md`. TEST-003A adds source/endpoint-owned live notes,
 disconnect retirement, transactional identity-owned device asset assignment,
 and audible dual-cloud granular save/reopen coverage.
 
+TEST-004 adds test-only bounded capture provenance, time/stereo/FFT/onset
+analysis, diagnostic PCM comparison, declarative audio assertions, an
+analytical reference schema, and short production sampler/synth workflows.
+Full effect, sequencer, and granular reference matrices remain open.
+
 TEST-002 adds test-only production-protocol Reference Controller V2
 personalities, bounded byte-stream fault injection, real LED feedback
 observation and virtual MIDI endpoints at the platform message boundary.

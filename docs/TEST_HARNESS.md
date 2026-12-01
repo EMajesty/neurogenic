@@ -130,6 +130,7 @@ TEST-002 adds Reference Controller V2/MIDI transports using the locked layout:
 eight page buttons above, F1–F8 below, P1–P8 at right in two columns/four rows,
 DATA/navigation at left, editing lower-left, transport lower-right and two rows
 of eight pads. TEST-003 parses YAML/JSON into these same scenario steps.
-TEST-004 extends `PcmCapture`; TEST-005 adds rendered Slint drivers; TEST-006
+TEST-004 extends `PcmCapture` with rate/frame provenance and bounded analysis;
+see `TEST_AUDIO_ANALYSIS.md`. TEST-005 adds rendered Slint drivers; TEST-006
 adds seeded generation/minimization; TEST-007 records/replays the same trace;
 TEST-008 adds owner-hardware adapters; TEST-009 adds endurance and recovery.

@@ -207,7 +207,9 @@ bool ApplicationFixture::command_accepted(
 PcmCapture ApplicationFixture::advance_frames(std::uint64_t remaining) {
     if (remaining > maximum_advance_frames)
         throw std::invalid_argument("single scenario advance exceeds ten minutes");
-    PcmCapture result; result.left.reserve(remaining); result.right.reserve(remaining);
+    PcmCapture result; result.sample_rate = configuration_.sample_rate;
+    result.absolute_frame_origin = audio_frame_;
+    result.left.reserve(remaining); result.right.reserve(remaining);
     while (remaining) {
         const auto requested = configuration_.callback_partitions[
             partition_index_++ % configuration_.callback_partitions.size()];

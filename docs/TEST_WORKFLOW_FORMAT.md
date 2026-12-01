@@ -117,6 +117,12 @@ record and replay it without creating another execution engine.
 
 ## Evidence boundary
 
+Named `audio.capture` steps retain actual engine PCM under the workflow memory
+budget. TEST-004 adds windowed metric, onset, FFT, stereo and PCM-comparison
+assertions described in `TEST_AUDIO_ANALYSIS.md`. Assertions carry explicit
+thresholds and tolerances; the declarative layer performs no implicit time
+alignment and does not replace subjective or physical audio acceptance.
+
 JSON MIDI operations exercise production message parsing and selected-track
 routing but not ALSA or physical DIN/USB transport. Controller operations
 exercise production framing, negotiation, inventory, session and action
