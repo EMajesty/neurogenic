@@ -313,7 +313,8 @@ bool ApplicationFixture::generate_sample(std::string_view name, std::size_t fram
     for (std::size_t frame = 0; frame < frames; ++frame)
         for (std::uint16_t channel = 0; channel < channels; ++channel)
             data[frame * channels + channel] = 0.4F * std::sin(
-                6.283185307F * frequency * frame / configuration_.sample_rate + channel * 0.3F);
+                6.283185307F * frequency * (channel == 0 ? 1.0F : 1.5F) *
+                    frame / configuration_.sample_rate);
     return write_sample(name, data, channels, path, error);
 }
 bool ApplicationFixture::import_sample(SampleSlotId slot,
