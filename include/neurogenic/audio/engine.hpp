@@ -225,7 +225,7 @@ class AudioEngine {
         std::uint16_t changed_mask) noexcept;
     [[nodiscard]] bool configure_note_playback(std::uint8_t note,
                                                SamplePlaybackSettings) noexcept;
-    void trigger_synth(
+    bool trigger_synth(
         std::uint8_t note, float velocity, bool note_on = true,
         InstrumentInstanceId instance = default_synth_instance_id,
         NoteIdentity owner = {}) noexcept;

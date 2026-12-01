@@ -768,6 +768,11 @@ if(NEUROGENIC_BUILD_TESTS)
   add_test(NAME neurogenic_audio_analysis_tests COMMAND neurogenic_audio_analysis_tests)
   set_tests_properties(neurogenic_audio_analysis_tests PROPERTIES
     PASS_REGULAR_EXPRESSION "neurogenic.audio-analysis-tests.v1 passed=13" TIMEOUT 20)
+  add_executable(neurogenic_input_ownership_pressure_tests tests/input_ownership_pressure_tests.cpp)
+  target_link_libraries(neurogenic_input_ownership_pressure_tests PRIVATE neurogenic_test_support)
+  add_test(NAME neurogenic_input_ownership_pressure_tests COMMAND neurogenic_input_ownership_pressure_tests)
+  set_tests_properties(neurogenic_input_ownership_pressure_tests PROPERTIES
+    PASS_REGULAR_EXPRESSION "neurogenic.input-ownership-pressure-tests.v1 admitted=" TIMEOUT 20)
   add_test(NAME neurogenic_workflows_declarative_commit
     COMMAND neurogenic-scenario-runner --workflow-directory
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios --group declarative-commit

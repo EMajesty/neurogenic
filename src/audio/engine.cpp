@@ -510,7 +510,7 @@ bool AudioEngine::configure_note_playback(
     return slice_map_commands_.push(
         {SliceMapCommand::Type::settings, note, target});
 }
-void AudioEngine::trigger_synth(std::uint8_t note, float velocity, bool note_on,
+bool AudioEngine::trigger_synth(std::uint8_t note, float velocity, bool note_on,
                                 InstrumentInstanceId instance,
                                 NoteIdentity owner) noexcept {
     const SynthTrigger trigger{note, velocity, note_on, instance, owner};
@@ -519,6 +519,7 @@ void AudioEngine::trigger_synth(std::uint8_t note, float velocity, bool note_on,
          (!note_on && synth_release_triggers_.push(trigger)));
     if (!queued)
         dropped_triggers_.fetch_add(1, std::memory_order_relaxed);
+    return queued;
 }
 bool AudioEngine::begin_note_repeat(const NoteRepeatTarget &target) noexcept {
     if (target.owner == 0 || target.generation == 0 || target.note > 127 ||

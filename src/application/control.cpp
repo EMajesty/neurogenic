@@ -10969,13 +10969,13 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                      generic->state.instance, owner,
                                      static_cast<float>(velocity),
                                      static_cast<std::uint8_t>(note)})
-                                : (engine_.trigger_synth(
+                                : engine_.trigger_synth(
                                        static_cast<std::uint8_t>(note),
                                        static_cast<float>(velocity), true,
                                        static_cast<InstrumentInstanceId>(instance),
-                                       owner), true);
+                                       owner);
                             if (!queued)
-                                error = "generic device event queue is full";
+                                error = "device note event queue is full";
                             else
                                 live_notes_[key] = {owner, track, is_generic};
                         }
@@ -10989,12 +10989,12 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                    DeviceInstanceId{key.instance},
                                    held->second.identity, 0.0F,
                                    static_cast<std::uint8_t>(note)})
-                            : (engine_.trigger_synth(
+                            : engine_.trigger_synth(
                                    static_cast<std::uint8_t>(note), 0.0F, false,
                                    static_cast<InstrumentInstanceId>(instance),
-                                   held->second.identity), true);
+                                   held->second.identity);
                         if (!queued)
-                            error = "generic device event queue is full";
+                            error = "device note event queue is full";
                         else
                             live_notes_.erase(held);
                     }
