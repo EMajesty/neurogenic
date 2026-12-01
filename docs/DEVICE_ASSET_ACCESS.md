@@ -25,5 +25,15 @@ path is the production proof of immutable replacement semantics.
 
 Missing, duplicate, empty, malformed, wrong-rate and over-capacity assets are
 rejected during preparation. Project files persist stable asset references, not
-PCM pointers or prepared views. Future granular and rolling-buffer devices may
-consume this contract, but Task 101F adds no granular processing.
+PCM pointers or prepared views.
+
+TEST-003A adds the production authoring boundary for sample-backed generic
+slots. `device.asset-assign.v1` addresses a stable device instance and stable
+descriptor requirement such as `cloud-a.sample`; `device.asset-clear.v1`
+retains the positional slot with a zero/unassigned identity so clearing A never
+shifts B. Project sample slot N is encoded as `DeviceAssetId(N+1)`, leaving zero
+for unassigned. Assignment validates the current immutable publication,
+prepares a coherent graph transaction, participates in unified history and
+dirty state, and survives save/reopen. Missing publications remain preserved
+and locally silent until recoverable; no PCM owner or filesystem path enters
+the callback.

@@ -2,6 +2,7 @@
 #include "virtual_peripherals.hpp"
 #include "neurogenic/application/controller_v2_protocol.hpp"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -20,7 +21,7 @@ namespace {
 struct Json;
 using Object = std::map<std::string, Json>;
 using Array = std::vector<Json>;
-struct Number { double value{}; bool integer_syntax{true}; };
+struct Number { double value{}; bool integer_syntax{true}; std::string lexeme; };
 struct Json {
     std::variant<std::nullptr_t, bool, Number, std::string, Array, Object> value;
     template <class T> const T *get() const { return std::get_if<T>(&value); }
@@ -72,7 +73,8 @@ class Reader {
     void utf8(std::string &out, unsigned code) {
         if (code <= 0x7f) out.push_back(char(code));
         else if (code <= 0x7ff) { out.push_back(char(0xc0 | code >> 6)); out.push_back(char(0x80 | code & 0x3f)); }
-        else { out.push_back(char(0xe0 | code >> 12)); out.push_back(char(0x80 | code >> 6 & 0x3f)); out.push_back(char(0x80 | code & 0x3f)); }
+        else if (code <= 0xffff) { out.push_back(char(0xe0 | code >> 12)); out.push_back(char(0x80 | code >> 6 & 0x3f)); out.push_back(char(0x80 | code & 0x3f)); }
+        else { out.push_back(char(0xf0 | code >> 18)); out.push_back(char(0x80 | code >> 12 & 0x3f)); out.push_back(char(0x80 | code >> 6 & 0x3f)); out.push_back(char(0x80 | code & 0x3f)); }
     }
     bool string(std::string &out, std::string &error) {
         if (text_[position_++] != '"') return fail(error, "expected string");
@@ -94,7 +96,19 @@ class Reader {
                 for (int digit = 0; digit < 4; ++digit) { unsigned part{};
                     if (!hex(text_[position_++], part)) return fail(error, "invalid unicode escape");
                     code = code * 16 + part; }
-                if (code >= 0xd800 && code <= 0xdfff) return fail(error, "surrogate escapes are unsupported");
+                if (code >= 0xd800 && code <= 0xdbff) {
+                    if (position_ + 6 > text_.size() || text_[position_] != '\\' ||
+                        text_[position_ + 1] != 'u')
+                        return fail(error, "high surrogate requires a low surrogate");
+                    position_ += 2;
+                    unsigned low{};
+                    for (int digit = 0; digit < 4; ++digit) { unsigned part{};
+                        if (!hex(text_[position_++], part)) return fail(error, "invalid low surrogate");
+                        low = low * 16 + part; }
+                    if (low < 0xdc00 || low > 0xdfff) return fail(error, "invalid low surrogate");
+                    code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                } else if (code >= 0xdc00 && code <= 0xdfff)
+                    return fail(error, "unpaired low surrogate");
                 utf8(out, code); break;
             }
             default: return fail(error, "unknown escape");
@@ -116,7 +130,8 @@ class Reader {
             if (position_ < text_.size() && (text_[position_] == '+' || text_[position_] == '-')) ++position_;
             const auto digits = position_; while (position_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[position_]))) ++position_;
             if (digits == position_) return fail(error, "invalid exponent"); }
-        try { out.value = std::stod(text_.substr(start, position_ - start)); }
+        out.lexeme = text_.substr(start, position_ - start);
+        try { out.value = std::stod(out.lexeme); }
         catch (...) { return fail(error, "invalid number"); }
         return std::isfinite(out.value) || fail(error, "non-finite number");
     }
@@ -169,18 +184,30 @@ bool string_value(const Json *json, std::string &out, WorkflowDiagnostic &diagno
 bool unsigned_value(const Json *json, std::uint64_t &out, WorkflowDiagnostic &diagnostic,
                     std::string path, bool allow_zero = true) {
     const auto number = json ? json->get<Number>() : nullptr;
-    if (!number || !number->integer_syntax || !std::isfinite(number->value) || number->value < 0 ||
-        number->value > double(std::numeric_limits<std::uint64_t>::max()) || (!allow_zero && number->value == 0)) {
+    if (!number || !number->integer_syntax || number->lexeme.starts_with('-')) {
+        diagnostic.path = std::move(path); diagnostic.reason = "expected bounded non-negative integer"; return false;
+    }
+    std::uint64_t parsed{};
+    const auto parsed_result = std::from_chars(number->lexeme.data(),
+        number->lexeme.data() + number->lexeme.size(), parsed);
+    if (parsed_result.ec != std::errc{} ||
+        parsed_result.ptr != number->lexeme.data() + number->lexeme.size() || (!allow_zero && parsed == 0)) {
         diagnostic.path = std::move(path); diagnostic.reason = "expected bounded non-negative integer"; return false; }
-    out = static_cast<std::uint64_t>(number->value); return true;
+    out = parsed; return true;
 }
 std::optional<ApplicationValue> application_value(const Json &json,
                                                    std::string_view) {
     if (const auto value = json.get<bool>()) return *value;
     if (const auto value = json.get<std::string>()) return *value;
     if (const auto value = json.get<Number>()) {
-        if (value->integer_syntax && value->value >= double(std::numeric_limits<std::int64_t>::min()) &&
-            value->value <= double(std::numeric_limits<std::int64_t>::max())) return std::int64_t(value->value);
+        if (value->integer_syntax) {
+            std::int64_t parsed{};
+            const auto result = std::from_chars(value->lexeme.data(),
+                value->lexeme.data() + value->lexeme.size(), parsed);
+            if (result.ec != std::errc{} || result.ptr != value->lexeme.data() + value->lexeme.size())
+                return {};
+            return parsed;
+        }
         return value->value;
     }
     return {};
@@ -292,6 +319,7 @@ std::string WorkflowDiagnostic::message() const {
 bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workflow,
                    WorkflowDiagnostic &diagnostic, WorkflowBounds bounds) {
     diagnostic = {.file = path}; workflow = {}; workflow.source = path;
+    workflow.bounds = bounds;
     std::error_code file_error; const auto size = std::filesystem::file_size(path, file_error);
     if (file_error) { diagnostic.reason = "cannot stat workflow: " + file_error.message(); return false; }
     if (size > bounds.maximum_file_bytes) { diagnostic.reason = "workflow exceeds file-size bound"; return false; }
@@ -383,6 +411,8 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
         "midi.clock", "midi.start", "midi.continue", "midi.stop", "assert.state", "assert.audio", "assert.audio_equal",
         "assert.midi_output", "unsupported"};
     std::set<std::string> ids;
+    std::uint64_t aggregate_frames{}, generated_bytes{}, retained_pcm_bytes{};
+    std::uint64_t control_cycles{}, synchronization_cycles{};
     for (std::size_t index = 0; index < steps->size(); ++index) {
         diagnostic.step = index; const auto step = (*steps)[index].get<Object>(); const auto base = "$.steps[" + std::to_string(index) + "]";
         if (!step) { diagnostic.path = base; diagnostic.reason = "expected object"; return false; }
@@ -415,7 +445,7 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             {"midi.pitch_bend", {"endpoint", "channel", "value"}},
             {"midi.clock", {"endpoint"}}, {"midi.start", {"endpoint"}},
             {"midi.continue", {"endpoint"}}, {"midi.stop", {"endpoint"}},
-            {"assert.state", {"field", "equals", "tolerance", "minimum", "maximum", "instance_id"}},
+            {"assert.state", {"field", "equals", "tolerance", "minimum", "maximum", "instance_id", "slot_index"}},
             {"assert.audio", {"capture", "predicate", "equals", "threshold", "minimum", "maximum"}},
             {"assert.audio_equal", {"left", "right", "tolerance"}},
             {"assert.midi_output", {"endpoint", "minimum"}},
@@ -470,13 +500,13 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             static const std::set<std::string> supported{"track_count", "selected_track", "playing",
                 "project_dirty", "can_undo", "can_redo", "project_name", "controller_connected",
                 "device_count", "device_present", "selected_track_muted", "selected_track_solo",
-                "selected_track_armed"};
+                "selected_track_armed", "device_asset"};
             if (!supported.contains(string_arg(parsed, "field")) || !require_argument("equals")) {
                 diagnostic.path = base + ".field"; diagnostic.reason = "unsupported state assertion field"; return false;
             }
             const auto field = string_arg(parsed, "field");
             const auto expected = parsed.arguments.find("equals");
-            const bool integer_expected = field == "track_count" || field == "selected_track" || field == "device_count";
+            const bool integer_expected = field == "track_count" || field == "selected_track" || field == "device_count" || field == "device_asset";
             const bool boolean_expected = field == "playing" || field == "project_dirty" || field == "can_undo" ||
                 field == "can_redo" || field == "controller_connected" || field == "device_present" ||
                 field == "selected_track_muted" || field == "selected_track_solo" || field == "selected_track_armed";
@@ -486,6 +516,7 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
                 diagnostic.path = base + ".equals"; diagnostic.reason = "assertion value type does not match the state field"; return false;
             }
             if (field == "device_present" && !require_argument("instance_id")) return false;
+            if (field == "device_asset" && (!require_argument("instance_id") || !require_argument("slot_index"))) return false;
         }
         if (parsed.operation == "assert.audio") {
             static const std::set<std::string> supported{"finite", "silence", "non_silence", "frame_count", "rms_range"};
@@ -562,7 +593,41 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
                 (channels != 1 && channels != 2) || !std::isfinite(frequency) || frequency <= 0) {
                 diagnostic.path = base; diagnostic.reason = "generated asset is outside bounded mono/stereo limits"; return false;
             }
+            const auto bytes = std::uint64_t(frames) * std::uint64_t(channels) * sizeof(float);
+            if (bytes > bounds.maximum_generated_asset_bytes - generated_bytes) {
+                diagnostic.path = base; diagnostic.reason = "generated asset byte budget exceeded"; return false;
+            }
+            generated_bytes += bytes;
         }
+        std::uint64_t step_frames{};
+        if (parsed.operation == "audio.advance_frames" || parsed.operation == "audio.capture")
+            step_frames = std::uint64_t(integer_arg(parsed, "frames"));
+        else if (parsed.operation == "audio.advance_ms")
+            step_frames = (std::uint64_t(integer_arg(parsed, "milliseconds")) * workflow.fixture.sample_rate + 999) / 1000;
+        else if (parsed.operation == "audio.advance_ticks")
+            step_frames = (std::uint64_t(integer_arg(parsed, "ticks")) * workflow.fixture.sample_rate +
+                           (ticks_per_quarter * 2 - 1)) / (ticks_per_quarter * 2);
+        else if (parsed.operation == "audio.advance_beats" || parsed.operation == "audio.advance_bars") {
+            const auto beats = numeric_arg(parsed, parsed.operation == "audio.advance_beats" ? "beats" : "bars") *
+                (parsed.operation == "audio.advance_bars" ? 4.0 : 1.0);
+            step_frames = std::uint64_t(std::ceil(beats * double(workflow.fixture.sample_rate) / 2.0));
+        }
+        if (step_frames > bounds.maximum_total_audio_frames - aggregate_frames) {
+            diagnostic.path = base; diagnostic.reason = "aggregate audio-frame budget exceeded"; return false;
+        }
+        aggregate_frames += step_frames;
+        if (parsed.operation == "audio.capture") {
+            const auto bytes = step_frames * 2 * sizeof(float);
+            if (bytes > bounds.maximum_retained_pcm_bytes - retained_pcm_bytes) {
+                diagnostic.path = base; diagnostic.reason = "retained PCM byte budget exceeded"; return false;
+            }
+            retained_pcm_bytes += bytes;
+        }
+        if (parsed.operation == "control.cycle") ++control_cycles;
+        else if (parsed.operation == "control.cycles") control_cycles += std::uint64_t(integer_arg(parsed, "count"));
+        else if (parsed.operation == "wait.idle") synchronization_cycles += std::uint64_t(integer_arg(parsed, "maximum_cycles", 256));
+        if (control_cycles > bounds.maximum_control_cycles) { diagnostic.path = base; diagnostic.reason = "control-cycle budget exceeded"; return false; }
+        if (synchronization_cycles > bounds.maximum_synchronization_cycles) { diagnostic.path = base; diagnostic.reason = "synchronization budget exceeded"; return false; }
         if ((parsed.operation == "project.save" || parsed.operation == "project.open" || parsed.operation == "project.reopen_fresh") &&
             !safe_relative_path(string_arg(parsed, "path"))) {
             diagnostic.path = base + ".path"; diagnostic.reason = "project path must remain below the fixture root"; return false;
@@ -613,6 +678,8 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
     std::filesystem::remove(output / (workflow.identity + ".failure.json"), cleanup_error);
     std::filesystem::remove(output / (workflow.identity + ".failure.wav"), cleanup_error);
     std::map<std::string, PcmCapture> captures;
+    const auto deadline = std::chrono::steady_clock::now() + workflow.bounds.maximum_execution_time;
+    std::uint64_t retained_trace_bytes{};
     try {
         auto fixture = std::make_unique<ApplicationFixture>(configuration);
         auto *current = fixture.get();
@@ -632,8 +699,16 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
             return *controller;
         };
         for (const auto &step : workflow.steps) {
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw std::runtime_error("workflow execution-time budget exceeded before step " + step.id);
             std::map<std::string, std::string> trace_arguments;
             for (const auto &[name, value] : step.arguments) trace_arguments.emplace(name, value_text(value));
+            std::uint64_t step_trace_bytes = step.id.size() + step.operation.size() + 64;
+            for (const auto &[name, value] : trace_arguments)
+                step_trace_bytes += name.size() + value.size() + 16;
+            if (step_trace_bytes > workflow.bounds.maximum_trace_bytes - retained_trace_bytes)
+                throw std::runtime_error("workflow trace byte budget exceeded before step " + step.id);
+            retained_trace_bytes += step_trace_bytes;
             ++result.operations; scenario.observe(*current, boundary(step.operation), step.id, step.operation,
                                                    trace_arguments, "started");
             bool accepted = true; std::string observed;
@@ -651,7 +726,27 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
             else if (step.operation == "audio.advance_beats") (void)current->advance_beats(numeric_arg(step, "beats"));
             else if (step.operation == "audio.advance_bars") (void)current->advance_bars(numeric_arg(step, "bars"));
             else if (step.operation == "audio.capture") captures[string_arg(step, "name")] = current->advance_frames(std::uint64_t(integer_arg(step, "frames")));
-            else if (step.operation == "asset.generate") { std::filesystem::path path; accepted = current->generate_sample(string_arg(step, "name"), std::size_t(integer_arg(step, "frames")), std::uint16_t(integer_arg(step, "channels", 1)), float(numeric_arg(step, "frequency", 220)), path, observed); if (accepted) assets[string_arg(step, "name")] = path; }
+            else if (step.operation == "asset.generate") {
+                std::filesystem::path path;
+                accepted = current->generate_sample(string_arg(step, "name"),
+                    std::size_t(integer_arg(step, "frames")),
+                    std::uint16_t(integer_arg(step, "channels", 1)),
+                    float(numeric_arg(step, "frequency", 220)), path, observed);
+                if (accepted) {
+                    const auto retained = output / "generated-assets" /
+                        workflow.identity / path.filename();
+                    std::filesystem::create_directories(retained.parent_path());
+                    std::error_code copy_error;
+                    std::filesystem::copy_file(path, retained,
+                        std::filesystem::copy_options::overwrite_existing,
+                        copy_error);
+                    if (copy_error) {
+                        accepted = false;
+                        observed = "cannot retain generated asset: " + copy_error.message();
+                    } else
+                        assets[string_arg(step, "name")] = retained;
+                }
+            }
             else if (step.operation == "asset.import") { const auto found = assets.find(string_arg(step, "asset")); if (found == assets.end()) throw std::runtime_error("unknown generated asset"); accepted = current->import_sample({std::uint32_t(integer_arg(step, "slot"))}, found->second, observed); }
             else if (step.operation == "project.save") {
                 const auto project = output / "projects" / workflow.identity / string_arg(step, "path");
@@ -710,6 +805,14 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
                     const auto present = std::any_of(state.generic_devices.instances.begin(), state.generic_devices.instances.end(),
                         [&](const auto &instance) { return instance.instance == identity; });
                     accepted = std::get<bool>(expected->second) == present;
+                } else if (field == "device_asset") {
+                    const auto identity = DeviceInstanceId(std::uint64_t(integer_arg(step, "instance_id")));
+                    const auto slot = integer_arg(step, "slot_index", -1);
+                    const auto instance = std::find_if(state.generic_devices.instances.begin(), state.generic_devices.instances.end(),
+                        [&](const auto &candidate) { return candidate.instance == identity; });
+                    accepted = slot >= 0 && instance != state.generic_devices.instances.end() &&
+                        std::size_t(slot) < instance->assets.size() &&
+                        std::get<std::int64_t>(expected->second) == std::int64_t(instance->assets[std::size_t(slot)].value);
                 } else if (field == "selected_track_muted" || field == "selected_track_solo" || field == "selected_track_armed") {
                     const auto track = std::find_if(state.tracks.begin(), state.tracks.end(), [&](const auto &candidate) { return candidate.id == state.selected_track; });
                     if (track == state.tracks.end()) accepted = false;
@@ -746,8 +849,8 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
         result.passed = true;
     } catch (const std::exception &exception) {
         result.diagnostic = exception.what(); result.artifact = output / (workflow.identity + ".failure.json");
-        std::ofstream artifact(result.artifact);
-        artifact << "{\"schema\":\"neurogenic.workflow-failure.v1\",\"workflow\":\""
+        std::ostringstream artifact_text;
+        artifact_text << "{\"schema\":\"neurogenic.workflow-failure.v1\",\"workflow\":\""
                  << json_escape(workflow.identity) << "\",\"source\":\"" << json_escape(workflow.source.string())
                  << "\",\"build_revision\":\"" << NEUROGENIC_TEST_BUILD_REVISION
                  << "\",\"seed\":" << scenario.seed
@@ -755,24 +858,33 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
                  << ",\"engine_block_size\":" << configuration.engine_block_size
                  << ",\"callback_partitions\":[";
         for (std::size_t index = 0; index < configuration.callback_partitions.size(); ++index)
-            artifact << (index ? "," : "") << configuration.callback_partitions[index];
-        artifact << "],\"failed_assertion\":\"" << json_escape(result.diagnostic)
+            artifact_text << (index ? "," : "") << configuration.callback_partitions[index];
+        artifact_text << "],\"failed_assertion\":\"" << json_escape(result.diagnostic)
                  << "\",\"steps\":[";
         for (std::size_t index = 0; index < scenario.steps.size(); ++index) {
             const auto &step = scenario.steps[index];
-            artifact << (index ? ",{" : "{") << "\"id\":\"" << json_escape(step.id)
+            artifact_text << (index ? ",{" : "{") << "\"id\":\"" << json_escape(step.id)
                      << "\",\"input_boundary\":\"" << boundary_text(step.boundary)
                      << "\",\"audio_frame\":" << step.audio_frame
                      << ",\"interaction_ms\":" << step.interaction_milliseconds
                      << ",\"result\":\"" << json_escape(step.result) << "\",\"arguments\":{";
             std::size_t argument_index{};
             for (const auto &[name, value] : step.arguments)
-                artifact << (argument_index++ ? ",\"" : "\"") << json_escape(name)
+                artifact_text << (argument_index++ ? ",\"" : "\"") << json_escape(name)
                          << "\":\"" << json_escape(value) << '"';
-            artifact << "}}";
+            artifact_text << "}}";
         }
-        artifact << "]}\n";
-        if (workflow.failure_audio_artifact && !captures.empty()) {
+        artifact_text << "]}\n";
+        auto serialized = artifact_text.str();
+        if (serialized.size() > workflow.bounds.maximum_artifact_bytes)
+            serialized = "{\"schema\":\"neurogenic.workflow-failure.v1\",\"workflow\":\"" +
+                json_escape(workflow.identity) + "\",\"failed_assertion\":\"artifact byte budget exceeded; " +
+                json_escape(result.diagnostic) + "\"}\n";
+        std::ofstream artifact(result.artifact);
+        artifact << serialized;
+        if (workflow.failure_audio_artifact && !captures.empty() &&
+            captures.rbegin()->second.frames() * captures.rbegin()->second.channels() * sizeof(float) + 44 <=
+                workflow.bounds.maximum_artifact_bytes) {
             std::string wav_error;
             (void)captures.rbegin()->second.write_wav(
                 output / (workflow.identity + ".failure.wav"),

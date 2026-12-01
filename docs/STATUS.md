@@ -2,9 +2,10 @@
 
 TEST-001 adds a test-only deterministic application fixture, virtual time,
 actual engine PCM capture, bounded synchronization and the
-`neurogenic-scenario-runner`. Six short production-path workflows run in CTest;
-see `TEST_HARNESS.md`. Generic device asset-slot authoring remains the blocker
-to audible application-level granular scenarios.
+`neurogenic-scenario-runner`. Short production-path workflows run in CTest;
+see `TEST_HARNESS.md`. TEST-003A adds source/endpoint-owned live notes,
+disconnect retirement, transactional identity-owned device asset assignment,
+and audible dual-cloud granular save/reopen coverage.
 
 TEST-002 adds test-only production-protocol Reference Controller V2
 personalities, bounded byte-stream fault injection, real LED feedback
@@ -1192,7 +1193,9 @@ The scenario runner now validates and executes bounded
 `neurogenic.workflow.v1` JSON through the production application fixture,
 Reference Controller V2 framing and MIDI message boundary. Short workflows
 cover project/history persistence, controller 1.3/1.4 interaction, independent
-MIDI ownership, sequenced PCM, sample import and granular missing-asset safety.
-Missing generic device asset authoring, richer recording/automation workflows,
-generated Slint steps and physical transport remain explicitly blocked rather
-than inferred from focused tests.
+MIDI and controller-session ownership, sequenced PCM, sample import and
+granular missing-asset safety. TEST-003A closes the demonstrated disconnect
+leak, adds source-aware native/generic note identities, transactional generic
+asset-slot authoring and audible dual-cloud save/reopen acceptance. Richer
+recording/automation workflows, generated Slint steps and physical transport
+remain explicitly blocked rather than inferred from focused tests.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scenario_harness.hpp"
+#include <chrono>
 #include <filesystem>
 #include <optional>
 
@@ -15,6 +16,14 @@ struct WorkflowBounds {
     std::uint64_t maximum_advance_frames{48'000ULL * 60 * 10};
     std::size_t maximum_generated_frames{48'000 * 60};
     std::size_t maximum_capture_frames{48'000 * 60};
+    std::uint64_t maximum_total_audio_frames{48'000ULL * 60 * 20};
+    std::uint64_t maximum_generated_asset_bytes{64ULL * 1024 * 1024};
+    std::uint64_t maximum_retained_pcm_bytes{64ULL * 1024 * 1024};
+    std::uint64_t maximum_control_cycles{100'000};
+    std::uint64_t maximum_synchronization_cycles{100'000};
+    std::uint64_t maximum_trace_bytes{16ULL * 1024 * 1024};
+    std::uint64_t maximum_artifact_bytes{16ULL * 1024 * 1024};
+    std::chrono::milliseconds maximum_execution_time{60'000};
 };
 
 struct WorkflowStep {
@@ -32,6 +41,7 @@ struct DeclarativeWorkflow {
     std::map<std::string, MidiPortId> midi_endpoints;
     std::vector<std::string> expected_unsupported;
     bool failure_audio_artifact{};
+    WorkflowBounds bounds;
     std::vector<WorkflowStep> steps;
 };
 

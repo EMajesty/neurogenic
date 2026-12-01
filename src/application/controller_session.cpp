@@ -93,7 +93,15 @@ const ControlBinding *ControllerSession::binding(std::string_view control) const
 
 bool ControllerSession::submit(ApplicationCommand command, std::string &error) {
     command.source_id = state_.session_id;
-    if (!application_->submit(std::move(command))) {
+    const bool release = command.action_id == "instrument.note-off.v1" ||
+        command.action_id == "pad.release.v1" ||
+        command.action_id == "performance.note-repeat-cancel.v1" ||
+        command.action_id == "sequencer.live-erase-end.v1" ||
+        command.action_id == "transport.panic.v1";
+    const auto accepted = release
+        ? application_->submit_critical_release(std::move(command))
+        : application_->submit(std::move(command));
+    if (!accepted) {
         ++state_.rejected;
         error = "application command queue is full";
         state_.error = error;

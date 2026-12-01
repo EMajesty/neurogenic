@@ -279,7 +279,8 @@ GenericDeviceInteractionSnapshot DeviceParameterService::snapshot() const {
                                     entry.state.bypass,
                                     registry_.resolve(entry.state.type.value) ==
                                         nullptr,
-                                    entry.state.parameter_values});
+                                    entry.state.parameter_values,
+                                    entry.state.assets});
         if (entry.state.instance == selected_) {
             if (const auto *device = registry_.resolve(entry.state.type.value))
                 result.pages = resolve_device_parameter_pages(*device);

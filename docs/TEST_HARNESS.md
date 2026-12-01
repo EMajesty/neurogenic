@@ -116,11 +116,13 @@ production-framed virtual controller and MIDI platform-message endpoints; see
 selection, transport/recording, authored state, transaction/history state,
 parameters, dirty state and controller state; PCM comes only from the engine.
 
-The production granular smoke reveals a deliberate blocker: generic graph
-authoring has no stable ApplicationService action for assigning identity-owned
-device asset slots. It therefore verifies missing-asset silence and recovery
-ownership, not audible two-cloud authoring. Adding that host API is required
-before Task 104A3's complete application scenario.
+TEST-003A adds `device.asset-assign.v1` and `device.asset-clear.v1` as stable
+ApplicationService actions. They resolve a descriptor-owned slot identity,
+validate an active project sample, prepare immutable assets, publish the graph,
+and enter ordinary history only after activation. Declarative coverage assigns
+both granular clouds independently and verifies audible endpoint ownership and
+fresh-application restoration. A custom asset browser remains outside the
+harness and is not implied by this application-authoring acceptance.
 
 ## Extension contracts
 

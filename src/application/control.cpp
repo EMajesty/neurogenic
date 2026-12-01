@@ -1,4 +1,5 @@
 #include "neurogenic/application/control.hpp"
+#include "neurogenic/device/assets.hpp"
 #include "neurogenic/application/assignment_picker.hpp"
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include "neurogenic/dsp/voice_modulation.hpp"
@@ -296,6 +297,13 @@ ActionRegistry::ActionRegistry() {
     add(action("device.effect-bypass-set.v1", "Set device effect bypass", "Devices",
                {{"instance_id", ValueType::integer},
                 {"enabled", ValueType::boolean}}));
+    add(action("device.asset-assign.v1", "Assign device asset slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot_id", ValueType::text},
+                {"sample_slot", ValueType::integer}}));
+    add(action("device.asset-clear.v1", "Clear device asset slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot_id", ValueType::text}}));
     add(action("pattern.select.v1", "Select pattern", "Sequencer",
                {{"pattern_id", ValueType::integer}}));
     add(action("pattern.previous.v1", "Select previous pattern", "Sequencer"));
@@ -1986,6 +1994,26 @@ bool ApplicationService::submit(ApplicationCommand command) noexcept {
         return false;
     }
 }
+bool ApplicationService::submit_critical_release(ApplicationCommand command) noexcept {
+    try {
+        static constexpr std::array<std::string_view, 5> allowed{
+            "instrument.note-off.v1", "pad.release.v1",
+            "performance.note-repeat-cancel.v1", "sequencer.live-erase-end.v1",
+            "transport.panic.v1"};
+        if (std::find(allowed.begin(), allowed.end(), command.action_id) == allowed.end())
+            return false;
+        std::lock_guard lock(mutex_);
+        constexpr std::size_t reserved_releases = 32;
+        if (queue_.size() >= capacity_ + reserved_releases) {
+            ++rejected_;
+            return false;
+        }
+        queue_.emplace_back(next_sequence_++, std::move(command));
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
 std::vector<CommandResult> ApplicationService::dispatch_pending() {
     std::vector<CommandResult> result;
     for (;;) {
@@ -2852,12 +2880,12 @@ bool ApplicationService::prepare_history_restore(
         return false;
     ModulationConfiguration compiled;
     if (!macros.compile(authoring->modulation, compiled, error)) return false;
-    PresetActivationRequest activation;
-    activation.mixer = authoring->mixer;
-    activation.mixer.revision = mixer_configuration_.revision + 1;
-    activation.modulation = compiled;
+    auto activation = std::make_unique<PresetActivationRequest>();
+    activation->mixer = authoring->mixer;
+    activation->mixer.revision = mixer_configuration_.revision + 1;
+    activation->modulation = compiled;
     if (authoring->samples && authoring->samples->sample_paths.size() >
-                                   activation.samples.size()) {
+                                   activation->samples.size()) {
         error = "history sample capacity exceeded";
         return false;
     }
@@ -2867,8 +2895,8 @@ bool ApplicationService::prepare_history_restore(
             try {
                 auto sample = std::make_shared<const Sample>(
                     load_wav(path, engine_.sample_rate()));
-                const auto index = activation.sample_count++;
-                activation.samples[index] = {SampleSlotId{slot}, sample};
+                const auto index = activation->sample_count++;
+                activation->samples[index] = {SampleSlotId{slot}, sample};
                 sample_paths[index] = path;
             } catch (const std::exception &exception) {
                 error = "cannot restore history sample " + path.string() +
@@ -2877,10 +2905,10 @@ bool ApplicationService::prepare_history_restore(
             }
         }
     }
-    activation.replace_pad_mappings = authoring->samples.has_value();
+    activation->replace_pad_mappings = authoring->samples.has_value();
     if (authoring->samples) {
-        for (std::size_t pad = 0; pad < activation.pads.size(); ++pad) {
-        auto &mapping = activation.pads[pad];
+        for (std::size_t pad = 0; pad < activation->pads.size(); ++pad) {
+        auto &mapping = activation->pads[pad];
         mapping.playback = authoring->samples->pad_settings[pad];
         if (authoring->samples->region_pads[pad]) {
             const auto found = std::find_if(
@@ -2893,10 +2921,10 @@ bool ApplicationService::prepare_history_restore(
                 return false;
             }
             const auto sample = std::find_if(
-                activation.samples.begin(),
-                activation.samples.begin() + activation.sample_count,
+                activation->samples.begin(),
+                activation->samples.begin() + activation->sample_count,
                 [&](const auto &candidate) { return candidate.slot == found->slot; });
-            if (sample == activation.samples.begin() + activation.sample_count ||
+            if (sample == activation->samples.begin() + activation->sample_count ||
                 found->start_frame >= found->end_frame ||
                 found->end_frame > sample->sample->frames()) {
                 error = "history region is outside its sample";
@@ -2926,10 +2954,10 @@ bool ApplicationService::prepare_history_restore(
             return false;
         }
         const auto sample = std::find_if(
-            activation.samples.begin(),
-            activation.samples.begin() + activation.sample_count,
+            activation->samples.begin(),
+            activation->samples.begin() + activation->sample_count,
             [&](const auto &candidate) { return candidate.slot == found->slot; });
-        if (sample == activation.samples.begin() + activation.sample_count ||
+        if (sample == activation->samples.begin() + activation->sample_count ||
             found->start_frame >= found->end_frame ||
             found->end_frame > sample->sample->frames()) {
             error = "history slice is outside its sample";
@@ -2947,31 +2975,31 @@ bool ApplicationService::prepare_history_restore(
             const auto destination = resolve_parameter_destination(id);
             if (!destination ||
                 destination->target != ParameterTarget::subtractive_synth ||
-                activation.synth_parameter_count ==
-                    activation.synth_parameters.size()) {
+                activation->synth_parameter_count ==
+                    activation->synth_parameters.size()) {
                 error = "history contains an invalid synth parameter target";
                 return false;
             }
-            activation.synth_parameters[activation.synth_parameter_count++] = {
+            activation->synth_parameters[activation->synth_parameter_count++] = {
                 instance, static_cast<SynthParameter>(destination->parameter),
                 static_cast<float>(value)};
         }
-    PendingHistoryRestore pending;
-    pending.entry = entry;
-    pending.target = *authoring;
-    pending.target.mixer = activation.mixer;
-    pending.activation = activation;
-    pending.sample_publications.fill(0);
-    pending.undo = undo;
+    auto pending = std::make_unique<PendingHistoryRestore>();
+    pending->entry = entry;
+    pending->target = *authoring;
+    pending->target.mixer = activation->mixer;
+    pending->activation = *activation;
+    pending->sample_publications.fill(0);
+    pending->undo = undo;
     if (!engine_.publish_preset_activation(
-            activation, pending.activation_sequence,
-            pending.sample_publications, error))
+            *activation, pending->activation_sequence,
+            pending->sample_publications, error))
         return false;
-    for (std::size_t i = 0; i < activation.sample_count; ++i)
-        if (pending.target.samples)
-            pending.target.samples->sample_paths
-                [activation.samples[i].slot.value] = sample_paths[i];
-    pending_history_restore_ = std::move(pending);
+    for (std::size_t i = 0; i < activation->sample_count; ++i)
+        if (pending->target.samples)
+            pending->target.samples->sample_paths
+                [activation->samples[i].slot.value] = sample_paths[i];
+    pending_history_restore_ = std::move(*pending);
     error.clear();
     return true;
 }
@@ -3168,6 +3196,64 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 {static_cast<std::uint64_t>(*argument<std::int64_t>(
                     command, "instance_id"))},
                 {*argument<std::string>(command, "parameter_id")}, error);
+        }
+        else if (command.action_id == "device.asset-assign.v1" ||
+                 command.action_id == "device.asset-clear.v1") {
+            if (pending_device_graph_)
+                error = "a device graph edit is awaiting activation";
+            else {
+                auto candidate = device_parameters_.configuration();
+                const auto identity = DeviceInstanceId{static_cast<std::uint64_t>(
+                    *argument<std::int64_t>(command, "instance_id"))};
+                const auto instance = std::find_if(
+                    candidate.instances.begin(), candidate.instances.end(),
+                    [&](const auto &entry) {
+                        return entry.state.instance == identity;
+                    });
+                const auto slot_id = *argument<std::string>(command, "slot_id");
+                const auto *descriptor = instance == candidate.instances.end()
+                    ? nullptr : device_registry_.resolve(instance->state.type.value);
+                const auto requirement = descriptor == nullptr
+                    ? std::vector<std::string>::const_iterator{}
+                    : std::find(descriptor->asset_requirements.begin(),
+                                descriptor->asset_requirements.end(), slot_id);
+                if (instance == candidate.instances.end() || !descriptor)
+                    error = "unknown device instance";
+                else if (requirement == descriptor->asset_requirements.end())
+                    error = "unknown device asset slot";
+                else {
+                    const auto index = static_cast<std::size_t>(
+                        requirement - descriptor->asset_requirements.begin());
+                    instance->state.assets.resize(
+                        descriptor->asset_requirements.size());
+                    if (command.action_id == "device.asset-clear.v1")
+                        instance->state.assets[index] = {};
+                    else {
+                        const auto raw = *argument<std::int64_t>(
+                            command, "sample_slot");
+                        if (raw < 0 || raw >= static_cast<std::int64_t>(
+                                                std::numeric_limits<std::uint32_t>::max()))
+                            error = "sample slot is outside its range";
+                        else {
+                            const auto sample_slot = SampleSlotId{
+                                static_cast<std::uint32_t>(raw)};
+                            const auto status = samples_.status(sample_slot);
+                            if (!status.has_sample ||
+                                status.state != SampleSlotLoadState::loaded ||
+                                !samples_.active_sample(sample_slot))
+                                error = "sample slot has no active immutable asset";
+                            else
+                                // DeviceAssetId zero means unassigned, so project
+                                // sample slot N is encoded as the stable value N+1.
+                                instance->state.assets[index] = DeviceAssetId{
+                                    static_cast<std::uint64_t>(raw) + 1};
+                        }
+                    }
+                    if (error.empty())
+                        accepted = publish_device_graph_locked(
+                            std::move(candidate), error);
+                }
+            }
         }
         else if (command.action_id == "device.effect-bypass-set.v1")
         {
@@ -6100,7 +6186,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 clear_performance_checkpoint("invalidated");
                 ++project_generation_;
                 engine_.set_project_generation(project_generation_);
-                generic_live_notes_.clear();
+                live_notes_.clear();
                 engine_.end_live_event_capture();
                 live_event_recording_.reset();
                 recording_mode_ = "audio";
@@ -7019,7 +7105,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         }
         engine_.cancel_count_in();
         engine_.panic();
-        generic_live_notes_.clear();
+        live_notes_.clear();
         transport_started_explicitly_ = false;
         fill_momentary_ = false;
         engine_.cancel_note_repeats();
@@ -10794,18 +10880,40 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 if (pad < 0 || pad >= 16 || velocity < 0 || velocity > 1 ||
                     pitch_offset < -96 || pitch_offset > 96)
                     error = "pad or velocity is outside its range";
-                else if (!engine_.trigger_pad(
-                             static_cast<std::uint8_t>(36 + pad),
-                             static_cast<float>(velocity), true,
-                             static_cast<float>(pitch_offset)))
-                    error = "pad trigger queue is full";
+                else {
+                    const auto note = static_cast<std::uint8_t>(36 + pad);
+                    const LiveNoteKey key{command.source_id, 0, note};
+                    if (live_notes_.contains(key))
+                        error = "sample pad is already held by this source";
+                    else if (live_notes_.size() >= 128)
+                        error = "live-note ownership capacity exceeded";
+                    else {
+                        const NoteIdentity owner{state_.selected_track,
+                            next_generic_note_owner_++, project_generation_};
+                        if (!engine_.trigger_pad(note, static_cast<float>(velocity),
+                                                 true, static_cast<float>(pitch_offset),
+                                                 0, owner))
+                            error = "pad trigger queue is full";
+                        else
+                            live_notes_[key] = {owner, state_.selected_track, false};
+                    }
+                }
             } else if (command.action_id == "pad.release.v1") {
                 const auto pad = *argument<std::int64_t>(command, "pad");
                 if (pad < 0 || pad >= 16)
                     error = "pad index must be 0..15";
-                else if (!engine_.trigger_pad(
-                             static_cast<std::uint8_t>(36 + pad), 0, false))
-                    error = "pad release queue is full";
+                else {
+                    const auto note = static_cast<std::uint8_t>(36 + pad);
+                    const LiveNoteKey key{command.source_id, 0, note};
+                    const auto held = live_notes_.find(key);
+                    if (held == live_notes_.end())
+                        error = "sample-pad ownership is unavailable";
+                    else if (!engine_.trigger_pad(note, 0, false, 0, 0,
+                                                  held->second.identity))
+                        error = "pad release queue is full";
+                    else
+                        live_notes_.erase(held);
+                }
             } else if (command.action_id == "instrument.note-on.v1" ||
                        command.action_id == "instrument.note-off.v1") {
                 const auto note = *argument<std::int64_t>(command, "note");
@@ -10819,7 +10927,8 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                    std::numeric_limits<std::uint32_t>::max()) ||
                     velocity < 0.0 || velocity > 1.0)
                     error = "instrument note target is outside its range";
-                else if (const auto generic = std::find_if(
+                else {
+                    const auto generic = std::find_if(
                              device_parameters_.configuration().instances.begin(),
                              device_parameters_.configuration().instances.end(),
                              [&](const auto &candidate) {
@@ -10827,45 +10936,69 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                             DeviceCategory::instrument &&
                                         candidate.state.instance.value ==
                                             static_cast<std::uint64_t>(instance);
-                             }); generic !=
-                         device_parameters_.configuration().instances.end()) {
-                    const auto key = std::pair{
+                             });
+                    const bool is_generic = generic !=
+                        device_parameters_.configuration().instances.end();
+                    const auto key = LiveNoteKey{
+                        command.source_id,
                         static_cast<std::uint64_t>(instance),
                         static_cast<std::uint8_t>(note)};
-                    NoteIdentity owner{};
+                    const auto track = is_generic ? generic->track : [&] {
+                        const auto timeline = timeline_.snapshot();
+                        const auto found = std::find_if(
+                            timeline.timeline.tracks.begin(),
+                            timeline.timeline.tracks.end(), [&](const auto &candidate) {
+                                return candidate.instrument_instance_id ==
+                                    static_cast<InstrumentInstanceId>(instance);
+                            });
+                        return found == timeline.timeline.tracks.end()
+                            ? TrackId{} : found->id;
+                    }();
                     if (command.action_id == "instrument.note-on.v1") {
-                        if (generic_live_notes_.contains(key))
-                            error = "generic note is already held";
-                        else if (generic_live_notes_.size() >= 128)
-                            error = "generic live-note ownership capacity exceeded";
+                        if (live_notes_.contains(key))
+                            error = "live note is already held by this source";
+                        else if (live_notes_.size() >= 128)
+                            error = "live-note ownership capacity exceeded";
                         else {
-                            owner = {generic->track, next_generic_note_owner_++,
-                                     project_generation_};
-                            if (!engine_.queue_device_event(
+                            const NoteIdentity owner{
+                                track, next_generic_note_owner_++,
+                                project_generation_};
+                            const auto queued = is_generic
+                                ? engine_.queue_device_event(
                                     {DeviceEventType::note_on, 0, 0,
                                      generic->state.instance, owner,
                                      static_cast<float>(velocity),
-                                     static_cast<std::uint8_t>(note)}))
+                                     static_cast<std::uint8_t>(note)})
+                                : (engine_.trigger_synth(
+                                       static_cast<std::uint8_t>(note),
+                                       static_cast<float>(velocity), true,
+                                       static_cast<InstrumentInstanceId>(instance),
+                                       owner), true);
+                            if (!queued)
                                 error = "generic device event queue is full";
                             else
-                                generic_live_notes_[key] = owner;
+                                live_notes_[key] = {owner, track, is_generic};
                         }
-                    } else if (const auto held = generic_live_notes_.find(key);
-                               held == generic_live_notes_.end())
-                        error = "generic note ownership is unavailable";
-                    else if (!engine_.queue_device_event(
-                                 {DeviceEventType::note_off, 0, 0,
-                                  generic->state.instance, held->second, 0.0F,
-                                  static_cast<std::uint8_t>(note)}))
-                        error = "generic device event queue is full";
-                    else
-                        generic_live_notes_.erase(held);
-                } else
-                    engine_.trigger_synth(
-                        static_cast<std::uint8_t>(note),
-                        static_cast<float>(velocity),
-                        command.action_id == "instrument.note-on.v1",
-                        static_cast<InstrumentInstanceId>(instance));
+                    } else if (const auto held = live_notes_.find(key);
+                               held == live_notes_.end())
+                        error = "live note ownership is unavailable";
+                    else {
+                        const auto queued = held->second.generic
+                            ? engine_.queue_device_event(
+                                  {DeviceEventType::note_off, 0, 0,
+                                   DeviceInstanceId{key.instance},
+                                   held->second.identity, 0.0F,
+                                   static_cast<std::uint8_t>(note)})
+                            : (engine_.trigger_synth(
+                                   static_cast<std::uint8_t>(note), 0.0F, false,
+                                   static_cast<InstrumentInstanceId>(instance),
+                                   held->second.identity), true);
+                        if (!queued)
+                            error = "generic device event queue is full";
+                        else
+                            live_notes_.erase(held);
+                    }
+                }
             } else {
                 auto settings = state_.pad_settings[state_.selected_pad];
                 if (command.action_id == "pad.playback-mode-set.v1") {
@@ -12312,10 +12445,11 @@ bool ApplicationService::publish_device_graph_locked(
         error = "a device graph edit is awaiting activation";
         return false;
     }
-    for (const auto &[key, owner] : generic_live_notes_)
+    for (const auto &[key, owner] : live_notes_)
+        if (owner.generic)
         if (std::none_of(configuration.instances.begin(),
                          configuration.instances.end(), [&](const auto &entry) {
-                             return entry.state.instance.value == key.first;
+                             return entry.state.instance.value == key.instance;
                          })) {
             error = "release held generic notes before replacing their device";
             return false;
@@ -12431,9 +12565,37 @@ bool ApplicationService::publish_device_graph_locked(
         }
     }
     if (!timeline_.validate(timeline_edit, error)) return false;
+    std::vector<PreparedSampleAsset> asset_views;
+    std::set<std::uint64_t> prepared_asset_ids;
+    for (const auto &instance : configuration.instances)
+        for (const auto asset : instance.state.assets) {
+            if (!asset.value || !prepared_asset_ids.insert(asset.value).second)
+                continue;
+            if (asset_views.size() >= PreparedDeviceAssets::maximum_assets) {
+                error = "prepared device asset capacity is full";
+                return false;
+            }
+            const auto slot = SampleSlotId{
+                static_cast<std::uint32_t>(asset.value - 1)};
+            const auto owner = samples_.active_sample(slot);
+            const auto status = samples_.status(slot);
+            if (!owner || !status.has_sample ||
+                status.state != SampleSlotLoadState::loaded)
+                continue; // Missing assets remain locally silent and recoverable.
+            asset_views.push_back(
+                {asset, std::max<std::uint64_t>(1, status.active_revision), owner});
+        }
+    PreparedDeviceAssets prepared_assets;
+    const PreparedDeviceAssets *prepared_asset_view = nullptr;
+    if (!asset_views.empty()) {
+        if (!prepared_assets.prepare(asset_views, engine_.sample_rate(), error))
+            return false;
+        prepared_asset_view = &prepared_assets;
+    }
     std::uint8_t graph_slot{0xff};
     if (!engine_.prepare_device_graph(configuration, device_registry_,
-                                      project_generation_, graph_slot, error))
+                                      project_generation_, graph_slot, error,
+                                      prepared_asset_view))
         return false;
     auto modulation = modulation_configuration_;
     const auto resolve_candidate = [this, &configuration](std::string_view id)
@@ -12632,7 +12794,7 @@ void ApplicationService::synchronize_locked() const {
             clear_performance_checkpoint("invalidated");
             ++project_generation_;
             engine_.set_project_generation(project_generation_);
-            generic_live_notes_.clear();
+            live_notes_.clear();
             solo_tracks_.clear();
             armed_tracks_.clear();
             recording_owner_track_.reset();

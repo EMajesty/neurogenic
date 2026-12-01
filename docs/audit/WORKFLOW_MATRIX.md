@@ -13,6 +13,12 @@ published in `audit/testing/TEST_003_COVERAGE.json`. Existing focused C++ tests,
 rendered Slint evidence and physical-only requirements remain separately
 classified.
 
+TEST-003A adds `controller.disconnect-held-note` and
+`device.granular-assets-ownership`: the former proves original-target release
+after selection change through protocol disconnect and PCM retirement; the
+latter proves independent MIDI endpoint ownership, stable dual-cloud asset
+slots, fresh-application persistence and PANIC through audible engine output.
+
 | # | Workflow and required path | Existing path and evidence | Blocking gap / workaround | Status |
 |---|---|---|---|---|
 | 1 | Empty project: New, name, create tracks, choose instruments | `project.new.v1`, `track.create.v1`, Browser New; project tests | Slint has no create/delete track UI and New uses a fixed “Untitled” name. Use semantic/CLI path. | B/P |

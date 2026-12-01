@@ -698,6 +698,17 @@ int main() try {
     require(session.state().interaction.held_controls.empty(),
             "cluster reconnect retained momentary ownership");
 
+    std::size_t queued{};
+    while (application.submit({"project.query.v1", {}, "pressure", queued + 1}))
+        ++queued;
+    require(queued > 0 && application.submit_critical_release(
+                {"transport.panic.v1", {}, session.state().session_id, 0}),
+            "critical ownership release did not use reserved admission");
+    const auto pressured = application.dispatch_pending();
+    require(std::any_of(pressured.begin(), pressured.end(),
+                        [](const auto &result) { return result.accepted; }),
+            "reserved ownership release was not dispatched under pressure");
+
     std::cout << "neurogenic.reference-controller-tests.v1 passed\n";
     return 0;
 } catch (const std::exception &error) {

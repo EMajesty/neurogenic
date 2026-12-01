@@ -196,7 +196,8 @@ class AudioEngine {
     [[nodiscard]] bool trigger_pad(std::uint8_t note, float velocity,
                                    bool note_on = true,
                                    float pitch_offset = 0.0F,
-                                   std::uint32_t frame_offset = 0) noexcept;
+                                   std::uint32_t frame_offset = 0,
+                                   NoteIdentity owner = {}) noexcept;
     [[nodiscard]] bool trigger_slice(SampleSlotId, std::uint64_t publication,
                                      std::uint64_t start_frame,
                                      std::uint64_t end_frame, float slice_gain,
@@ -226,7 +227,8 @@ class AudioEngine {
                                                SamplePlaybackSettings) noexcept;
     void trigger_synth(
         std::uint8_t note, float velocity, bool note_on = true,
-        InstrumentInstanceId instance = default_synth_instance_id) noexcept;
+        InstrumentInstanceId instance = default_synth_instance_id,
+        NoteIdentity owner = {}) noexcept;
     [[nodiscard]] bool begin_note_repeat(const NoteRepeatTarget &) noexcept;
     [[nodiscard]] bool end_note_repeat(std::uint64_t owner,
                                        std::uint64_t generation) noexcept;
@@ -288,7 +290,8 @@ class AudioEngine {
     [[nodiscard]] bool prepare_device_graph(
         const DeviceGraphConfiguration &, const DeviceRegistry &,
         std::uint64_t project_generation, std::uint8_t &slot,
-        std::string &error);
+        std::string &error,
+        const PreparedDeviceAssets *prepared_assets = nullptr);
     // Releases a control-thread prepared graph that was never admitted to a
     // transaction. Active or queued graph ownership is never affected.
     [[nodiscard]] bool release_prepared_device_graph(std::uint8_t slot) noexcept;
@@ -532,6 +535,7 @@ class AudioEngine {
         SamplePlaybackSettings playback;
         SampleRegionPlayback region;
         float pitch_offset{};
+        NoteIdentity owner{};
         bool sliced{}, region_trigger{}, stop_previews{}, note_on{true},
             pad_event{};
     };
@@ -540,6 +544,7 @@ class AudioEngine {
         float velocity{};
         bool note_on{};
         InstrumentInstanceId instance{default_synth_instance_id};
+        NoteIdentity owner{};
     };
     struct NoteRepeatCommand {
         enum class Type : std::uint8_t { begin, end, cancel_all, update_division };
@@ -600,7 +605,7 @@ class AudioEngine {
         std::uint8_t trigger_note{}, choke_group{};
         SamplePlaybackMode mode{SamplePlaybackMode::one_shot};
         bool choke_release{}, reverse{}, stretched{}, timeline_owned{},
-            preview{}, audio_clip{}, active{};
+            live_owned{}, preview{}, audio_clip{}, active{};
         AudioClipFadeCurve clip_fade_curve{AudioClipFadeCurve::linear};
         AudioClipFadeCurve crossfade_in_curve{AudioClipFadeCurve::linear};
         AudioClipFadeCurve crossfade_out_curve{AudioClipFadeCurve::linear};
@@ -762,7 +767,8 @@ class AudioEngine {
                      EventId event = 0, std::uint64_t occurrence = 0,
                      bool timeline_owned = false,
                      const SliceTarget *slice = nullptr, bool preview = false,
-                     float pitch_offset = 0.0F) noexcept;
+                     float pitch_offset = 0.0F,
+                     bool live_owned = false) noexcept;
     void activate_gapless_handoff(std::uint64_t) noexcept;
     void stop_timeline_voice(TrackId, EventId, std::uint64_t occurrence,
                              bool immediate = false) noexcept;
@@ -782,7 +788,9 @@ class AudioEngine {
     TimelineScheduler timeline_scheduler_;
     PurestGain effect_;
     SpscQueue<Trigger, 65> triggers_;
+    SpscQueue<Trigger, 33> release_triggers_;
     SpscQueue<SynthTrigger, 65> synth_triggers_;
+    SpscQueue<SynthTrigger, 33> synth_release_triggers_;
     SpscQueue<NoteRepeatCommand, 33> note_repeat_commands_;
     std::array<ActiveNoteRepeat, NoteRepeatState::capacity> note_repeats_{};
     std::atomic<std::size_t> published_note_repeat_count_{};
@@ -857,6 +865,7 @@ class AudioEngine {
     std::uint8_t active_device_graph_{0xff};
     std::atomic<std::uint64_t> active_device_graph_generation_{};
     std::unique_ptr<SpscQueue<DeviceEvent, 257>> device_events_;
+    std::unique_ptr<SpscQueue<DeviceEvent, 33>> device_release_events_;
     std::unique_ptr<DeviceEvent[]> pending_device_events_;
     std::unique_ptr<DeviceEvent[]> ready_device_events_;
     std::array<DeviceEvent, PreparedDeviceGraph::maximum_events_per_block>

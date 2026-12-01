@@ -58,6 +58,7 @@ AudioEngine::AudioEngine(std::uint32_t rate, std::size_t voice_capacity,
           std::make_unique<PreparedTransaction[]>(
               prepared_transaction_capacity)),
       device_events_(std::make_unique<SpscQueue<DeviceEvent, 257>>()),
+      device_release_events_(std::make_unique<SpscQueue<DeviceEvent, 33>>()),
       pending_device_events_(std::make_unique<DeviceEvent[]>(
           PreparedDeviceGraph::maximum_events_per_block)),
       ready_device_events_(std::make_unique<DeviceEvent[]>(
@@ -338,7 +339,8 @@ void AudioEngine::trigger(std::uint8_t note, float velocity,
 }
 bool AudioEngine::trigger_pad(std::uint8_t note, float velocity, bool note_on,
                               float pitch_offset,
-                              std::uint32_t frame_offset) noexcept {
+                              std::uint32_t frame_offset,
+                              NoteIdentity owner) noexcept {
     if (!std::isfinite(velocity) || velocity < 0 || velocity > 1 ||
         !std::isfinite(pitch_offset) || pitch_offset < -96 || pitch_offset > 96)
         return false;
@@ -350,7 +352,9 @@ bool AudioEngine::trigger_pad(std::uint8_t note, float velocity, bool note_on,
     event.note_on = note_on;
     event.pad_event = true;
     event.pitch_offset = pitch_offset;
-    if (!triggers_.push(event)) {
+    event.owner = owner;
+    if (!triggers_.push(event) &&
+        (note_on || !release_triggers_.push(event))) {
         dropped_triggers_.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
@@ -507,9 +511,13 @@ bool AudioEngine::configure_note_playback(
         {SliceMapCommand::Type::settings, note, target});
 }
 void AudioEngine::trigger_synth(std::uint8_t note, float velocity, bool note_on,
-                                InstrumentInstanceId instance) noexcept {
-    if (instance == 0 || instance > synths_.size() ||
-        !synth_triggers_.push({note, velocity, note_on, instance}))
+                                InstrumentInstanceId instance,
+                                NoteIdentity owner) noexcept {
+    const SynthTrigger trigger{note, velocity, note_on, instance, owner};
+    const auto queued = instance != 0 && instance <= synths_.size() &&
+        (synth_triggers_.push(trigger) ||
+         (!note_on && synth_release_triggers_.push(trigger)));
+    if (!queued)
         dropped_triggers_.fetch_add(1, std::memory_order_relaxed);
 }
 bool AudioEngine::begin_note_repeat(const NoteRepeatTarget &target) noexcept {
@@ -752,7 +760,7 @@ bool AudioEngine::publish_prepared_transaction(
 bool AudioEngine::prepare_device_graph(
     const DeviceGraphConfiguration &configuration, const DeviceRegistry &registry,
     std::uint64_t project_generation, std::uint8_t &slot,
-    std::string &error) {
+    std::string &error, const PreparedDeviceAssets *prepared_assets) {
     slot = 0xff;
     if (!project_generation || project_generation !=
             active_project_generation_.load(std::memory_order_acquire)) {
@@ -770,6 +778,7 @@ bool AudioEngine::prepare_device_graph(
     auto graph = std::make_unique<PreparedDeviceGraph>();
     DevicePrepareSpecification specification;
     specification.sample_rate = sample_rate();
+    specification.prepared_assets = prepared_assets;
     if (!graph->prepare(configuration, registry, specification, error)) return false;
     for (const auto &candidate : device_graph_slots_)
         if (candidate.state.load(std::memory_order_acquire) ==
@@ -803,7 +812,9 @@ bool AudioEngine::queue_device_event(const DeviceEvent &event) noexcept {
     if (!stamped.graph_generation)
         stamped.graph_generation =
             active_device_graph_generation_.load(std::memory_order_acquire);
-    return device_events_->push(stamped);
+    return device_events_->push(stamped) ||
+        (event.type == DeviceEventType::note_off &&
+         device_release_events_->push(stamped));
 }
 
 void AudioEngine::reclaim_retired_device_graphs() noexcept {
@@ -1514,7 +1525,8 @@ MetronomeState AudioEngine::metronome_state() const noexcept {
 void AudioEngine::start_voice(std::uint8_t note, float velocity, TrackId track,
                               EventId event, std::uint64_t occurrence,
                               bool timeline_owned, const SliceTarget *slice,
-                              bool preview, float pitch_offset) noexcept {
+                              bool preview, float pitch_offset,
+                              bool live_owned) noexcept {
     const auto slot = slice && slice->enabled ? slice->slot : note_slots_[note];
     const auto sample_index = find_active_sample(slot);
     if (sample_index == std::numeric_limits<std::size_t>::max()) {
@@ -1684,6 +1696,7 @@ void AudioEngine::start_voice(std::uint8_t note, float velocity, TrackId track,
     voice.mode = settings.mode;
     voice.choke_release = settings.choke_release;
     voice.timeline_owned = timeline_owned;
+    voice.live_owned = live_owned;
     voice.preview = preview;
     reset_sample_voice_modulation(voice.voice_modulation,
                                   modulation_.configuration(), track, velocity,
@@ -1747,7 +1760,7 @@ void AudioEngine::release_note(std::uint8_t note, TrackId track, EventId event,
     for (auto &voice : voices_)
         if (voice.active && voice.trigger_note == note &&
             (!timeline_owned ||
-             (voice.timeline_owned && voice.track == track &&
+             ((voice.timeline_owned || voice.live_owned) && voice.track == track &&
               voice.event == event && voice.occurrence == occurrence))) {
             release_sample_voice_modulation(voice.voice_modulation);
             if (voice.mode == SamplePlaybackMode::gate)
@@ -1897,6 +1910,7 @@ void AudioEngine::process(std::span<float> left,
         mixer_.reset_effect_state();
         Trigger discarded;
         while (triggers_.pop(discarded)) {}
+        while (release_triggers_.pop(discarded)) {}
         pending_trigger_count_ = 0;
         for (auto &repeat : note_repeats_) repeat = {};
         if (active_device_graph_ != 0xff &&
@@ -2101,15 +2115,27 @@ void AudioEngine::process(std::span<float> left,
                 callback_frame);
         if (synth_trigger.note_on)
             synths_[synth_trigger.instance - 1]->note_on(
-                synth_trigger.note, synth_trigger.velocity);
+                synth_trigger.note, synth_trigger.velocity,
+                synth_trigger.owner);
         else
-            synths_[synth_trigger.instance - 1]->note_off(synth_trigger.note);
+            synths_[synth_trigger.instance - 1]->note_off(
+                synth_trigger.note, synth_trigger.owner);
         if (synth_trigger.note_on)
             synth_active_[synth_trigger.instance - 1] = true;
         if (synth_trigger.note_on)
             modulation_.note_on(0, synth_trigger.velocity);
         else
             modulation_.note_off(0);
+    }
+    while (synth_release_triggers_.pop(synth_trigger)) {
+        capture_live(LiveEventOrigin::synth_note,
+                     repeat_tick_at_frame(transport_frame_, rate_,
+                                          active_timeline_tempo_us_),
+                     synth_trigger.note, synth_trigger.velocity, false, 0,
+                     synth_trigger.instance);
+        synths_[synth_trigger.instance - 1]->note_off(
+            synth_trigger.note, synth_trigger.owner);
+        modulation_.note_off(0);
     }
     while (patterns_.pop(pattern))
         scheduler_.request_pattern(pattern);
@@ -2416,6 +2442,19 @@ void AudioEngine::process(std::span<float> left,
     while (pending_trigger_count_ < pending_triggers_.size() &&
            triggers_.pop(incoming))
         pending_triggers_[pending_trigger_count_++] = incoming;
+    while (release_triggers_.pop(incoming)) {
+        if (pending_trigger_count_ < pending_triggers_.size())
+            pending_triggers_[pending_trigger_count_++] = incoming;
+        else {
+            auto replace = pending_trigger_count_;
+            while (replace != 0 && !pending_triggers_[replace - 1].note_on)
+                --replace;
+            if (replace != 0)
+                pending_triggers_[replace - 1] = incoming;
+            else
+                dropped_triggers_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     if (transport_playing_ && midi_clock_configuration_.enabled)
         if (auto *midi = midi_output_.load(std::memory_order_acquire))
             midi_clock_.process(static_cast<std::uint32_t>(frames),
@@ -2727,10 +2766,14 @@ void AudioEngine::process(std::span<float> left,
                         ticks_per_quarter / 4);
                 const auto *target = &note_slices_[event.note];
                 if (event.pad_event && !event.note_on)
-                    release_note(event.note);
+                    release_note(event.note, event.owner.track,
+                                 event.owner.event, event.owner.occurrence,
+                                 event.owner.event != 0);
                 else
-                    start_voice(event.note, event.velocity, 0, 0, 0, false,
-                                target, false, event.pitch_offset);
+                    start_voice(event.note, event.velocity, event.owner.track,
+                                event.owner.event, event.owner.occurrence, false,
+                                target, false, event.pitch_offset,
+                                event.owner.event != 0);
             }
         }
         while (scheduled_index < scheduled_count &&
@@ -3315,13 +3358,13 @@ void AudioEngine::process(std::span<float> left,
         published_morph_flags_[i].store(flags, std::memory_order_release);
     }
     DeviceEvent device_event;
+    std::size_t ready_count = timeline_device_event_count;
+    std::copy_n(timeline_device_events_.begin(), ready_count,
+                ready_device_events_.get());
     while (pending_device_event_count_ <
                PreparedDeviceGraph::maximum_events_per_block &&
            device_events_->pop(device_event))
         pending_device_events_[pending_device_event_count_++] = device_event;
-    std::size_t ready_count = timeline_device_event_count;
-    std::copy_n(timeline_device_events_.begin(), ready_count,
-                ready_device_events_.get());
     std::size_t future_count{};
     for (std::size_t i = 0; i < pending_device_event_count_; ++i) {
         auto event = pending_device_events_[i];
@@ -3337,6 +3380,28 @@ void AudioEngine::process(std::span<float> left,
         }
     }
     pending_device_event_count_ = future_count;
+    while (device_release_events_->pop(device_event)) {
+        if (device_event.frame_offset < frames) {
+            if (ready_count < PreparedDeviceGraph::maximum_events_per_block)
+                ready_device_events_[ready_count++] = device_event;
+            else {
+                auto replace = ready_count;
+                while (replace != 0 &&
+                       ready_device_events_[replace - 1].type == DeviceEventType::note_off)
+                    --replace;
+                if (replace != 0)
+                    ready_device_events_[replace - 1] = device_event;
+                else
+                    dropped_dsp_commands_.fetch_add(1, std::memory_order_relaxed);
+            }
+        } else {
+            device_event.frame_offset -= static_cast<std::uint32_t>(frames);
+            if (pending_device_event_count_ < PreparedDeviceGraph::maximum_events_per_block)
+                pending_device_events_[pending_device_event_count_++] = device_event;
+            else
+                dropped_dsp_commands_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     // The insertion sort is bounded by maximum_events_per_block and has no
     // implementation-defined scratch allocation on the audio callback.
     const auto event_less = [](const DeviceEvent &a, const DeviceEvent &b) {

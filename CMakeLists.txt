@@ -760,7 +760,7 @@ if(NEUROGENIC_BUILD_TESTS)
     COMMAND neurogenic_declarative_workflow_tests)
   set_tests_properties(neurogenic_declarative_workflow_tests PROPERTIES
     PASS_REGULAR_EXPRESSION
-      "neurogenic.declarative-workflow-tests.v1 passed=10"
+      "neurogenic.declarative-workflow-tests.v1 passed=24"
     TIMEOUT 20)
   add_test(NAME neurogenic_workflows_declarative_commit
     COMMAND neurogenic-scenario-runner --workflow-directory

@@ -443,6 +443,9 @@ class ApplicationService {
         return device_parameters_;
     }
     [[nodiscard]] bool submit(ApplicationCommand) noexcept;
+    // Reserved bounded admission for ownership-releasing commands. This is
+    // intentionally narrow so command pressure cannot strand live notes.
+    [[nodiscard]] bool submit_critical_release(ApplicationCommand) noexcept;
     [[nodiscard]] std::vector<CommandResult> dispatch_pending();
     [[nodiscard]] CommandResult execute(const ApplicationCommand &);
     [[nodiscard]] ApplicationState snapshot() const;
@@ -602,8 +605,18 @@ class ApplicationService {
     ModulatorInstanceId next_modulator_instance_id_{1};
     std::uint64_t next_macro_morph_id_{1};
     std::uint64_t next_generic_note_owner_{1};
-    mutable std::map<std::pair<std::uint64_t, std::uint8_t>, NoteIdentity>
-        generic_live_notes_;
+    struct LiveNoteKey {
+        std::string source;
+        std::uint64_t instance{};
+        std::uint8_t note{};
+        auto operator<=>(const LiveNoteKey &) const = default;
+    };
+    struct LiveNoteOwnership {
+        NoteIdentity identity{};
+        TrackId track{};
+        bool generic{};
+    };
+    mutable std::map<LiveNoteKey, LiveNoteOwnership> live_notes_;
     mutable std::map<InstrumentInstanceId, std::map<std::string, double>>
         synth_instance_parameters_;
     ActionRegistry actions_;

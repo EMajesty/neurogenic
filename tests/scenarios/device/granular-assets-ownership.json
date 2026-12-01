@@ -1,0 +1,323 @@
+{
+  "schema": "neurogenic.workflow.v1",
+  "id": "device.granular-assets-ownership",
+  "name": "Granular asset and endpoint ownership",
+  "group": "declarative-commit",
+  "fixture": {
+    "callback_partitions": [
+      17,
+      64,
+      5,
+      31
+    ]
+  },
+  "peripherals": {
+    "midi": [
+      {
+        "id": "keys-a",
+        "port": 3
+      },
+      {
+        "id": "keys-b",
+        "port": 4
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "new",
+      "op": "application.command",
+      "action": "project.new.v1",
+      "name": "Granular assets"
+    },
+    {
+      "id": "asset-a",
+      "op": "asset.generate",
+      "name": "cloud-a",
+      "frames": 48000,
+      "channels": 1,
+      "frequency": 110.0
+    },
+    {
+      "id": "asset-b",
+      "op": "asset.generate",
+      "name": "cloud-b",
+      "frames": 48000,
+      "channels": 2,
+      "frequency": 220.0
+    },
+    {
+      "id": "import-a",
+      "op": "asset.import",
+      "asset": "cloud-a",
+      "slot": 0
+    },
+    {
+      "id": "import-b",
+      "op": "asset.import",
+      "asset": "cloud-b",
+      "slot": 1
+    },
+    {
+      "id": "track",
+      "op": "application.command",
+      "action": "track.create.v1",
+      "track_id": 9,
+      "name": "Granular",
+      "length": 3840,
+      "instrument_id": "synth.subtractive.v1",
+      "instance_id": 9
+    },
+    {
+      "id": "other-track",
+      "op": "application.command",
+      "action": "track.create.v1",
+      "track_id": 10,
+      "name": "Other",
+      "length": 3840,
+      "instrument_id": "synth.subtractive.v1",
+      "instance_id": 10
+    },
+    {
+      "id": "sync-track",
+      "op": "audio.advance_frames",
+      "frames": 128
+    },
+    {
+      "id": "assign-device",
+      "op": "application.command",
+      "action": "device.instrument-set.v1",
+      "track_id": 9,
+      "type_id": "synth.granular.v1",
+      "instance_id": 900
+    },
+    {
+      "id": "activate-device",
+      "op": "audio.advance_frames",
+      "frames": 128
+    },
+    {
+      "id": "assign-a",
+      "op": "application.command",
+      "action": "device.asset-assign.v1",
+      "instance_id": 900,
+      "slot_id": "cloud-a.sample",
+      "sample_slot": 0
+    },
+    {
+      "id": "activate-a",
+      "op": "audio.advance_frames",
+      "frames": 128
+    },
+    {
+      "id": "assign-b",
+      "op": "application.command",
+      "action": "device.asset-assign.v1",
+      "instance_id": 900,
+      "slot_id": "cloud-b.sample",
+      "sample_slot": 1
+    },
+    {
+      "id": "activate-b",
+      "op": "audio.advance_frames",
+      "frames": 128
+    },
+    {
+      "id": "idle",
+      "op": "wait.idle",
+      "maximum_cycles": 256
+    },
+    {
+      "id": "binding-a",
+      "op": "assert.state",
+      "field": "device_asset",
+      "instance_id": 900,
+      "slot_index": 0,
+      "equals": 1
+    },
+    {
+      "id": "binding-b",
+      "op": "assert.state",
+      "field": "device_asset",
+      "instance_id": 900,
+      "slot_index": 1,
+      "equals": 2
+    },
+    {
+      "id": "select",
+      "op": "application.command",
+      "action": "track.select.v1",
+      "track_id": 9
+    },
+    {
+      "id": "connect-a",
+      "op": "midi.connect",
+      "endpoint": "keys-a"
+    },
+    {
+      "id": "connect-b",
+      "op": "midi.connect",
+      "endpoint": "keys-b"
+    },
+    {
+      "id": "note-a",
+      "op": "midi.note_on",
+      "endpoint": "keys-a",
+      "channel": 0,
+      "note": 60,
+      "velocity": 110
+    },
+    {
+      "id": "note-b",
+      "op": "midi.note_on",
+      "endpoint": "keys-b",
+      "channel": 0,
+      "note": 60,
+      "velocity": 100
+    },
+    {
+      "id": "both",
+      "op": "audio.capture",
+      "name": "both",
+      "frames": 4096
+    },
+    {
+      "id": "both-audible",
+      "op": "assert.audio",
+      "capture": "both",
+      "predicate": "non_silence",
+      "minimum": 0.000001
+    },
+    {
+      "id": "disconnect-a",
+      "op": "midi.disconnect",
+      "endpoint": "keys-a"
+    },
+    {
+      "id": "one",
+      "op": "audio.capture",
+      "name": "one",
+      "frames": 2048
+    },
+    {
+      "id": "one-audible",
+      "op": "assert.audio",
+      "capture": "one",
+      "predicate": "non_silence",
+      "minimum": 0.000001
+    },
+    {
+      "id": "selection-change",
+      "op": "application.command",
+      "action": "track.select.v1",
+      "track_id": 10
+    },
+    {
+      "id": "release-b",
+      "op": "midi.note_off",
+      "endpoint": "keys-b",
+      "channel": 0,
+      "note": 60,
+      "velocity": 0
+    },
+    {
+      "id": "retire",
+      "op": "audio.advance_frames",
+      "frames": 48000
+    },
+    {
+      "id": "retired",
+      "op": "audio.capture",
+      "name": "retired",
+      "frames": 512
+    },
+    {
+      "id": "silent",
+      "op": "assert.audio",
+      "capture": "retired",
+      "predicate": "silence",
+      "threshold": 0.000001
+    },
+    {
+      "id": "save",
+      "op": "project.save",
+      "path": "granular-assets.ngp",
+      "name": "Granular assets"
+    },
+    {
+      "id": "reopen",
+      "op": "project.reopen_fresh",
+      "path": "granular-assets.ngp"
+    },
+    {
+      "id": "reopen-idle",
+      "op": "wait.idle",
+      "maximum_cycles": 256
+    },
+    {
+      "id": "restored-a",
+      "op": "assert.state",
+      "field": "device_asset",
+      "instance_id": 900,
+      "slot_index": 0,
+      "equals": 1
+    },
+    {
+      "id": "restored-b",
+      "op": "assert.state",
+      "field": "device_asset",
+      "instance_id": 900,
+      "slot_index": 1,
+      "equals": 2
+    },
+    {
+      "id": "reconnect-b",
+      "op": "midi.connect",
+      "endpoint": "keys-b"
+    },
+    {
+      "id": "restored-note",
+      "op": "midi.note_on",
+      "endpoint": "keys-b",
+      "channel": 0,
+      "note": 64,
+      "velocity": 100
+    },
+    {
+      "id": "restored-render",
+      "op": "audio.capture",
+      "name": "restored",
+      "frames": 4096
+    },
+    {
+      "id": "restored-audible",
+      "op": "assert.audio",
+      "capture": "restored",
+      "predicate": "non_silence",
+      "minimum": 0.000001
+    },
+    {
+      "id": "panic",
+      "op": "application.command",
+      "action": "transport.panic.v1"
+    },
+    {
+      "id": "panic-render",
+      "op": "audio.advance_frames",
+      "frames": 48000
+    },
+    {
+      "id": "panic-capture",
+      "op": "audio.capture",
+      "name": "panic",
+      "frames": 512
+    },
+    {
+      "id": "panic-silent",
+      "op": "assert.audio",
+      "capture": "panic",
+      "predicate": "silence",
+      "threshold": 0.000001
+    }
+  ]
+}

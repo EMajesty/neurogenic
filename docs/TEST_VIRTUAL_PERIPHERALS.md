@@ -83,6 +83,13 @@ instrument playback. External-MIDI tracks use only the raw router. Endpoint
 disconnect releases exactly the ownership retained for that source; the test
 adapter no longer calls `AudioEngine::trigger_synth()` directly.
 
+TEST-003A carries the production source identity into `ApplicationCommand` and
+maps each held note to its original track, device instance and `NoteIdentity`.
+Native sampler pads, the legacy/native subtractive synth and generic devices
+therefore release only the matching endpoint or controller session, even after
+selection changes. Disconnect drains only that adapter's retained ownership;
+PANIC remains the explicit all-source operation.
+
 PTY `ControllerSerialTransport`, optional ALSA virtual endpoints and extended
 stress remain environment-dependent groups. PTY evidence is not USB CDC
 acceptance; ALSA virtual ports are not physical MIDI acceptance. Future

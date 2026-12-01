@@ -13,8 +13,13 @@ The runner uses a small schema-owned, test-only JSON reader rather than adding
 a second runtime dependency or exposing a general-purpose parser API. It
 validates a complete file before constructing an application. A
 file is limited to 256 KiB, 16 JSON nesting levels and 1,024 ordered steps.
-One advance or PCM capture is limited to ten minutes at 48 kHz; generated
-fixtures are limited to one minute. Sample rate, block size, callback
+The reader rejects duplicate keys, malformed escapes and numbers, integer and
+floating overflow, unpaired UTF-16 surrogates, and unescaped controls; valid
+surrogate pairs are decoded to UTF-8. One advance or PCM capture is limited to
+ten minutes at 48 kHz; generated fixtures are limited to one minute. Aggregate
+budgets additionally cap processed frames, generated assets, retained PCM,
+control/synchronization work, traces, artifacts and wall-clock execution.
+Sample rate, block size, callback
 partitions, MIDI ports, scalar arguments and stable step IDs are checked.
 Unknown schema versions, operations and structural fields fail with a filename,
 step index and field path. JSON cannot execute shell commands, load scripts or
@@ -66,7 +71,7 @@ controller or MIDI transport evidence.
   `audio.advance_ticks`, `audio.advance_beats`, `audio.advance_bars`, and
   `audio.capture`.
 - Assets/persistence: `asset.generate`, `asset.import`, `project.save`,
-  `project.open`.
+  `project.open`, and fresh-application `project.reopen_fresh`.
 - Reference Controller V2: `controller.connect`, `disconnect`, `reconnect`,
   `reset`, `press`, `release`, `tap`, `hold`, `rotate`, optional encoder
   `push`, `sync`, and bounded deterministic heartbeat fault delivery.
@@ -77,7 +82,7 @@ controller or MIDI transport evidence.
 - Assertions: `assert.state`, `assert.audio`, and `assert.midi_output`.
 
 State assertions currently cover stable project/history/track and controller
-connection observations. PCM assertions cover finite output, silence,
+connection observations plus stable generic-device asset bindings. PCM assertions cover finite output, silence,
 non-silence, exact frame count and an explicit RMS range. TEST-004 will add
 managed reference audio and spectral evidence.
 

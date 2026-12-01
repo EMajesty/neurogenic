@@ -1,0 +1,148 @@
+{
+  "schema": "neurogenic.workflow.v1",
+  "id": "musical.controller-midi-ownership",
+  "name": "Controller and MIDI independent ownership",
+  "group": "declarative-commit",
+  "peripherals": {
+    "controller": {
+      "personality": "baseline-1.3"
+    },
+    "midi": [
+      {
+        "id": "keys",
+        "port": 3
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "new",
+      "op": "application.command",
+      "action": "project.new.v1",
+      "name": "Mixed ownership"
+    },
+    {
+      "id": "track",
+      "op": "application.command",
+      "action": "track.create.v1",
+      "track_id": 7,
+      "name": "Synth",
+      "length": 3840,
+      "instrument_id": "synth.subtractive.v1",
+      "instance_id": 7
+    },
+    {
+      "id": "sync",
+      "op": "audio.advance_frames",
+      "frames": 128
+    },
+    {
+      "id": "select",
+      "op": "application.command",
+      "action": "track.select.v1",
+      "track_id": 7
+    },
+    {
+      "id": "pad-mode",
+      "op": "application.command",
+      "action": "pad.mode-select.v1",
+      "mode": "pad"
+    },
+    {
+      "id": "controller-connect",
+      "op": "controller.connect"
+    },
+    {
+      "id": "sound",
+      "op": "controller.tap",
+      "control": "page.4"
+    },
+    {
+      "id": "controller-note",
+      "op": "controller.press",
+      "control": "pad.1"
+    },
+    {
+      "id": "controller-cycle",
+      "op": "control.cycle"
+    },
+    {
+      "id": "midi-connect",
+      "op": "midi.connect",
+      "endpoint": "keys"
+    },
+    {
+      "id": "midi-note",
+      "op": "midi.note_on",
+      "endpoint": "keys",
+      "channel": 0,
+      "note": 60,
+      "velocity": 100
+    },
+    {
+      "id": "both",
+      "op": "audio.capture",
+      "name": "both",
+      "frames": 256
+    },
+    {
+      "id": "both-audible",
+      "op": "assert.audio",
+      "capture": "both",
+      "predicate": "non_silence",
+      "minimum": 0.000001
+    },
+    {
+      "id": "controller-disconnect",
+      "op": "controller.disconnect"
+    },
+    {
+      "id": "release-cycle",
+      "op": "control.cycle"
+    },
+    {
+      "id": "midi-remains",
+      "op": "audio.capture",
+      "name": "midi-remains",
+      "frames": 512
+    },
+    {
+      "id": "midi-audible",
+      "op": "assert.audio",
+      "capture": "midi-remains",
+      "predicate": "non_silence",
+      "minimum": 0.000001
+    },
+    {
+      "id": "midi-release",
+      "op": "midi.note_off",
+      "endpoint": "keys",
+      "channel": 0,
+      "note": 60,
+      "velocity": 0
+    },
+    {
+      "id": "retire",
+      "op": "audio.advance_frames",
+      "frames": 48000
+    },
+    {
+      "id": "retired",
+      "op": "audio.capture",
+      "name": "retired",
+      "frames": 256
+    },
+    {
+      "id": "silent",
+      "op": "assert.audio",
+      "capture": "retired",
+      "predicate": "silence",
+      "threshold": 0.000001
+    },
+    {
+      "id": "panic",
+      "op": "application.command",
+      "action": "transport.panic.v1"
+    }
+  ]
+}

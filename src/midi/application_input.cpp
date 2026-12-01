@@ -34,6 +34,8 @@ bool MidiApplicationInput::release(const Source &source,
             command.arguments = {{"note", std::int64_t(source.note)},
                                  {"instance_id", std::int64_t(target.instance)}};
         }
+        command.source_id = "midi:" + std::to_string(source.port) + ":" +
+            std::to_string(source.channel);
         const auto result = application_->execute(command);
         if (!result.accepted) last_error_ = result.error;
         return result.accepted;
@@ -107,6 +109,8 @@ void MidiApplicationInput::receive(const MidiMessage &message) {
             {"velocity", double(message.data2) / 127.0},
             {"instance_id", std::int64_t(target.instance)}};
     }
+    command.source_id = "midi:" + std::to_string(source.port) + ":" +
+        std::to_string(source.channel);
     const auto result = application_->execute(command);
     if (!result.accepted) {
         ++rejected_; last_error_ = result.error; return;

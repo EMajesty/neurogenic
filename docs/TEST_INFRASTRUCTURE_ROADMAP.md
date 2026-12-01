@@ -15,7 +15,8 @@ process-level appliance fixtures are the starting point.
 - **TEST-003 — declarative musical workflows (implemented foundation).** A
   bounded versioned JSON schema maps typed steps onto the TEST-001/TEST-002
   production paths. Commit workflows cover project/history, controller,
-  MIDI, sequencing, sample import and granular missing-asset behavior; richer
+  MIDI, sequencing, sample import, source-owned disconnect retirement and
+  transactional granular asset binding; richer
   recording, automation, effect and frontend workflows remain explicit gaps.
 - **TEST-004 — PCM evidence.** Frame-exact assertions, tolerance-qualified
   reference audio, onset/event diagnostics and compact failure artifacts.
@@ -38,5 +39,6 @@ before Task 104A3 expands the granular instrument.
 
 TEST-001 through TEST-003 are documented in `TEST_HARNESS.md`,
 `TEST_VIRTUAL_PERIPHERALS.md` and `TEST_WORKFLOW_FORMAT.md`. Their remaining
-application blocker is stable generic device-asset slot authoring; the harness
-is ready for TEST-004 PCM evidence and later drivers.
+former generic device-asset slot blocker is closed for identity-owned sample
+requirements. A custom asset browser remains UI follow-up; the harness is ready
+for TEST-004 PCM evidence and later drivers.

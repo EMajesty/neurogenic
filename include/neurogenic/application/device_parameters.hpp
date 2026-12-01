@@ -15,6 +15,7 @@ struct GenericDeviceInstanceSnapshot {
     DeviceRoutingId routing{};
     bool bypass{}, missing{};
     std::vector<DeviceInstanceState::ParameterValue> parameters;
+    std::vector<DeviceAssetId> assets;
 };
 
 struct GenericDeviceInteractionSnapshot {
