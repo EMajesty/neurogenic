@@ -1,0 +1,17 @@
+{
+  "schema": "neurogenic.workflow-coverage.v1",
+  "generated_for": "TEST-003",
+  "entries": [
+    {"requirement":"project lifecycle and history","workflow":"project.lifecycle-history","boundary":"application-command","pcm":false,"status":"covered"},
+    {"requirement":"controller navigation and modifier","workflow":"controller.protocol13-navigation","boundary":"production-controller-protocol","pcm":true,"status":"covered"},
+    {"requirement":"contextual parameter input","workflow":"controller.protocol14-parameter","boundary":"production-controller-protocol","pcm":false,"status":"covered"},
+    {"requirement":"controller fault recovery","workflow":"controller.protocol-recovery","boundary":"production-controller-protocol","pcm":false,"status":"covered"},
+    {"requirement":"independent MIDI note ownership","workflow":"midi.overlapping-endpoints","boundary":"production-midi-message","pcm":true,"status":"covered"},
+    {"requirement":"pattern playback","workflow":"musical.sequencer-pattern","boundary":"application-command","pcm":true,"status":"covered"},
+    {"requirement":"sample import","workflow":"musical.sample-import","boundary":"application-command","pcm":false,"status":"covered"},
+    {"requirement":"audible dual-cloud granular assets","workflow":"device.granular-missing-asset","boundary":"application-command","pcm":true,"status":"blocked-generic-device-asset-binding"},
+    {"requirement":"live recording and overdub","workflow":null,"boundary":"focused-cpp-test","pcm":true,"status":"not-yet-declarative"},
+    {"requirement":"generated Slint interaction","workflow":null,"boundary":"rendered-slint-test","pcm":false,"status":"TEST-005"},
+    {"requirement":"physical controller and MIDI","workflow":null,"boundary":"physical","pcm":false,"status":"TEST-008"}
+  ]
+}

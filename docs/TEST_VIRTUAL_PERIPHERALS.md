@@ -4,6 +4,11 @@ TEST-002 adds test-only adapters around production controller and MIDI
 boundaries. They are linked through `neurogenic_test_support`; appliance builds
 do not depend on them.
 
+TEST-003 consumes these adapters through typed JSON operations. The declarative
+layer does not bypass framing or action dispatch and does not own another MIDI
+note router. `MidiApplicationInput` is shared with normal application startup,
+so virtual message evidence follows the selected production track/device path.
+
 ## Reference Controller V2
 
 `VirtualReferenceController` owns the production `ControllerHost` and

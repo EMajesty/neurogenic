@@ -1,11 +1,25 @@
 #include "support/scenario_harness.hpp"
 #include "support/virtual_peripherals.hpp"
+#include "support/declarative_workflow.hpp"
 #include <algorithm>
 #include <iostream>
+#include <sstream>
 
 using namespace neurogenic;
 using namespace neurogenic::testing;
 namespace {
+std::string result_json_escape(std::string_view input) {
+    std::ostringstream out;
+    for (const unsigned char value : input) switch (value) {
+    case '"': out << "\\\""; break; case '\\': out << "\\\\"; break;
+    case '\b': out << "\\b"; break; case '\f': out << "\\f"; break;
+    case '\n': out << "\\n"; break; case '\r': out << "\\r"; break;
+    case '\t': out << "\\t"; break;
+    default: if (value < 0x20) { const char *digits = "0123456789abcdef";
+        out << "\\u00" << digits[value >> 4] << digits[value & 15]; } else out << char(value);
+    }
+    return out.str();
+}
 void accepted(ScenarioContext &scenario, const CommandResult &result,
               std::string action) {
     scenario.require(result.accepted, std::move(action), "accepted", result.error);
@@ -354,16 +368,76 @@ ScenarioRegistry scenarios() {
 int main(int argc, char **argv) {
     std::string selection = "all"; bool group{}, list{}, machine{true};
     std::uint64_t seed = 1;
+    std::optional<std::uint64_t> workflow_seed;
+    std::optional<std::vector<std::size_t>> workflow_partitions;
+    std::filesystem::path workflow_path;
+    bool validate_workflows{}, list_workflows{};
     auto output = std::filesystem::temp_directory_path() / "neurogenic-scenario-artifacts";
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--list") list = true;
         else if (argument == "--scenario" && i + 1 < argc) selection = argv[++i];
         else if (argument == "--group" && i + 1 < argc) { selection = argv[++i]; group = true; }
-        else if (argument == "--seed" && i + 1 < argc) seed = std::stoull(argv[++i]);
+        else if (argument == "--seed" && i + 1 < argc) { seed = std::stoull(argv[++i]); workflow_seed = seed; }
         else if (argument == "--output" && i + 1 < argc) output = argv[++i];
+        else if ((argument == "--workflow" || argument == "--workflow-directory") && i + 1 < argc)
+            workflow_path = argv[++i];
+        else if (argument == "--validate-workflows") validate_workflows = true;
+        else if (argument == "--list-workflows") list_workflows = true;
+        else if (argument == "--id" && i + 1 < argc) { selection = argv[++i]; group = false; }
+        else if (argument == "--partitions" && i + 1 < argc) {
+            std::vector<std::size_t> values; std::stringstream input(argv[++i]); std::string value;
+            while (std::getline(input, value, ',')) values.push_back(std::stoull(value));
+            if (values.empty() || std::any_of(values.begin(), values.end(), [](auto value) { return value == 0; })) {
+                std::cerr << "callback partitions must be nonzero\n"; return 2;
+            }
+            workflow_partitions = std::move(values);
+        }
         else if (argument == "--human") machine = false;
         else { std::cerr << "unknown scenario option: " << argument << '\n'; return 2; }
+    }
+    if (!workflow_path.empty()) {
+        std::string discovery_error; const auto files = discover_workflows(workflow_path, discovery_error);
+        if (!discovery_error.empty()) { std::cerr << discovery_error << '\n'; return 2; }
+        std::vector<DeclarativeWorkflow> workflows; bool valid = true;
+        for (const auto &file : files) {
+            DeclarativeWorkflow workflow; WorkflowDiagnostic diagnostic;
+            if (!load_workflow(file, workflow, diagnostic)) {
+                valid = false; std::cerr << diagnostic.message() << '\n'; continue;
+            }
+            if (std::any_of(workflows.begin(), workflows.end(), [&](const auto &existing) {
+                    return existing.identity == workflow.identity;
+                })) {
+                valid = false; std::cerr << file << ": $.id: duplicate workflow identity\n";
+                continue;
+            }
+            if (list_workflows) std::cout << workflow.identity << '\t' << workflow.group << '\t'
+                                          << workflow.source.string() << '\n';
+            workflows.push_back(std::move(workflow));
+        }
+        if (!valid || files.empty()) return valid ? 2 : 1;
+        if (validate_workflows || list_workflows) {
+            std::cout << "neurogenic.workflow.validation.v1 valid=" << workflows.size() << '\n';
+            return 0;
+        }
+        std::size_t selected{}, passed{}, operations{}, assertions{};
+        for (const auto &workflow : workflows) {
+            if (selection != "all" && (group ? workflow.group != selection : workflow.identity != selection)) continue;
+            ++selected; const auto result = run_workflow(workflow, output, workflow_seed, workflow_partitions);
+            operations += result.operations; assertions += result.assertions;
+            if (result.passed) ++passed;
+            std::cout << "{\"schema\":\"neurogenic.workflow-result.v1\",\"workflow\":\""
+                      << workflow.identity << "\",\"status\":\""
+                      << (result.passed ? "passed" : "failed") << "\",\"operations\":"
+                      << result.operations << ",\"assertions\":" << result.assertions;
+            if (!result.diagnostic.empty()) std::cout << ",\"diagnostic\":\""
+                                                       << result_json_escape(result.diagnostic) << '"';
+            std::cout << "}\n";
+        }
+        if (!selected) { std::cerr << "no declarative workflow matched selection\n"; return 2; }
+        std::cout << "neurogenic.workflow.summary.v1 passed=" << passed << " selected=" << selected
+                  << " operations=" << operations << " assertions=" << assertions << '\n';
+        return passed == selected ? 0 : 1;
     }
     const auto registry = scenarios();
     if (list) {

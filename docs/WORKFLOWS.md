@@ -28,6 +28,13 @@ controller grid and GUI model. Deterministic PCM16 fixtures and simulated
 six-channel audio/MIDI events are created in a temporary directory and removed
 after each run.
 
+TEST-003 also publishes executable `neurogenic.workflow.v1` files under
+`tests/scenarios`. They reuse the same production fixture and identify whether
+each step entered through an application command, Reference Controller V2
+protocol, MIDI message, persistence or audio boundary. See
+`TEST_WORKFLOW_FORMAT.md`; the JSON library supplements rather than replaces
+the focused C++ acceptance scenarios.
+
 ```sh
 cmake --preset dev
 cmake --build --preset dev

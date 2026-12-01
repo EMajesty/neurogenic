@@ -700,6 +700,7 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=6"
     TIMEOUT 30)
   add_library(neurogenic_test_support STATIC
+    tests/support/declarative_workflow.cpp
     tests/support/scenario_harness.cpp
     tests/support/virtual_peripherals.cpp)
   target_include_directories(neurogenic_test_support PUBLIC
@@ -751,6 +752,24 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION
       "neurogenic.virtual-peripheral-tests.v1 passed=6"
     TIMEOUT 15)
+  add_executable(neurogenic_declarative_workflow_tests
+    tests/declarative_workflow_tests.cpp)
+  target_link_libraries(neurogenic_declarative_workflow_tests PRIVATE
+    neurogenic_test_support)
+  add_test(NAME neurogenic_declarative_workflow_tests
+    COMMAND neurogenic_declarative_workflow_tests)
+  set_tests_properties(neurogenic_declarative_workflow_tests PROPERTIES
+    PASS_REGULAR_EXPRESSION
+      "neurogenic.declarative-workflow-tests.v1 passed=10"
+    TIMEOUT 20)
+  add_test(NAME neurogenic_workflows_declarative_commit
+    COMMAND neurogenic-scenario-runner --workflow-directory
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios --group declarative-commit
+      --output ${CMAKE_CURRENT_BINARY_DIR}/declarative-workflow-artifacts)
+  set_tests_properties(neurogenic_workflows_declarative_commit PROPERTIES
+    PASS_REGULAR_EXPRESSION
+      "neurogenic.workflow.summary.v1 passed="
+    TIMEOUT 30)
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)
   target_link_libraries(neurogenic_integration_validation PRIVATE

@@ -91,12 +91,20 @@ neurogenic-scenario-runner --list
 neurogenic-scenario-runner --scenario sequencer-timing --seed 42 \
   --output /tmp/neurogenic-scenarios
 neurogenic-scenario-runner --group commit --seed 104001
+neurogenic-scenario-runner --workflow-directory tests/scenarios \
+  --group declarative-commit --seed 42
 ```
 
 The default output is newline-delimited `neurogenic.scenario-result.v1` JSON.
 Failures return nonzero and write compact `neurogenic.scenario-failure.v1`
 JSON. WAV output is opt-in. Complete projects and long audio are not copied by
 default.
+
+TEST-003 adds bounded `neurogenic.workflow.v1` JSON over this same fixture and
+typed operation stream; see `TEST_WORKFLOW_FORMAT.md`. Declarative steps retain
+their real application, protocol, MIDI, audio or assertion boundary. Expected
+unsupported capabilities are executable blocker records, not passing musical
+acceptance claims.
 
 ## Input and observation boundaries
 

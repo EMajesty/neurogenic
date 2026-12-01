@@ -4,6 +4,15 @@ Status uses the classifications defined in `IMPLEMENTATION_AUDIT.md`. “Test”
 means the cited test executed a meaningful result; none of these workflows was
 performed on physical hardware during Task 080.
 
+TEST-003 adds stable declarative workflow identities rather than promoting all
+rows to end-to-end acceptance. `project.lifecycle-history`,
+`midi.overlapping-endpoints`, `musical.sequencer-pattern` and
+`musical.sample-import` exercise application/MIDI paths; controller workflows
+exercise the production protocol boundary. Coverage classification is also
+published in `audit/testing/TEST_003_COVERAGE.json`. Existing focused C++ tests,
+rendered Slint evidence and physical-only requirements remain separately
+classified.
+
 | # | Workflow and required path | Existing path and evidence | Blocking gap / workaround | Status |
 |---|---|---|---|---|
 | 1 | Empty project: New, name, create tracks, choose instruments | `project.new.v1`, `track.create.v1`, Browser New; project tests | Slint has no create/delete track UI and New uses a fixed “Untitled” name. Use semantic/CLI path. | B/P |

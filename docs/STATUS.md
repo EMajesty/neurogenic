@@ -1185,3 +1185,14 @@ descriptors and ordinary scheduler routing. Independent legacy instances
 migrate atomically; explicitly shared instances and voice-scoped modulation
 remain supported on the legacy compatibility path. Sampler migration and
 physical validation remain open.
+
+## TEST-003 declarative workflows (2026-12-01)
+
+The scenario runner now validates and executes bounded
+`neurogenic.workflow.v1` JSON through the production application fixture,
+Reference Controller V2 framing and MIDI message boundary. Short workflows
+cover project/history persistence, controller 1.3/1.4 interaction, independent
+MIDI ownership, sequenced PCM, sample import and granular missing-asset safety.
+Missing generic device asset authoring, richer recording/automation workflows,
+generated Slint steps and physical transport remain explicitly blocked rather
+than inferred from focused tests.

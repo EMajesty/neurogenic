@@ -7,6 +7,10 @@
 > earlier 16/8/8 assumptions below describe the implemented provisional profile,
 > not the authoritative V2 assignment.
 
+TEST-003 protocol workflows exercise the current authoritative generated
+inventory in software. They do not constitute physical layout, USB, RGB,
+touchscreen or ergonomic acceptance; those remain TEST-008.
+
 The dedicated profile in `full_performance_profile()` maps 16 grid controls,
 eight contextual encoders, eight contextual functions, page controls and six
 navigation controls. Page buttons select controller-local contexts

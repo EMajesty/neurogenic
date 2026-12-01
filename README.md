@@ -31,7 +31,9 @@ The production catalogue also contains the bounded dual-cloud milestone
 
 Deterministic production-path workflow tests are available through
 `neurogenic-scenario-runner`; see `docs/TEST_HARNESS.md` for scenario authoring,
-virtual-time semantics and failure artifacts.
+virtual-time semantics and failure artifacts. Versioned JSON acceptance
+workflows under `tests/scenarios` are documented in
+`docs/TEST_WORKFLOW_FORMAT.md`.
 
 **An open-source platform for building your own electronic musical instrument.**
 

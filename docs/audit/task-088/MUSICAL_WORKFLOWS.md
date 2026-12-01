@@ -3,6 +3,12 @@
 “Block” is the first point a standalone user cannot continue through the
 intended workflow. Tests cited are host evidence, not hardware validation.
 
+TEST-003 adds repeatable JSON evidence for project/history, sample import,
+native synth sequencing/MIDI, track state, native-effect persistence and
+granular missing-asset behavior. It does not upgrade the recording,
+automation, generated-UI or physical rows below; see
+`../testing/TEST_003_COVERAGE.json`.
+
 | Workflow | Production path and evidence | First block / workaround | Result |
 |---|---|---|---|
 | Create, save, reopen project | Browser/keyboard → `project.new/save-as/open.v1` → generation save in `project.cpp`; `workflow_scenarios` restores audible beat | none for basic project; multi-asset recovery is not atomic | Complete basic |

@@ -28,6 +28,11 @@ Browser operations differently without translating them into V2 page indices.
 Stable musical identities and semantic arguments remain the interoperability
 boundary.
 
+TEST-003 encodes those boundaries as typed declarative operations. A workflow
+cannot claim controller or MIDI evidence by issuing a direct application
+command, and an expected unsupported step remains a blocker record. The
+machine-readable mapping is `audit/testing/TEST_003_COVERAGE.json`.
+
 Multi-control workflows should compose logical controls and stable semantic
 targets through [gesture ownership](INPUT_GESTURES.md), not physical positions
 or a second musical-state authority.

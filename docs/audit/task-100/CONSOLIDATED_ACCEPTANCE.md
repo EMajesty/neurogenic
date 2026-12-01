@@ -19,6 +19,7 @@ controller and appliance acceptance is NOT RUN.
 | 098G timing | authored timing + quantization metadata + one prepared swing/microtiming transform | exact ticks/frames, PCM, synth and simulated MIDI; fresh-engine equivalence | Implemented; triplet swing grids and automation-lane transforms deferred |
 | 099 checkpoints | ApplicationService transient value; mixer/modulation/timeline publications | PCM/launch/MIDI-safe state, history, queue-pressure failure/retry | Implemented narrow scope; no single atomic multi-domain admission |
 | HW-006B protocol 1.4 | production codec/host/session and negotiated inventories | golden frames, compatibility personalities, feedback convergence | Host implemented with complete 1.3 fallback; physical HW-007 firmware interoperability NOT RUN |
+| TEST-003 workflows | TEST-001 fixture plus TEST-002 controller/MIDI boundaries | 10 commit JSON workflows, 105 operations, 19 assertions and PCM where classified | Implemented bounded foundation; richer recording/automation/Slint and physical workflows remain open |
 
 All workflows use stable semantic actions, Reference Controller V2 gesture
 ownership, and the same generated Slint callbacks where documented in their

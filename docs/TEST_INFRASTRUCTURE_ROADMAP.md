@@ -12,8 +12,11 @@ process-level appliance fixtures are the starting point.
 - **TEST-002 — virtual peripherals (implemented foundation).** Reference Controller V2 and MIDI devices
   drive production input adapters. The finalized controller has P1–P8 at the
   right in two columns/four rows and F1–F8 below the display.
-- **TEST-003 — declarative musical workflows.** Data-driven authoring, live
-  input, recording, playback, device, persistence and recovery scenarios.
+- **TEST-003 — declarative musical workflows (implemented foundation).** A
+  bounded versioned JSON schema maps typed steps onto the TEST-001/TEST-002
+  production paths. Commit workflows cover project/history, controller,
+  MIDI, sequencing, sample import and granular missing-asset behavior; richer
+  recording, automation, effect and frontend workflows remain explicit gaps.
 - **TEST-004 — PCM evidence.** Frame-exact assertions, tolerance-qualified
   reference audio, onset/event diagnostics and compact failure artifacts.
 - **TEST-005 — rendered Slint interaction.** Real generated callbacks,
@@ -33,6 +36,7 @@ CI; longer fuzz/endurance suites run separately; physical acceptance runs only
 on owner hardware. TEST-001 through TEST-004 are the recommended foundation
 before Task 104A3 expands the granular instrument.
 
-TEST-001 is documented in `TEST_HARNESS.md`. Its remaining application blocker
-is stable generic device-asset slot authoring; the harness itself is ready for
-TEST-002 and TEST-003 adapters.
+TEST-001 through TEST-003 are documented in `TEST_HARNESS.md`,
+`TEST_VIRTUAL_PERIPHERALS.md` and `TEST_WORKFLOW_FORMAT.md`. Their remaining
+application blocker is stable generic device-asset slot authoring; the harness
+is ready for TEST-004 PCM evidence and later drivers.
