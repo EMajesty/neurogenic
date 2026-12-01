@@ -1716,6 +1716,10 @@ bool ControllerHost::receive(const ControllerPacket &p,
     else if (p.type == ControllerMessageType::reset) {
         state_.connection = ControllerConnection::negotiating;
         connected();
+    } else {
+        error = "unsupported controller input message type";
+        ++state_.dropped_input;
+        return false;
     }
     error.clear();
     return true;

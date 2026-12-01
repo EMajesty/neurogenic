@@ -102,8 +102,9 @@ default.
 
 Scenarios label direct commands as application-semantic evidence. Controller
 navigation uses actual `ControllerSession` gesture/action dispatch, but is not
-yet protocol-transport or physical hardware evidence. TEST-002 will add virtual
-protocol and MIDI transports. Snapshots expose page/focus, modal/modifiers,
+yet protocol-transport or physical hardware evidence. TEST-002 now adds a
+production-framed virtual controller and MIDI platform-message endpoints; see
+`TEST_VIRTUAL_PERIPHERALS.md`. Snapshots expose page/focus, modal/modifiers,
 selection, transport/recording, authored state, transaction/history state,
 parameters, dirty state and controller state; PCM comes only from the engine.
 

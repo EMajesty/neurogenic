@@ -700,7 +700,8 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=6"
     TIMEOUT 30)
   add_library(neurogenic_test_support STATIC
-    tests/support/scenario_harness.cpp)
+    tests/support/scenario_harness.cpp
+    tests/support/virtual_peripherals.cpp)
   target_include_directories(neurogenic_test_support PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/support)
   target_link_libraries(neurogenic_test_support PUBLIC neurogenic_engine)
@@ -723,6 +724,13 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION
       "neurogenic.scenario.summary.v1 passed=6 selected=6"
     TIMEOUT 30)
+  add_test(NAME neurogenic_scenarios_peripheral
+    COMMAND neurogenic-scenario-runner --group peripheral --seed 2002
+      --output ${CMAKE_CURRENT_BINARY_DIR}/scenario-peripheral-artifacts)
+  set_tests_properties(neurogenic_scenarios_peripheral PROPERTIES
+    PASS_REGULAR_EXPRESSION
+      "neurogenic.scenario.summary.v1 passed=12 selected=12"
+    TIMEOUT 30)
   add_executable(neurogenic_scenario_harness_tests
     tests/scenario_harness_tests.cpp)
   target_link_libraries(neurogenic_scenario_harness_tests PRIVATE
@@ -732,6 +740,16 @@ if(NEUROGENIC_BUILD_TESTS)
   set_tests_properties(neurogenic_scenario_harness_tests PROPERTIES
     PASS_REGULAR_EXPRESSION
       "neurogenic.scenario-harness-tests.v1 passed=16"
+    TIMEOUT 15)
+  add_executable(neurogenic_virtual_peripheral_tests
+    tests/virtual_peripheral_tests.cpp)
+  target_link_libraries(neurogenic_virtual_peripheral_tests PRIVATE
+    neurogenic_test_support)
+  add_test(NAME neurogenic_virtual_peripheral_tests
+    COMMAND neurogenic_virtual_peripheral_tests)
+  set_tests_properties(neurogenic_virtual_peripheral_tests PROPERTIES
+    PASS_REGULAR_EXPRESSION
+      "neurogenic.virtual-peripheral-tests.v1 passed=6"
     TIMEOUT 15)
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)

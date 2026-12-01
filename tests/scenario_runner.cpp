@@ -1,4 +1,5 @@
 #include "support/scenario_harness.hpp"
+#include "support/virtual_peripherals.hpp"
 #include <algorithm>
 #include <iostream>
 
@@ -149,6 +150,182 @@ void granular_smoke(ScenarioContext &scenario) {
     // cannot be proven without bypassing the application authority.
 }
 
+void controller_baseline(ScenarioContext &scenario) {
+    scenario.step("negotiate baseline Reference Controller V2 over production framing");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture); std::string error;
+    scenario.require(controller.connect(error), "protocol 1.3 negotiation", {}, error);
+    scenario.require(controller.protocol_state().protocol_minor == 3 &&
+        controller.protocol_state().inventory_valid && controller.protocol_state().input_state_valid,
+        "baseline inventory and state synchronization");
+}
+void controller_optional(ScenarioContext &scenario) {
+    scenario.step("negotiate independent protocol 1.4 optional capabilities");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture, ReferenceV2Personality::push_and_rgb);
+    std::string error; scenario.require(controller.connect(error), "protocol 1.4 negotiation", {}, error);
+    const auto state = controller.protocol_state();
+    scenario.require(state.protocol_minor == 4 && state.optional_push_inventory_valid &&
+        state.optional_rgb_inventory_valid, "optional capability negotiation");
+    scenario.require(controller.push_encoder(1, error), "optional encoder push", {}, error);
+}
+void controller_parameter(ScenarioContext &scenario) {
+    scenario.step("adjust an authored parameter and observe protocol feedback");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture, ReferenceV2Personality::push_and_rgb);
+    std::string error; scenario.require(controller.connect(error), "controller connect", {}, error);
+    scenario.require(controller.tap("page.4", error), "Sound page", {}, error);
+    (void)fixture.process_control_cycle();
+    const auto before = std::get<double>(fixture.application().parameters().get("synth.cutoff")->current_value);
+    scenario.require(controller.rotate("parameter.1", 2, error), "P1 protocol rotate", {}, error);
+    (void)fixture.process_control_cycle();
+    const auto after = std::get<double>(fixture.application().parameters().get("synth.cutoff")->current_value);
+    controller.publish_feedback();
+    scenario.require(before != after && controller.last_led(NG_V2_PARAMETER_1).has_value(),
+                     "authoritative parameter and LED feedback");
+}
+void controller_modifier(ScenarioContext &scenario) {
+    scenario.step("exercise ordered modifier and pad ownership");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture); std::string error;
+    scenario.require(controller.connect(error), "controller connect", {}, error);
+    scenario.require(controller.press("edit.shift", error) && controller.press("pad.1", error) &&
+        controller.release("pad.1", error) && controller.release("edit.shift", error),
+        "SHIFT pad ordering", {}, error);
+    (void)fixture.process_control_cycle();
+    scenario.require(!controller.session_state().modifiers.shift && fixture.advance_frames(128).rms() == 0,
+                     "modifier release and selection silence");
+}
+void controller_disconnect_note(ScenarioContext &scenario) {
+    scenario.step("disconnect while a production pad-owned note is held");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    create_track(scenario, fixture, 1, std::string(subtractive_instrument_id), 1);
+    accepted(scenario, fixture.command("track.select.v1", {{"track_id", std::int64_t(1)}}), "select track");
+    VirtualReferenceController controller(fixture); std::string error;
+    accepted(scenario, fixture.command("pad.mode-select.v1", {{"mode", std::string("pad")}}), "pad mode");
+    scenario.require(controller.connect(error) && controller.tap("page.4", error),
+        "protocol Sound navigation", {}, error);
+    (void)fixture.process_control_cycle();
+    scenario.require(controller.press("pad.1", error), "protocol pad note-on", {}, error);
+    (void)fixture.process_control_cycle(); const auto active = fixture.advance_frames(256);
+    controller.disconnect(); (void)fixture.process_control_cycle();
+    scenario.require(controller.reconnect(error), "controller reconnect", {}, error);
+    const auto tail = fixture.advance_frames(48'000);
+    const auto retired = fixture.advance_frames(1024);
+    scenario.require(active.finite() && tail.finite() && retired.rms() < 1e-7 &&
+        !controller.session_state().modifiers.shift,
+                     "disconnect ownership reconciliation");
+}
+void controller_recovery(ScenarioContext &scenario) {
+    scenario.step("inject fragmented corrupt protocol data and recover");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture); std::string error;
+    scenario.require(controller.connect(error), "controller connect", {}, error);
+    const auto invalid = controller.invalid_frames();
+    scenario.require(controller.deliver({ControllerMessageType::heartbeat, 99,
+        std::vector<std::uint8_t>(8)}, {.fragments = {1, 2}, .corrupt_crc = true}, error),
+        "corrupt-frame delivery", {}, error);
+    scenario.observe(fixture, ScenarioInputBoundary::protocol_controller,
+        "controller.corrupt-heartbeat", "deliver fragmented corrupt frame",
+        {{"fragments", "1,2"}, {"corrupt_crc", "true"},
+         {"delivered_bytes", std::to_string(controller.delivered_bytes().size())}},
+        "decoder-rejected");
+    scenario.require(controller.invalid_frames() > invalid && controller.synchronize(error) &&
+        controller.tap("page.2", error), "protocol rejection and recovery", {}, error);
+}
+void controller_pressure(ScenarioContext &scenario) {
+    scenario.step("reject bounded transport pressure and preserve PANIC");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture, ReferenceV2Personality::baseline_1_3, 16);
+    std::string error;
+    scenario.require(controller.connect(error), "controller connect", {}, error);
+    controller.publish_feedback(false);
+    const bool backpressured = controller.protocol_state().feedback_revision !=
+        fixture.application().snapshot().revision;
+    for (std::size_t pass = 0; pass < 256 &&
+         controller.protocol_state().feedback_revision != fixture.application().snapshot().revision;
+         ++pass) {
+        (void)controller.drain_feedback(); controller.publish_feedback(false);
+    }
+    (void)controller.drain_feedback(); controller.publish_feedback(false);
+    scenario.require(backpressured &&
+        controller.protocol_state().feedback_revision == fixture.application().snapshot().revision,
+        "bounded feedback queue convergence");
+    scenario.require(!controller.deliver({ControllerMessageType::heartbeat, 3,
+        std::vector<std::uint8_t>(8)}, {.fragments = {1}, .maximum_delivered_bytes = 4}, error),
+        "bounded transport pressure rejection");
+    accepted(scenario, fixture.command("transport.panic.v1"), "PANIC after pressure");
+    scenario.require(controller.synchronize(error), "post-pressure synchronization", {}, error);
+}
+void midi_note_lifecycle(ScenarioContext &scenario) {
+    scenario.step("play and release the production synth through MidiMapper");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    create_track(scenario, fixture, 1, std::string(subtractive_instrument_id), default_synth_instance_id);
+    accepted(scenario, fixture.command("track.select.v1", {{"track_id", std::int64_t(1)}}), "select track");
+    VirtualMidiEndpoint midi(fixture, 1, "keyboard"); std::string error;
+    scenario.require(midi.connect(error) && midi.note_on(0, 60, 110, 1, error), "MIDI note-on", {}, error);
+    const auto audio = fixture.advance_frames(512);
+    scenario.require(midi.note_on(0, 60, 0, 2, error), "zero-velocity note-off", {}, error);
+    scenario.require(audio.finite() && audio.rms() > 0, "audible production MIDI note");
+}
+void midi_multiple_endpoints(ScenarioContext &scenario) {
+    scenario.step("retain overlapping equal-pitch ownership from two MIDI ports");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    create_track(scenario, fixture, 1, std::string(subtractive_instrument_id), default_synth_instance_id);
+    accepted(scenario, fixture.command("track.select.v1", {{"track_id", std::int64_t(1)}}), "select track");
+    VirtualMidiEndpoint a(fixture, 1, "a"), b(fixture, 2, "b"); std::string error;
+    scenario.require(a.connect(error) && b.connect(error) && a.note_on(0, 60, 100, 1, error) &&
+        b.note_on(0, 60, 100, 2, error), "independent MIDI note ownership", {}, error);
+    scenario.require(fixture.advance_frames(256).rms() > 0, "overlapping MIDI endpoints audible");
+    scenario.require(a.note_off(0, 60, 0, 3, error), "first endpoint release", {}, error);
+    const auto remaining = fixture.advance_frames(256);
+    scenario.require(remaining.rms() > 0, "first endpoint released second endpoint ownership");
+    scenario.require(b.note_off(0, 60, 0, 4, error), "second endpoint release", {}, error);
+}
+void midi_clock(ScenarioContext &scenario) {
+    scenario.step("drive production external transport and clock following");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    accepted(scenario, fixture.command("midi.clock-source-set.v1", {{"source", std::string("external")}}), "external clock");
+    VirtualMidiEndpoint midi(fixture, 1, "clock"); std::string error;
+    scenario.require(midi.connect(error) && midi.realtime(0xfa, 1, error), "MIDI Start", {}, error);
+    for (std::uint64_t i = 0; i < 12; ++i) {
+        scenario.require(midi.realtime(0xf8, 20'833'333ULL * (i + 1), error), "MIDI Clock", {}, error);
+        (void)fixture.advance_frames(64);
+    }
+    scenario.require(fixture.engine().external_clock_state().available &&
+        midi.realtime(0xfc, 300'000'000, error), "clock acquisition and Stop", {}, error);
+}
+void mixed_inputs(ScenarioContext &scenario) {
+    scenario.step("combine protocol controller and MIDI ownership");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    VirtualReferenceController controller(fixture); VirtualMidiEndpoint midi(fixture, 1, "keyboard");
+    std::string error; scenario.require(controller.connect(error) && midi.connect(error), "mixed peripherals", {}, error);
+    scenario.require(controller.press("edit.shift", error) && midi.note_on(0, 64, 100, 1, error) &&
+        controller.release("edit.shift", error) && midi.note_off(0, 64, 0, 2, error),
+        "independent controller and MIDI release", {}, error);
+    (void)fixture.advance_frames(128);
+    scenario.require(!controller.session_state().modifiers.shift, "controller modifier not stuck");
+}
+void midi_output(ScenarioContext &scenario) {
+    scenario.step("observe sequenced output from the production MIDI scheduler");
+    ApplicationFixture fixture({.seed = scenario.seed}); new_project(scenario, fixture);
+    create_track(scenario, fixture, 3, std::string(external_midi_instrument_id), 3);
+    accepted(scenario, fixture.command("track.select.v1", {{"track_id", std::int64_t(3)}}), "select MIDI track");
+    accepted(scenario, fixture.command("track.midi-destination-set.v1",
+        {{"port", std::int64_t(2)}, {"channel", std::int64_t(3)}}), "MIDI destination");
+    accepted(scenario, fixture.command("track.note-target-set.v1", {{"note", std::int64_t(60)}}), "note target");
+    accepted(scenario, fixture.command("step.toggle.v1", {{"step", std::int64_t(0)},
+        {"duration_ticks", std::int64_t(120)}}), "MIDI step");
+    accepted(scenario, fixture.command("transport.restart.v1"), "transport restart");
+    (void)fixture.advance_frames(8'000);
+    VirtualMidiEndpoint observer(fixture, 1, "output-observer"); std::string error;
+    scenario.require(observer.connect(error), "output observer", {}, error);
+    const auto output = observer.drain_output();
+    scenario.require(std::any_of(output.begin(), output.end(), [](const auto &packet) {
+        return packet.port == 2 && (packet.bytes[0] & 0xf0) == 0x90 && (packet.bytes[0] & 0x0f) == 2;
+    }), "sequenced MIDI output identity");
+}
+
 ScenarioRegistry scenarios() {
     ScenarioRegistry registry;
     registry.add({"empty-project-lifecycle", "commit", empty_project});
@@ -157,6 +334,18 @@ ScenarioRegistry scenarios() {
     registry.add({"controller-navigation", "commit", controller_navigation});
     registry.add({"undo-redo-persistence", "commit", undo_persistence});
     registry.add({"native-granular-smoke", "commit", granular_smoke});
+    registry.add({"controller-baseline-negotiation", "peripheral", controller_baseline});
+    registry.add({"controller-optional-capabilities", "peripheral", controller_optional});
+    registry.add({"controller-page-parameter", "peripheral", controller_parameter});
+    registry.add({"controller-modifier-pad", "peripheral", controller_modifier});
+    registry.add({"controller-disconnect-note", "peripheral", controller_disconnect_note});
+    registry.add({"controller-protocol-recovery", "peripheral", controller_recovery});
+    registry.add({"controller-queue-pressure", "peripheral", controller_pressure});
+    registry.add({"midi-note-lifecycle", "peripheral", midi_note_lifecycle});
+    registry.add({"midi-overlapping-endpoints", "peripheral", midi_multiple_endpoints});
+    registry.add({"midi-transport-clock", "peripheral", midi_clock});
+    registry.add({"controller-midi-interaction", "peripheral", mixed_inputs});
+    registry.add({"midi-output", "peripheral", midi_output});
     return registry;
 }
 }

@@ -6,6 +6,12 @@ actual engine PCM capture, bounded synchronization and the
 see `TEST_HARNESS.md`. Generic device asset-slot authoring remains the blocker
 to audible application-level granular scenarios.
 
+TEST-002 adds test-only production-protocol Reference Controller V2
+personalities, bounded byte-stream fault injection, real LED feedback
+observation and virtual MIDI endpoints at the platform message boundary.
+Baseline 1.3 and optional 1.4 capabilities share canonical production inventory
+identities. PTY/ALSA virtual transport checks remain environment-dependent.
+
 Task 104A now has a playable production milestone: `synth.granular.v1` uses two
 independent prepared sample clouds and one bounded grain budget through the
 common native lifecycle. Stable dual-cloud parameters, polyphonic NoteIdentity
