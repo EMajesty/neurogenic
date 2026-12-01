@@ -50,9 +50,21 @@ int main() {
             "built-in inventory or revision mismatch");
     const auto *granular = registry.resolve("synth.granular.v1");
     require(granular && granular->category == DeviceCategory::instrument &&
-                granular->source_factory && granular->parameters.size() == 50 &&
+                granular->source_factory && granular->parameters.size() == 67 &&
                 granular->asset_requirements.size() == 2,
             "production granular inventory is inaccurate");
+    const auto granular_parameter = [&](std::string_view id) {
+        return std::find_if(granular->parameters.begin(), granular->parameters.end(),
+            [&](const auto &parameter) { return parameter.id.value == id; });
+    };
+    require(granular_parameter("decay") != granular->parameters.end() &&
+                granular_parameter("sustain") != granular->parameters.end() &&
+                granular_parameter("cloud-a-seed") != granular->parameters.end() &&
+                granular_parameter("cloud-b-density-sync") != granular->parameters.end() &&
+                granular_parameter("resonance") != granular->parameters.end() &&
+                granular_parameter("resonance")->available &&
+                granular_parameter("resonance")->modulatable,
+            "production granular musical descriptors are incomplete");
     require(std::all_of(builtins.devices.begin(), builtins.devices.end(),
                         [](const auto &device) {
                             const auto expected =

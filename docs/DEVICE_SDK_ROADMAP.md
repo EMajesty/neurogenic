@@ -10,7 +10,10 @@ build the granular effect and rolling buffer; Task 104D drone and Task 104E
 drum synthesis remain independent.
 
 Task 104A2 establishes strict shared admission and generation-aware ownership.
-The TEST-001–004 harness foundation should precede Task 104A3 musical expansion.
+Task 104A3 uses the TEST-001–004 harness foundation for full ADSR, deterministic
+authored variation, pitch modes, host-tempo scheduling and resonant tone
+shaping. Generated asset-slot UI, transport seek re-phasing, reviewed portable
+presets and physical listening remain explicit acceptance work before 104B.
 
 Task 101C3 establishes the mixed legacy/generic processing bridge, unified
 graph history and stable ordinary automation/modulation destinations needed by

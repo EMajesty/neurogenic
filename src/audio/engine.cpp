@@ -3431,7 +3431,10 @@ void AudioEngine::process(std::span<float> left,
             graph.graph->process(
                 left.first(frames), right.first(frames),
                 {ready_device_events_.get(), ready_count},
-                {callback_frame, 0, 120.0, transport_playing_}, &mixer_);
+                {callback_frame,
+                 static_cast<std::uint64_t>(std::max<MusicalTick>(0,
+                     repeat_tick_at_frame(transport_frame_, rate_, project_tempo_bpm_))),
+                 project_tempo_bpm_, transport_playing_}, &mixer_);
         }
     }
     mixer_.process(left.first(frames), right.first(frames),
@@ -3440,7 +3443,10 @@ void AudioEngine::process(std::span<float> left,
                                     : std::span<float>{},
                    physical_output_channels_, active_devices,
                    {ready_device_events_.get(), ready_count},
-                   {callback_frame, 0, 120.0, transport_playing_});
+                   {callback_frame,
+                    static_cast<std::uint64_t>(std::max<MusicalTick>(0,
+                        repeat_tick_at_frame(transport_frame_, rate_, project_tempo_bpm_))),
+                    project_tempo_bpm_, transport_playing_});
     float follower_peak{};
     for (std::size_t frame = 0; frame < frames; ++frame)
         follower_peak =
@@ -3508,7 +3514,10 @@ void AudioEngine::process(std::span<float> left,
     mixer_.process_master_effects(
         left.first(frames), right.first(frames), active_devices,
         {ready_device_events_.get(), ready_count},
-        {callback_frame, 0, 120.0, transport_playing_});
+        {callback_frame,
+         static_cast<std::uint64_t>(std::max<MusicalTick>(0,
+             repeat_tick_at_frame(transport_frame_, rate_, project_tempo_bpm_))),
+         project_tempo_bpm_, transport_playing_});
     const auto effect_begin = monitoring
                                   ? std::chrono::steady_clock::now()
                                   : std::chrono::steady_clock::time_point{};

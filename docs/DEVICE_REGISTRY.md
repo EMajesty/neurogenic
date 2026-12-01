@@ -44,6 +44,12 @@ functional `synth.granular.v1` dual-cloud prepared-asset factory; the Task 103
 granular reference remains a separate SDK development fixture. No C++
 shared-library ABI is frozen.
 
+Granular implementation 1.1 preserves the original 50 descriptor indices and
+appends 17 stable identities for decay/sustain/velocity, per-cloud seeds and
+variation, pitch modes and host-tempo scheduling. Its NDS2 state remains
+identity-owned, so older projects receive descriptor defaults without ordinal
+remapping.
+
 ## Native inventory
 
 The built-in entry point registers sample instrument (`sample.main`),

@@ -133,6 +133,9 @@ int main() {
         const auto partitioned = render_partition(divided, 99);
         require(contiguous == partitioned, "callback partition independent output");
         require(render_partition(one, 100) != contiguous, "seed changes output");
+        const auto seeded = render_partition(one, 321);
+        require(seeded == render_partition(one, 321),
+                "authored seed is not reproducible");
 
         std::array<float, 1> single_source{0.75F};
         Kernel boundaries(48000, 1);
@@ -168,11 +171,14 @@ int main() {
         cloud_a.set_source(source_view(constant, 48000));
         cloud_b.set_source(source_view(constant, 48000));
         cloud_a.set_parameters(edge); cloud_b.set_parameters(edge);
-        cloud_a.set_shared_admission(&shared); cloud_b.set_shared_admission(&shared);
-        require(cloud_a.trigger(0) && cloud_b.trigger(0) && cloud_a.trigger(0),
-                "shared budget accepts first three grains");
-        require(!cloud_b.trigger(0) && shared.active == 3 && shared.rejected == 1,
-                "clouds compete deterministically for final shared slot");
+        cloud_a.set_shared_admission(&shared, 0); cloud_b.set_shared_admission(&shared, 1);
+        cloud_a.set_shared_requesting(true); cloud_b.set_shared_requesting(true);
+        require(cloud_a.trigger(0) && cloud_a.trigger(0) &&
+                    !cloud_a.trigger(0) && cloud_b.trigger(0),
+                "shared contention reserves a deterministic share for both clouds");
+        require(!cloud_b.trigger(0) && shared.active == 3 && shared.rejected == 2 &&
+                    shared.active_by_owner[0] == 2 && shared.active_by_owner[1] == 1,
+                "shared final-slot fairness and diagnostics");
         cloud_a.set_grain_limit(0); // disabling A retains its two active grains
         shared.limit = 1;           // reducing below active permits natural retirement only
         require(!cloud_b.trigger(0) && shared.active == 3,
@@ -252,9 +258,22 @@ int main() {
                 "register production granular instrument");
         const auto *production = production_registry.resolve("synth.granular.v1");
         require(production && production->source_factory &&
-                    production->parameters.size() == 50 &&
+                    production->parameters.size() == 67 &&
                     production->asset_requirements.size() == 2,
                 "dual-cloud production descriptor");
+        const auto production_parameter = [&](std::string_view id) -> const DeviceParameterDescriptor * {
+            const auto found = std::find_if(production->parameters.begin(),
+                production->parameters.end(), [&](const auto &parameter) {
+                    return parameter.id.value == id;
+                });
+            return found == production->parameters.end() ? nullptr : &*found;
+        };
+        require(production_parameter("decay") && production_parameter("sustain") &&
+                    production_parameter("cloud-a-pitch-mode") &&
+                    production_parameter("cloud-a-density-sync") &&
+                    production_parameter("resonance") &&
+                    production_parameter("resonance")->available,
+                "production musical parameter inventory");
         auto second_sample = std::make_shared<Sample>(*sample);
         for (std::size_t i = 0; i < second_sample->interleaved.size(); ++i)
             second_sample->interleaved[i] = std::cos(static_cast<float>(i) * 0.021F);
@@ -355,6 +374,38 @@ int main() {
                     cloud_b_captured.assets == cloud_b_state.assets,
                 "empty Cloud A slot survives state capture");
         cloud_b_processor->deactivate();
+
+        auto synchronized_state = production_state;
+        synchronized_state.instance = {106};
+        for (auto &value : synchronized_state.parameter_values) {
+            if (value.id.value == "cloud-b-enabled") value.value = 0.0F;
+            if (value.id.value == "cloud-balance") value.value = -1.0F;
+            if (value.id.value == "cloud-a-density-sync") value.value = 2.0F;
+            if (value.id.value == "cloud-a-duration") value.value = 250.0F;
+            if (value.id.value == "attack") value.value = 0.001F;
+            if (value.id.value == "decay") value.value = 0.001F;
+            if (value.id.value == "sustain") value.value = 1.0F;
+        }
+        auto synchronized_processor = production->source_factory();
+        require(synchronized_processor->prepare(production_spec,
+                    synchronized_state, error), "prepare synchronized granular voice");
+        synchronized_processor->activate();
+        std::array<float, 1024> stopped_left{}, stopped_right{}, playing_left{}, playing_right{};
+        const std::array<DeviceEvent, 1> synchronized_note{{
+            {DeviceEventType::note_on, 0, 0, {106}, {1, 9, 1}, 1.0F, 60}}};
+        DeviceProcessContext stopped_context{silence, silence, stopped_left,
+            stopped_right, synchronized_note, {0, 0, 120.0, false}, {106}, 48000};
+        synchronized_processor->process(stopped_context);
+        require(std::all_of(stopped_left.begin(), stopped_left.end(),
+                    [](float value) { return value == 0.0F; }),
+                "tempo-synchronized cloud must pause while transport is stopped");
+        DeviceProcessContext playing_context{silence, silence, playing_left,
+            playing_right, {}, {1024, 41, 120.0, true}, {106}, 48000};
+        synchronized_processor->process(playing_context);
+        require(std::any_of(playing_left.begin(), playing_left.end(),
+                    [](float value) { return std::abs(value) > 1e-7F; }),
+                "tempo-synchronized cloud follows host transport");
+        synchronized_processor->deactivate();
         production_processor->reset();
         production_left.fill(0); production_right.fill(0);
         const std::array<DeviceEvent, 1> no_events{{}};

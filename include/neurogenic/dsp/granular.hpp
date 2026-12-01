@@ -11,6 +11,12 @@ namespace neurogenic::granular {
 enum class Window : std::uint8_t { hann, triangle, tukey, rectangular };
 enum class Interpolation : std::uint8_t { linear, cubic };
 enum class Boundary : std::uint8_t { stop, wrap, clamp };
+enum class PitchVariationMode : std::uint8_t {
+    continuous,
+    chromatic,
+    major_scale,
+    octave
+};
 
 struct SourceView {
     using Reader = float (*)(const void *, std::size_t, std::uint16_t) noexcept;
@@ -38,6 +44,7 @@ struct Parameters {
     float density_variation{};         // [0, 1]
     float pitch_semitones{};           // [-48, 48]
     float pitch_variation{};           // semitones [0, 24]
+    PitchVariationMode pitch_variation_mode{PitchVariationMode::continuous};
     float reverse_probability{};       // [0, 1]
     float amplitude{0.25F};             // [0, 1]
     float amplitude_variation{};        // [0, 1]
@@ -66,6 +73,8 @@ struct SharedAdmission {
     std::uint64_t started{};
     std::uint64_t rejected{};
     std::uint64_t retired{};
+    std::array<std::uint16_t, 2> active_by_owner{};
+    std::array<bool, 2> requesting{};
 };
 
 struct Trigger {
@@ -85,7 +94,10 @@ class Kernel {
     void set_source(SourceView) noexcept;
     void set_parameters(Parameters) noexcept;
     void set_grain_limit(std::uint16_t limit) noexcept;
-    void set_shared_admission(SharedAdmission *admission) noexcept;
+    void set_shared_admission(SharedAdmission *admission,
+                              std::uint8_t owner = 0) noexcept;
+    void set_shared_requesting(bool requesting) noexcept;
+    void set_seed(std::uint64_t seed) noexcept;
     void set_voice_gain(std::uint32_t voice, float gain) noexcept;
     [[nodiscard]] std::uint64_t voice_generation(std::uint32_t voice) const noexcept;
     [[nodiscard]] const Parameters &parameters() const noexcept { return parameters_; }
@@ -146,6 +158,7 @@ class Kernel {
     std::uint16_t grain_limit_{maximum_grains};
     std::uint16_t active_grains_{};
     SharedAdmission *shared_admission_{};
+    std::uint8_t shared_owner_{};
 };
 
 } // namespace neurogenic::granular

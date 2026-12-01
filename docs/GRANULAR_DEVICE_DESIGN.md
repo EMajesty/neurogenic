@@ -8,10 +8,12 @@ fixture, not a production instrument.
 
 ## Task 104A — granular instrument
 
-The first production milestone is registered as `synth.granular.v1`: two
+The production instrument is registered as `synth.granular.v1`: two
 independent prepared sample clouds share one deterministic per-instance grain
-budget and ordinary polyphonic note ownership. See `GRANULAR_INSTRUMENT.md` for
-implemented controls and the remaining tempo/pitch-mode/visualization gates.
+budget and ordinary polyphonic note ownership. Task 104A3 adds full ADSR,
+authored randomness, pitch modes, host-tempo density/traversal, resonant tone
+shaping and alternating cloud admission. See `GRANULAR_INSTRUMENT.md` for the
+remaining UI, phase-lock, preset and physical-listening gates.
 
 Build a project-authored sample selector on the prepared asset handoff; retain
 stable NoteIdentity-to-voice ownership; add note envelopes, source traversal,
@@ -39,8 +41,8 @@ kernel.
 
 ## Remaining production decisions
 
-- project-to-SDK asset selection and authored traversal are host policy;
-- note-release envelopes and grain-tail policy need musical design;
+- generated Sound asset-slot selection remains a host presentation task;
+- transport discontinuity phase-lock and project-scale selection need musical design;
 - CPU admission must choose practical per-device grain budgets, especially on
   the unmeasured G10;
 - anti-aliasing, transient preservation and phase-coherent stretching are not

@@ -18,7 +18,17 @@ observation and virtual MIDI endpoints at the platform message boundary.
 Baseline 1.3 and optional 1.4 capabilities share canonical production inventory
 identities. PTY/ALSA virtual transport checks remain environment-dependent.
 
-Task 104A now has a playable production milestone: `synth.granular.v1` uses two
+Task 104A3 advances the playable `synth.granular.v1` milestone with full ADSR,
+velocity response, deterministic per-cloud seeds and gain/pan/timing variation,
+continuous/chromatic/C-major/octave pitch modes, host-tempo density/traversal,
+a bounded resonant low-pass and alternating cloud admission. The stereo audit
+corrected a workflow that accidentally exercised the synth instead of the
+sampler; controlled 440/660 Hz production sample playback preserves distinct
+channels. Generated asset-slot selection, transport-seek phase locking,
+portable presets, dedicated visualization and physical listening remain open,
+so complete Task 104A acceptance is not claimed.
+
+Task 104A originally established a playable production milestone: `synth.granular.v1` uses two
 independent prepared sample clouds and one bounded grain budget through the
 common native lifecycle. Stable dual-cloud parameters, polyphonic NoteIdentity
 ownership, per-note attack/release, explicit continuous generation and generic

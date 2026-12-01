@@ -29,5 +29,9 @@ never steals existing grains or expands the host event buffer.
 capacity, and a reduced over-budget pool admits nothing until natural
 retirement restores capacity. It reserves one
 kernel voice for explicit continuous generation and admits up to fifteen note
-voices (default eight). These are desktop-validated engineering limits, not
-G10 performance guarantees.
+voices (default eight). Simultaneously requesting clouds receive deterministic
+half-shares (A owns an odd remainder), idle capacity is borrowable, and callback
+service order alternates per sample. It does not yet
+provide weighted fairness among every voice or an engine-wide multi-instance
+grain reservation. These are desktop-validated engineering limits, not G10
+performance guarantees.

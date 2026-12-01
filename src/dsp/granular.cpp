@@ -39,8 +39,19 @@ void Kernel::set_grain_limit(std::uint16_t limit) noexcept {
     grain_limit_ = std::min<std::uint16_t>(limit, maximum_grains);
 }
 
-void Kernel::set_shared_admission(SharedAdmission *admission) noexcept {
+void Kernel::set_shared_admission(SharedAdmission *admission,
+                                  std::uint8_t owner) noexcept {
     shared_admission_ = admission;
+    shared_owner_ = std::min<std::uint8_t>(owner, 1);
+}
+
+void Kernel::set_shared_requesting(bool requesting) noexcept {
+    if (shared_admission_)
+        shared_admission_->requesting[shared_owner_] = requesting;
+}
+
+void Kernel::set_seed(std::uint64_t seed) noexcept {
+    seed_ = seed ? seed : 1;
 }
 
 void Kernel::set_voice_gain(std::uint32_t index, float gain) noexcept {
@@ -61,6 +72,8 @@ void Kernel::set_parameters(Parameters value) noexcept {
     value.density_variation = finite_clamp(value.density_variation, 0.0F, 1.0F, 0.0F);
     value.pitch_semitones = finite_clamp(value.pitch_semitones, -48.0F, 48.0F, 0.0F);
     value.pitch_variation = finite_clamp(value.pitch_variation, 0.0F, 24.0F, 0.0F);
+    if (value.pitch_variation_mode > PitchVariationMode::octave)
+        value.pitch_variation_mode = PitchVariationMode::continuous;
     value.reverse_probability = finite_clamp(value.reverse_probability, 0.0F, 1.0F, 0.0F);
     value.amplitude = finite_clamp(value.amplitude, 0.0F, 1.0F, 0.25F);
     value.amplitude_variation = finite_clamp(value.amplitude_variation, 0.0F, 1.0F, 0.0F);
@@ -116,7 +129,15 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     if (!source_.valid() || voice_index >= voices_.size()) {
         ++diagnostics_.rejected; return false;
     }
+    const auto fair_share = shared_admission_ &&
+                            shared_admission_->requesting[0] &&
+                            shared_admission_->requesting[1]
+        ? static_cast<std::uint16_t>((shared_admission_->limit +
+                                     (shared_owner_ == 0 ? 1 : 0)) / 2)
+        : std::numeric_limits<std::uint16_t>::max();
     if (active_grains_ >= grain_limit_ ||
+        (shared_admission_ &&
+         shared_admission_->active_by_owner[shared_owner_] >= fair_share) ||
         (shared_admission_ && shared_admission_->active >= shared_admission_->limit)) {
         ++diagnostics_.rejected;
         if (shared_admission_) ++shared_admission_->rejected;
@@ -136,8 +157,23 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     const auto duration_scale = std::max(0.05F, 1.0F + bipolar(parameters_.duration_variation));
     const auto duration = std::max(1U, static_cast<std::uint32_t>(std::llround(
         parameters_.duration_ms * duration_scale * sample_rate_ / 1000.0)));
-    const auto semitones = parameters_.pitch_semitones + voice.pitch +
-                           bipolar(parameters_.pitch_variation);
+    auto variation = bipolar(parameters_.pitch_variation);
+    switch (parameters_.pitch_variation_mode) {
+    case PitchVariationMode::continuous: break;
+    case PitchVariationMode::chromatic:
+        variation = std::round(variation); break;
+    case PitchVariationMode::major_scale: {
+        constexpr std::array<int, 7> scale{0, 2, 4, 5, 7, 9, 11};
+        const auto degree = static_cast<int>(std::llround(variation * 7.0F / 12.0F));
+        const auto octave = degree >= 0 ? degree / 7 : -((-degree + 6) / 7);
+        const auto index = degree - octave * 7;
+        variation = static_cast<float>(octave * 12 + scale[static_cast<std::size_t>(index)]);
+        break;
+    }
+    case PitchVariationMode::octave:
+        variation = 12.0F * std::round(variation / 12.0F); break;
+    }
+    const auto semitones = parameters_.pitch_semitones + voice.pitch + variation;
     auto increment = std::pow(2.0, static_cast<double>(semitones) / 12.0) *
                      static_cast<double>(source_.sample_rate) / sample_rate_;
     if (random(voice) < parameters_.reverse_probability) increment = -increment;
@@ -156,6 +192,7 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     ++diagnostics_.started;
     if (shared_admission_) {
         ++shared_admission_->active;
+        ++shared_admission_->active_by_owner[shared_owner_];
         ++shared_admission_->started;
     }
     return true;
@@ -260,7 +297,11 @@ void Kernel::process(std::span<float> left, std::span<float> right,
             if (!grain.active) continue;
             if (grain.age >= grain.duration || !position_valid(grain.source, grain.position, grain.boundary)) {
                 grain.active = false; --active_grains_; ++diagnostics_.retired;
-                if (shared_admission_) { --shared_admission_->active; ++shared_admission_->retired; }
+                if (shared_admission_) {
+                    --shared_admission_->active;
+                    --shared_admission_->active_by_owner[shared_owner_];
+                    ++shared_admission_->retired;
+                }
                 continue;
             }
             const auto &owner = voices_[grain.voice];
@@ -274,7 +315,11 @@ void Kernel::process(std::span<float> left, std::span<float> right,
             ++grain.age;
             if (grain.age >= grain.duration) {
                 grain.active = false; --active_grains_; ++diagnostics_.retired;
-                if (shared_admission_) { --shared_admission_->active; ++shared_admission_->retired; }
+                if (shared_admission_) {
+                    --shared_admission_->active;
+                    --shared_admission_->active_by_owner[shared_owner_];
+                    ++shared_admission_->retired;
+                }
             }
         }
         const auto safe = [&](float value) {
@@ -292,6 +337,11 @@ void Kernel::reset() noexcept {
             shared_admission_->active >= active_grains_
                 ? shared_admission_->active - active_grains_ : 0);
         shared_admission_->retired += active_grains_;
+        shared_admission_->active_by_owner[shared_owner_] =
+            shared_admission_->active_by_owner[shared_owner_] >= active_grains_
+                ? shared_admission_->active_by_owner[shared_owner_] - active_grains_
+                : 0;
+        shared_admission_->requesting[shared_owner_] = false;
     }
     grains_ = {}; voices_ = {}; diagnostics_ = {};
     active_grains_ = 0;

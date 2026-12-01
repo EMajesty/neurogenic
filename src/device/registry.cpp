@@ -266,7 +266,7 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     granular.description = "Production dual-cloud native granular instrument";
     granular.factory = DeviceFactoryBoundary::source_factory_reserved;
     granular.source_factory = &native_granular_synth_device_factory;
-    granular.implementation_version = {1, 0, 0};
+    granular.implementation_version = {1, 1, 0};
     granular.state_format = {2};
     granular.asset_requirements = {"cloud-a.sample", "cloud-b.sample"};
     const auto add = [&](std::string id, std::string name, std::string unit,
@@ -301,13 +301,6 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     add("cutoff", "Cutoff", "Hz", 20, 20000, 18000, "overview", 0,
         DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
     add("resonance", "Resonance", "%", 0, 0.95F, 0.1F, "overview", 0);
-    // Reserved for the production resonant tone stage. The current processor
-    // is deliberately one-pole; do not advertise a no-op destination.
-    granular.parameters.back().available = false;
-    granular.parameters.back().read_only = true;
-    granular.parameters.back().automatable = false;
-    granular.parameters.back().modulatable = false;
-    granular.parameters.back().lockable = false;
     add("drive", "Drive", "%", 0, 1, 0, "overview", 0);
     add("output", "Output", "x", 0, 2, 0.7F, "overview", 0);
     add("cloud-balance", "Cloud Balance", "%", -1, 1, 0, "overview", 0);
@@ -360,6 +353,38 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
         add(prefix + std::string("boundary"), "Boundary", "", 0, 2, 1,
             label + std::string("-grain"), grain_page, DeviceParameterKind::enumeration,
             DeviceParameterMapping::linear, {"Stop", "Wrap", "Clamp"});
+    }
+    // Appended identities preserve the runtime indices of every 1.0
+    // descriptor and therefore keep automation/state compatibility.
+    add("decay", "Decay", "s", 0.001F, 5, 0.15F, "voice-envelope", 5,
+        DeviceParameterKind::continuous, DeviceParameterMapping::logarithmic);
+    add("sustain", "Sustain", "%", 0, 1, 0.8F, "voice-envelope", 5);
+    add("velocity-response", "Velocity", "%", 0, 1, 1, "voice-envelope", 5);
+    for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+        const auto prefix = cloud == 0 ? "cloud-a-" : "cloud-b-";
+        const auto group = cloud == 0 ? "cloud-a-texture" : "cloud-b-texture";
+        const auto page = static_cast<std::uint16_t>(6 + cloud);
+        add(prefix + std::string("seed"), "Random Seed", "", 1, 65535,
+            cloud == 0 ? 104 : 105, group, page, DeviceParameterKind::integer);
+        add(prefix + std::string("gain-variation"), "Gain Variation", "%", 0, 1,
+            0, group, page);
+        add(prefix + std::string("pan-variation"), "Pan Variation", "%", 0, 1,
+            0.5F, group, page);
+        add(prefix + std::string("pitch-mode"), "Pitch Mode", "", 0, 3, 0,
+            group, page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear,
+            {"Continuous", "Chromatic", "Major Scale", "Octaves"});
+        add(prefix + std::string("schedule"), "Schedule", "", 0, 1, 0,
+            group, page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear, {"Periodic", "Randomized"});
+        add(prefix + std::string("density-sync"), "Density Sync", "", 0, 6, 0,
+            group, page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear,
+            {"Free", "1/4", "1/8", "1/8 D", "1/8 T", "1/16", "1/16 T"});
+        add(prefix + std::string("traversal-sync"), "Traversal Sync", "", 0, 6, 0,
+            group, page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear,
+            {"Free", "1 bar", "2 bars", "4 bars", "1/2", "1/4", "1/8"});
     }
     if (!registry.register_device(std::move(granular), {}, error)) return false;
     for (const auto [type, name] : {
