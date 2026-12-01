@@ -97,6 +97,24 @@ int main() try {
             optional.protocol_state().input_generation != generation_before_reset,
             "controller reset did not establish a new session generation");
 
+    VirtualReferenceController bounded_trace(fixture,
+        ReferenceV2Personality::baseline_1_3, 256, {2, 16});
+    require(bounded_trace.connect(error), error);
+    for (int i = 0; i < 8; ++i) bounded_trace.publish_feedback();
+    const auto bytes_before_invalid = bounded_trace.delivered_bytes().size();
+    require(!bounded_trace.deliver({ControllerMessageType::heartbeat, 1,
+                std::vector<std::uint8_t>(8)}, {.fragments = {0}}, error) &&
+            bounded_trace.delivered_bytes().size() == bytes_before_invalid,
+            "invalid fault configuration mutated the byte trace");
+    for (std::uint64_t sequence = 2; sequence < 8; ++sequence)
+        (void)bounded_trace.deliver({ControllerMessageType::heartbeat,
+            static_cast<std::uint32_t>(sequence),
+            std::vector<std::uint8_t>(8)}, {}, error);
+    require(bounded_trace.dropped_feedback_trace() > 0 &&
+            bounded_trace.dropped_byte_trace() > 0 &&
+            bounded_trace.delivered_bytes().size() <= 16,
+            "controller traces were not bounded or diagnosed");
+
     VirtualMidiEndpoint keyboard_a(fixture, 1, "keyboard-a");
     VirtualMidiEndpoint keyboard_b(fixture, 2, "keyboard-b");
     require(keyboard_a.connect(error) && keyboard_b.connect(error), error);

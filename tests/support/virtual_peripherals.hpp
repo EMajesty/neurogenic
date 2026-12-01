@@ -4,6 +4,7 @@
 #include "neurogenic/application/controller_protocol.hpp"
 #include "neurogenic/midi/routing.hpp"
 #include "neurogenic/midi/mapping.hpp"
+#include "neurogenic/midi/application_input.hpp"
 #include <deque>
 
 namespace neurogenic::testing {
@@ -27,6 +28,10 @@ struct ControllerFaultPlan {
     bool corrupt_crc{}, duplicate{}, drop{};
     std::size_t maximum_delivered_bytes{controller_maximum_frame * 4};
 };
+struct ControllerTraceLimits {
+    std::size_t feedback_packets{512};
+    std::size_t delivered_bytes{64 * 1024};
+};
 struct ControllerLedObservation {
     std::uint16_t wire_identity{};
     std::uint32_t rgb{};
@@ -40,7 +45,8 @@ class VirtualReferenceController final : public VirtualPeripheral {
     explicit VirtualReferenceController(
         ApplicationFixture &,
         ReferenceV2Personality = ReferenceV2Personality::baseline_1_3,
-        std::size_t queue_capacity = 256);
+        std::size_t queue_capacity = 256,
+        ControllerTraceLimits = {});
     [[nodiscard]] VirtualPeripheralKind kind() const noexcept override {
         return VirtualPeripheralKind::reference_controller_v2;
     }
@@ -74,6 +80,12 @@ class VirtualReferenceController final : public VirtualPeripheral {
     [[nodiscard]] const std::vector<std::uint8_t> &delivered_bytes() const {
         return delivered_bytes_;
     }
+    [[nodiscard]] std::uint64_t dropped_feedback_trace() const noexcept {
+        return dropped_feedback_trace_;
+    }
+    [[nodiscard]] std::uint64_t dropped_byte_trace() const noexcept {
+        return dropped_byte_trace_;
+    }
 
   private:
     ApplicationFixture *fixture_{};
@@ -83,6 +95,10 @@ class VirtualReferenceController final : public VirtualPeripheral {
     std::vector<ControllerPacket> observed_feedback_;
     std::vector<std::uint8_t> delivered_bytes_;
     std::uint64_t last_advance_milliseconds_{};
+    ControllerTraceLimits trace_limits_;
+    std::uint64_t dropped_feedback_trace_{}, dropped_byte_trace_{};
+    void retain_feedback(std::vector<ControllerPacket>);
+    void retain_bytes(std::span<const std::uint8_t>);
 };
 
 class VirtualMidiEndpoint final : public VirtualPeripheral {
@@ -92,7 +108,7 @@ class VirtualMidiEndpoint final : public VirtualPeripheral {
         return VirtualPeripheralKind::midi_input;
     }
     bool connect(std::string &error) override;
-    void disconnect() noexcept override { connected_ = false; }
+    void disconnect() noexcept override;
     [[nodiscard]] bool connected() const noexcept override { return connected_; }
     void advance(std::uint64_t) override {}
     bool bytes(std::span<const std::uint8_t>, std::uint64_t timestamp_ns,
@@ -120,6 +136,7 @@ class VirtualMidiEndpoint final : public VirtualPeripheral {
     std::string identity_;
     bool connected_{};
     MidiMapper mapper_;
+    MidiApplicationInput integration_;
 };
 
 } // namespace neurogenic::testing

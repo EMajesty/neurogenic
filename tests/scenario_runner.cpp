@@ -277,9 +277,10 @@ void midi_multiple_endpoints(ScenarioContext &scenario) {
     scenario.require(a.connect(error) && b.connect(error) && a.note_on(0, 60, 100, 1, error) &&
         b.note_on(0, 60, 100, 2, error), "independent MIDI note ownership", {}, error);
     scenario.require(fixture.advance_frames(256).rms() > 0, "overlapping MIDI endpoints audible");
-    scenario.require(a.note_off(0, 60, 0, 3, error), "first endpoint release", {}, error);
+    a.disconnect();
     const auto remaining = fixture.advance_frames(256);
-    scenario.require(remaining.rms() > 0, "first endpoint released second endpoint ownership");
+    scenario.require(remaining.rms() > 0,
+        "disconnect released first endpoint but retained second endpoint ownership");
     scenario.require(b.note_off(0, 60, 0, 4, error), "second endpoint release", {}, error);
 }
 void midi_clock(ScenarioContext &scenario) {

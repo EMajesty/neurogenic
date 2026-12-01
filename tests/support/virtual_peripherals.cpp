@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <stdexcept>
 
 namespace neurogenic::testing {
 namespace {
@@ -11,9 +12,60 @@ bool valid_data(std::uint8_t value) noexcept { return value < 128; }
 
 VirtualReferenceController::VirtualReferenceController(
     ApplicationFixture &fixture, ReferenceV2Personality personality,
-    std::size_t queue_capacity)
+    std::size_t queue_capacity, ControllerTraceLimits trace_limits)
     : fixture_(&fixture), host_(fixture.application(), queue_capacity,
-          NG_CONTROLLER_V2_DEVICE_ID), firmware_(host_, personality) {}
+          NG_CONTROLLER_V2_DEVICE_ID), firmware_(host_, personality),
+      trace_limits_(trace_limits) {
+    if (!trace_limits_.feedback_packets || !trace_limits_.delivered_bytes ||
+        trace_limits_.feedback_packets > 16'384 ||
+        trace_limits_.delivered_bytes > 4 * 1024 * 1024)
+        throw std::invalid_argument("controller trace limits are outside bounded range");
+}
+
+void VirtualReferenceController::retain_feedback(
+    std::vector<ControllerPacket> feedback) {
+    if (feedback.size() >= trace_limits_.feedback_packets) {
+        dropped_feedback_trace_ += observed_feedback_.size() + feedback.size() -
+                                   trace_limits_.feedback_packets;
+        observed_feedback_.assign(
+            std::make_move_iterator(feedback.end() -
+                static_cast<std::ptrdiff_t>(trace_limits_.feedback_packets)),
+            std::make_move_iterator(feedback.end()));
+        return;
+    }
+    const auto overflow = observed_feedback_.size() + feedback.size() >
+        trace_limits_.feedback_packets
+        ? observed_feedback_.size() + feedback.size() - trace_limits_.feedback_packets
+        : 0;
+    if (overflow) {
+        dropped_feedback_trace_ += overflow;
+        observed_feedback_.erase(observed_feedback_.begin(),
+            observed_feedback_.begin() + static_cast<std::ptrdiff_t>(overflow));
+    }
+    observed_feedback_.insert(observed_feedback_.end(),
+        std::make_move_iterator(feedback.begin()),
+        std::make_move_iterator(feedback.end()));
+}
+
+void VirtualReferenceController::retain_bytes(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() >= trace_limits_.delivered_bytes) {
+        dropped_byte_trace_ += delivered_bytes_.size() + bytes.size() -
+                               trace_limits_.delivered_bytes;
+        delivered_bytes_.assign(bytes.end() -
+            static_cast<std::ptrdiff_t>(trace_limits_.delivered_bytes), bytes.end());
+        return;
+    }
+    const auto overflow = delivered_bytes_.size() + bytes.size() >
+        trace_limits_.delivered_bytes
+        ? delivered_bytes_.size() + bytes.size() - trace_limits_.delivered_bytes
+        : 0;
+    if (overflow) {
+        dropped_byte_trace_ += overflow;
+        delivered_bytes_.erase(delivered_bytes_.begin(),
+            delivered_bytes_.begin() + static_cast<std::ptrdiff_t>(overflow));
+    }
+    delivered_bytes_.insert(delivered_bytes_.end(), bytes.begin(), bytes.end());
+}
 
 bool VirtualReferenceController::connect(std::string &error) {
     if (!firmware_.negotiate()) {
@@ -39,9 +91,7 @@ void VirtualReferenceController::advance(std::uint64_t milliseconds) {
     }
     host_.publish(fixture_->application().snapshot());
     auto feedback = firmware_.drain_host_output();
-    observed_feedback_.insert(observed_feedback_.end(),
-                              std::make_move_iterator(feedback.begin()),
-                              std::make_move_iterator(feedback.end()));
+    retain_feedback(std::move(feedback));
 }
 bool VirtualReferenceController::reconnect(std::string &error) {
     disconnect(); return connect(error);
@@ -102,6 +152,13 @@ bool VirtualReferenceController::reset(std::string &error) {
 }
 bool VirtualReferenceController::deliver(ControllerPacket packet,
     const ControllerFaultPlan &fault, std::string &error) {
+    if (!fault.maximum_delivered_bytes ||
+        fault.maximum_delivered_bytes > 4 * 1024 * 1024 ||
+        std::any_of(fault.fragments.begin(), fault.fragments.end(),
+                    [](std::size_t size) { return size == 0; })) {
+        error = "fault configuration has an invalid fragment or byte budget";
+        return false;
+    }
     auto frame = encode_controller_packet(packet);
     if (fault.corrupt_crc && !frame.empty()) frame.back() ^= 0x80;
     if (fault.drop) { error.clear(); return true; }
@@ -114,23 +171,24 @@ bool VirtualReferenceController::deliver(ControllerPacket packet,
     for (unsigned copy = 0; copy < copies; ++copy)
         stream.insert(stream.end(), frame.begin(), frame.end());
     std::size_t offset{}, fragment{};
+    bool accepted = true;
+    std::string first_error;
     while (offset < stream.size()) {
         const auto requested = fault.fragments.empty() ? stream.size() :
             fault.fragments[fragment++ % fault.fragments.size()];
-        if (!requested) { error = "fault fragment size cannot be zero"; return false; }
         const auto count = std::min(requested, stream.size() - offset);
         decoder_.push(std::span(stream).subspan(offset, count));
-        delivered_bytes_.insert(delivered_bytes_.end(), stream.begin() + offset,
-                                stream.begin() + offset + count);
+        retain_bytes(std::span(stream).subspan(offset, count));
         offset += count;
         while (auto decoded = decoder_.pop()) {
             std::string receive_error;
             if (!host_.receive(*decoded, receive_error)) {
-                error = std::move(receive_error); return false;
+                accepted = false;
+                if (first_error.empty()) first_error = std::move(receive_error);
             }
         }
     }
-    error.clear(); return true;
+    error = std::move(first_error); return accepted;
 }
 void VirtualReferenceController::publish_feedback(bool drain_transport) {
     if (drain_transport) {
@@ -141,9 +199,7 @@ void VirtualReferenceController::publish_feedback(bool drain_transport) {
 }
 std::vector<ControllerPacket> VirtualReferenceController::drain_feedback() {
     auto feedback = firmware_.drain_host_output();
-    observed_feedback_.insert(observed_feedback_.end(),
-                              std::make_move_iterator(feedback.begin()),
-                              std::make_move_iterator(feedback.end()));
+    retain_feedback(std::move(feedback));
     auto result = std::move(observed_feedback_); observed_feedback_.clear(); return result;
 }
 ControllerProtocolState VirtualReferenceController::protocol_state() const { return host_.snapshot(); }
@@ -169,21 +225,17 @@ VirtualReferenceController::observe_led(std::uint16_t wire) const {
 
 VirtualMidiEndpoint::VirtualMidiEndpoint(ApplicationFixture &fixture,
     MidiPortId port, std::string identity)
-    : fixture_(&fixture), port_(port), identity_(std::move(identity)) {
-    mapper_.set_raw_handler([this](const MidiMessage &message) {
-        (void)fixture_->application().receive_midi(
-            {message.port, {message.status, message.data1, message.data2},
-             message.size, message.timestamp_ns, fixture_->audio_frame()});
-    });
-    mapper_.set_note_event_handler([this](std::uint8_t note, float velocity, bool on) {
-        fixture_->engine().trigger_synth(note, velocity, on);
-    });
-}
+    : fixture_(&fixture), port_(port), identity_(std::move(identity)),
+      integration_(mapper_, fixture.application()) {}
 bool VirtualMidiEndpoint::connect(std::string &error) {
     if (!port_ || port_ > maximum_midi_ports || identity_.empty()) {
         error = "virtual MIDI endpoint identity or port is invalid"; return false;
     }
     connected_ = true; error.clear(); return true;
+}
+void VirtualMidiEndpoint::disconnect() noexcept {
+    if (connected_) integration_.disconnect(port_);
+    connected_ = false;
 }
 bool VirtualMidiEndpoint::bytes(std::span<const std::uint8_t> bytes,
     std::uint64_t timestamp, std::string &error) {

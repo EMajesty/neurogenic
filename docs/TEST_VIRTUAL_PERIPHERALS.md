@@ -19,7 +19,11 @@ optional encoder push and input-state synchronization.
 `ControllerFaultPlan` provides bounded deterministic fragmentation,
 duplication, drop and CRC corruption. Explicit packets cover stale generation,
 sequence gaps and unknown messages. The exact delivered bytes remain available
-for failure artifacts. LED_RENDER feedback is selected by canonical wire ID.
+for failure artifacts. `ControllerTraceLimits` bounds both retained byte and
+feedback histories, retaining the newest evidence and reporting discarded trace
+items. Fault plans are completely validated before delivery; rejection of one
+decoded packet does not stop the remaining configured byte stream. LED_RENDER
+feedback is selected by canonical wire ID.
 
 Inventory comes from production `reference_v2_wire_controls()`. The locked
 layout remains eight page buttons above the display, F1–F8 below, P1–P8 at
@@ -66,11 +70,13 @@ The commit suite covers baseline and optional negotiation, semantic dispatch,
 feedback, fragmented stale frames, CRC rejection, reconnectable MIDI endpoints,
 multiple source identities and external clock transport.
 
-The application startup wiring is mirrored exactly: each virtual MIDI endpoint
-feeds a production `MidiMapper`; its raw handler queues the packet to the
-application/engine and its note-event handler drives the selected native synth
-path. This is what makes the note scenarios audible while retaining clock,
-routing and recording capture through the raw handler.
+Application startup and each virtual endpoint share `MidiApplicationInput`.
+That production component receives full source port/channel/note identity,
+queues the raw message once for recording, routing and clock ownership, and
+uses the selected track's ordinary application action for local sample or
+instrument playback. External-MIDI tracks use only the raw router. Endpoint
+disconnect releases exactly the ownership retained for that source; the test
+adapter no longer calls `AudioEngine::trigger_synth()` directly.
 
 PTY `ControllerSerialTransport`, optional ALSA virtual endpoints and extended
 stress remain environment-dependent groups. PTY evidence is not USB CDC

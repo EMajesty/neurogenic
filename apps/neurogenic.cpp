@@ -7,6 +7,7 @@
 #include "neurogenic/audio/sample_manager.hpp"
 #include "neurogenic/core/control_dispatcher.hpp"
 #include "neurogenic/midi/input.hpp"
+#include "neurogenic/midi/application_input.hpp"
 #include "neurogenic/midi/mapping.hpp"
 #include "neurogenic/midi/output.hpp"
 #include "neurogenic/project/project.hpp"
@@ -479,6 +480,7 @@ int main(int argc, char **argv) {
             std::move(editable_timeline));
         neurogenic::ApplicationService application(engine, timeline_service,
                                                    samples);
+        neurogenic::MidiApplicationInput musical_midi(mapper, application);
         neurogenic::ControllerCoordinator controllers(application);
         const auto profile_library_path =
             preference_path.parent_path() / "controller-profiles";
@@ -605,14 +607,6 @@ int main(int argc, char **argv) {
                 throw std::runtime_error(
                     "MIDI controller logical output port conflicts with the "
                     "configured musical MIDI device");
-        mapper.set_raw_handler([&](const neurogenic::MidiMessage &message) {
-            (void)application.receive_midi(
-                {message.port,
-                 {message.status, message.data1, message.data2},
-                 message.size,
-                 message.timestamp_ns,
-                 0});
-        });
         if (startup_project) {
             const auto restored = application.execute(
                 {"project.open.v1", {{"path", project_file}}});
@@ -637,15 +631,6 @@ int main(int argc, char **argv) {
             [&](auto pattern) { return engine.queue_pattern(pattern); },
             [&] { return engine.frame_position(); }, &timeline_service,
             &application.slices());
-        if (synth)
-            mapper.set_note_event_handler(
-                [&](auto note, auto velocity, bool on) {
-                    engine.trigger_synth(note, velocity, on);
-                });
-        else
-            mapper.set_note_handler([&](auto note, auto velocity) {
-                engine.trigger(note, velocity);
-            });
         mapper.map_button(0, 36, "pattern.generate", [&] {
             std::string error;
             if (lua.execute_file(script, error))
