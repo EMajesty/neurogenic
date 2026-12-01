@@ -20,11 +20,13 @@ namespace neurogenic::testing {
 
 struct PcmCapture {
     std::vector<float> left, right;
+    [[nodiscard]] std::uint16_t channels() const noexcept;
     [[nodiscard]] std::size_t frames() const noexcept;
     [[nodiscard]] bool finite() const noexcept;
     [[nodiscard]] double rms() const noexcept;
     [[nodiscard]] float peak() const noexcept;
     [[nodiscard]] double channel_energy(bool right_channel) const noexcept;
+    [[nodiscard]] double channel_absolute_sum(bool right_channel) const noexcept;
     [[nodiscard]] std::optional<std::size_t> first_non_silent(
         float threshold = 1.0e-6F) const noexcept;
     [[nodiscard]] bool equals(const PcmCapture &, float tolerance = 0) const noexcept;
@@ -52,10 +54,19 @@ class ApplicationFixture {
     [[nodiscard]] TimelineService &timeline() noexcept { return timeline_; }
     [[nodiscard]] SampleManager &samples() noexcept { return samples_; }
     [[nodiscard]] ApplicationService &application() noexcept { return application_; }
+    [[nodiscard]] const ApplicationService &application() const noexcept {
+        return application_;
+    }
     [[nodiscard]] const std::filesystem::path &root() const noexcept { return root_; }
     [[nodiscard]] std::uint64_t audio_frame() const noexcept { return audio_frame_; }
     [[nodiscard]] std::uint64_t interaction_milliseconds() const noexcept {
         return interaction_milliseconds_;
+    }
+    [[nodiscard]] const Configuration &configuration() const noexcept {
+        return configuration_;
+    }
+    [[nodiscard]] std::uint64_t synchronization_frames() const noexcept {
+        return synchronization_frames_;
     }
 
     CommandResult command(std::string,
@@ -100,17 +111,36 @@ class ApplicationFixture {
     ApplicationService application_;
     std::unique_ptr<ControllerSession> controller_;
     std::uint64_t audio_frame_{}, interaction_milliseconds_{}, input_sequence_{1};
+    std::uint64_t synchronization_frames_{};
     long double duration_frame_remainder_{}, tick_frame_remainder_{};
     std::size_t partition_index_{};
 };
 
+enum class ScenarioInputBoundary : std::uint8_t {
+    fixture, application_command, semantic_controller, protocol_controller,
+    midi_bytes, audio, persistence, assertion
+};
+struct ScenarioStepRecord {
+    std::string id, description;
+    ScenarioInputBoundary boundary{ScenarioInputBoundary::fixture};
+    std::map<std::string, std::string> arguments, observations;
+    std::uint64_t audio_frame{}, interaction_milliseconds{};
+    std::optional<MusicalTick> transport_tick;
+    std::string result;
+};
 struct ScenarioContext {
     std::string name;
     std::uint64_t seed{};
     std::filesystem::path output_directory;
-    std::vector<std::string> steps;
+    std::vector<ScenarioStepRecord> steps;
+    std::vector<std::size_t> callback_partitions{64};
     std::uint64_t virtual_frame{};
     void step(std::string description);
+    void record(ScenarioStepRecord);
+    void observe(const ApplicationFixture &, ScenarioInputBoundary,
+                 std::string id, std::string description,
+                 std::map<std::string, std::string> arguments = {},
+                 std::string result = {});
     void require(bool condition, std::string assertion,
                  std::string expected = {}, std::string observed = {});
 };

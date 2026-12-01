@@ -7,6 +7,11 @@ does not implement alternative project, scheduling, controller-action or DSP
 logic. CMake builds it only when tests are enabled, so appliance binaries gain
 no dependency on the harness.
 
+TEST-002 hardening validates sample rates, block sizes, callback partitions and
+time advances. Generated temporary roots include the process ID and a local
+sequence; caller-owned roots are never removed. Project-open callback frames
+are counted in audio time and separately exposed as synchronization frames.
+
 ## Ownership and isolation
 
 `ApplicationFixture` constructs services in production dependency order and
@@ -52,16 +57,22 @@ add explicit barriers rather than increasing scenario timeouts.
 
 ## PCM evidence
 
-`PcmCapture` retains actual stereo callback output and supports exact frame
+`PcmCapture` retains actual mono or stereo output and supports exact frame
 counts, finite checks, peak, RMS, channel energy, first onset, equality with an
 explicit tolerance, and optional IEEE-float WAV export. TEST-004 will add
 reference-fixture management and spectral/failure analysis.
 
+Channel energy is sum-of-squares; absolute amplitude sum is separate. Equality
+rejects invalid tolerances, non-finite samples and mismatched channel lengths.
+WAV export validates sizes and preserves the actual channel count.
+
 ## Scenario API and CLI
 
 A scenario is a stable name, group and C++ function receiving
-`ScenarioContext`. Steps and named assertions become diagnostics and the seed,
-step trace and callback layout form the versioned failure JSON foundation.
+`ScenarioContext`. Structured steps record stable IDs, input boundaries,
+arguments, audio/interaction timestamps, transport position, results and
+bounded observations. Assertions retain expected and observed values. The
+seed, real callback layout and escaped trace form the versioned failure JSON.
 
 ```cpp
 registry.add({"my-workflow", "commit", [](ScenarioContext &scenario) {

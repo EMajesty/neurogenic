@@ -723,6 +723,16 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION
       "neurogenic.scenario.summary.v1 passed=6 selected=6"
     TIMEOUT 30)
+  add_executable(neurogenic_scenario_harness_tests
+    tests/scenario_harness_tests.cpp)
+  target_link_libraries(neurogenic_scenario_harness_tests PRIVATE
+    neurogenic_test_support)
+  add_test(NAME neurogenic_scenario_harness_tests
+    COMMAND neurogenic_scenario_harness_tests)
+  set_tests_properties(neurogenic_scenario_harness_tests PROPERTIES
+    PASS_REGULAR_EXPRESSION
+      "neurogenic.scenario-harness-tests.v1 passed=16"
+    TIMEOUT 15)
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)
   target_link_libraries(neurogenic_integration_validation PRIVATE

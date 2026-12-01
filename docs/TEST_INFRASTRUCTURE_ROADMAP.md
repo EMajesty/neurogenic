@@ -9,7 +9,7 @@ process-level appliance fixtures are the starting point.
 - **TEST-001 — deterministic scenario runner (implemented).** A virtual clock, reusable
   application/engine projects, bounded event pumping, explicit acknowledgements
   and deterministic teardown.
-- **TEST-002 — virtual peripherals.** Reference Controller V2 and MIDI devices
+- **TEST-002 — virtual peripherals (in progress).** Reference Controller V2 and MIDI devices
   drive production input adapters. The finalized controller has P1–P8 at the
   right in two columns/four rows and F1–F8 below the display.
 - **TEST-003 — declarative musical workflows.** Data-driven authoring, live
