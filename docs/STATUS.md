@@ -1,5 +1,11 @@
 # Implementation status
 
+TEST-001 adds a test-only deterministic application fixture, virtual time,
+actual engine PCM capture, bounded synchronization and the
+`neurogenic-scenario-runner`. Six short production-path workflows run in CTest;
+see `TEST_HARNESS.md`. Generic device asset-slot authoring remains the blocker
+to audible application-level granular scenarios.
+
 Task 104A now has a playable production milestone: `synth.granular.v1` uses two
 independent prepared sample clouds and one bounded grain budget through the
 common native lifecycle. Stable dual-cloud parameters, polyphonic NoteIdentity

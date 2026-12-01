@@ -6,7 +6,7 @@ parallel test-only application. Existing deterministic timeline, device graph,
 controller-session, project round-trip, PCM, software-rendered Slint and
 process-level appliance fixtures are the starting point.
 
-- **TEST-001 — deterministic scenario runner.** A virtual clock, reusable
+- **TEST-001 — deterministic scenario runner (implemented).** A virtual clock, reusable
   application/engine projects, bounded event pumping, explicit acknowledgements
   and deterministic teardown.
 - **TEST-002 — virtual peripherals.** Reference Controller V2 and MIDI devices
@@ -32,3 +32,7 @@ Short deterministic scenarios run for every commit. Extended matrices run in
 CI; longer fuzz/endurance suites run separately; physical acceptance runs only
 on owner hardware. TEST-001 through TEST-004 are the recommended foundation
 before Task 104A3 expands the granular instrument.
+
+TEST-001 is documented in `TEST_HARNESS.md`. Its remaining application blocker
+is stable generic device-asset slot authoring; the harness itself is ready for
+TEST-002 and TEST-003 adapters.

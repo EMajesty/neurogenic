@@ -699,6 +699,30 @@ if(NEUROGENIC_BUILD_TESTS)
   set_tests_properties(neurogenic_workflows PROPERTIES
     PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=6"
     TIMEOUT 30)
+  add_library(neurogenic_test_support STATIC
+    tests/support/scenario_harness.cpp)
+  target_include_directories(neurogenic_test_support PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/support)
+  target_link_libraries(neurogenic_test_support PUBLIC neurogenic_engine)
+  execute_process(COMMAND git rev-parse --verify HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE NEUROGENIC_TEST_BUILD_REVISION
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(NOT NEUROGENIC_TEST_BUILD_REVISION)
+    set(NEUROGENIC_TEST_BUILD_REVISION "source-snapshot")
+  endif()
+  target_compile_definitions(neurogenic_test_support PRIVATE
+    NEUROGENIC_TEST_BUILD_REVISION="${NEUROGENIC_TEST_BUILD_REVISION}")
+  add_executable(neurogenic-scenario-runner tests/scenario_runner.cpp)
+  target_link_libraries(neurogenic-scenario-runner PRIVATE
+    neurogenic_test_support)
+  add_test(NAME neurogenic_scenarios_commit
+    COMMAND neurogenic-scenario-runner --group commit --seed 104001
+      --output ${CMAKE_CURRENT_BINARY_DIR}/scenario-artifacts)
+  set_tests_properties(neurogenic_scenarios_commit PROPERTIES
+    PASS_REGULAR_EXPRESSION
+      "neurogenic.scenario.summary.v1 passed=6 selected=6"
+    TIMEOUT 30)
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)
   target_link_libraries(neurogenic_integration_validation PRIVATE
