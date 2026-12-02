@@ -121,5 +121,9 @@ consumers.
   capture and immutable retained versions. Task 104C2 adds application
   authoring, explicit library commit and playable Cloud A/B binding. Direct
   live-history binding and polished waveform editing remain future work.
+- 104D: `synth.drone.v1` implements a bounded oscillator/interaction/resonator
+  topology, deterministic internal motion, continuous/PANIC latching and
+  ordinary pitched ownership. It is a native reference design, not another SDK
+  processing boundary.
 - 105: CLAP adapter and scanning/isolation policy.
 - 106: VST3 adapter after CLAP evidence.

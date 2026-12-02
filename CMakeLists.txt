@@ -373,6 +373,9 @@ if(NEUROGENIC_BUILD_TESTS)
                         PRIVATE neurogenic_engine)
   add_test(NAME neurogenic_device_lifecycle_tests
            COMMAND neurogenic_device_lifecycle_tests)
+  add_executable(neurogenic_drone_tests tests/drone_tests.cpp)
+  target_link_libraries(neurogenic_drone_tests PRIVATE neurogenic_engine)
+  add_test(NAME neurogenic_drone_tests COMMAND neurogenic_drone_tests)
   add_executable(neurogenic_device_parameter_tests
                  tests/device_parameter_tests.cpp)
   target_link_libraries(neurogenic_device_parameter_tests
@@ -818,6 +821,8 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION "neurogenic.benchmark.summary.v1" TIMEOUT 30)
   add_executable(neurogenic_granular_benchmark benchmarks/granular_benchmark.cpp)
   target_link_libraries(neurogenic_granular_benchmark PRIVATE neurogenic_engine)
+  add_executable(neurogenic_drone_benchmark benchmarks/drone_benchmark.cpp)
+  target_link_libraries(neurogenic_drone_benchmark PRIVATE neurogenic_engine)
   add_executable(neurogenic_rolling_capture_benchmark
     benchmarks/rolling_capture_benchmark.cpp)
   target_link_libraries(neurogenic_rolling_capture_benchmark PRIVATE neurogenic_engine)

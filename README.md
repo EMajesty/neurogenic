@@ -26,6 +26,9 @@ and experimental prepared-asset reference device; see
 The production catalogue also contains the bounded dual-cloud milestone
 `synth.granular.v1`; see
 [`docs/GRANULAR_INSTRUMENT.md`](docs/GRANULAR_INSTRUMENT.md).
+The original continuous-generation `synth.drone.v1` combines interacting
+oscillators, nonlinear shaping, stereo resonators and deterministic internal
+motion; see [`docs/DRONE_INSTRUMENT.md`](docs/DRONE_INSTRUMENT.md).
 
 # NEUROGENIC
 
@@ -56,7 +59,7 @@ and tested in software; physical appliance and controller validation is pending.
 | Sequencing | 960 PPQN timeline, independent tracks and pattern lengths, reusable patterns, microtiming, probability, conditions, ratchets, parameter locks, typed musical clipboard and unified Undo/Redo |
 | Arrangement | Quantized pattern and audio-clip launching, scenes, follow actions, linear arrangements, looping and crossfades |
 | Recording | External audio capture, resampling, audio live loops, live sample/synth/MIDI event recording, continuous loop overdub, range-scoped replacement, count-in and note-repeat capture |
-| Synthesis | Native polyphonic subtractive synthesis, oscillators, ADSR, resonant filtering and delay |
+| Synthesis | Native polyphonic subtractive, dual-cloud granular and continuous drone/texture synthesis with common device lifecycle and ADSR ownership |
 | Mixing | Track, group, aux and master FX chains, eight stereo groups, two stereo aux buses, recording taps and two optional external FX loops |
 | Modulation | Scoped modulation sources, cross-track routing, automation, performance macros and recallable scenes |
 | Performance | Configurable banks, note repeat and triplets, live erase, solo, mute, recording arm, tap tempo, metronome and unified panic |

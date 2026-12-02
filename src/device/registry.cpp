@@ -524,6 +524,114 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     }
     if (!registry.register_device(std::move(granular_effect), {}, error))
         return false;
+    DeviceDescriptor drone = instrument(
+        "synth.drone.v1", "Drone and Texture Synthesizer",
+        DeviceCapability::parameters);
+    drone.description =
+        "Three-oscillator nonlinear drone and resonator instrument";
+    drone.factory = DeviceFactoryBoundary::source_factory_reserved;
+    drone.source_factory = &native_drone_synth_device_factory;
+    drone.implementation_version = {1, 0, 0};
+    drone.state_format = {1};
+    const auto add_drone = [&](std::string id, std::string name,
+                               std::string unit, float minimum, float maximum,
+                               float initial, std::string group,
+                               std::uint16_t page,
+                               DeviceParameterKind kind =
+                                   DeviceParameterKind::continuous,
+                               DeviceParameterMapping mapping =
+                                   DeviceParameterMapping::linear,
+                               std::vector<std::string> labels = {}) {
+        auto parameter = make_parameter(id, std::move(name), std::move(unit),
+                                        minimum, maximum, initial, mapping);
+        parameter.kind = kind;
+        parameter.step = kind == DeviceParameterKind::continuous
+            ? (maximum - minimum) / 200.0F : 1.0F;
+        parameter.enumeration_labels = std::move(labels);
+        parameter.group = group;
+        parameter.group_id = group;
+        parameter.page_id = group;
+        parameter.preferred_page = page;
+        parameter.preferred_order = static_cast<std::uint16_t>(
+            drone.parameters.size());
+        drone.parameters.push_back(std::move(parameter));
+    };
+    // The first eight stable identities are the musician-facing Overview.
+    add_drone("pitch", "Pitch", "st", -36, 36, 0, "overview", 0);
+    add_drone("structure", "Structure", "%", 0, 1, 0.35F, "overview", 0);
+    add_drone("interaction", "Interaction", "%", 0, 1, 0.25F, "overview", 0);
+    add_drone("fold", "Fold", "%", 0, 1, 0.2F, "overview", 0);
+    add_drone("resonance", "Resonance", "%", 0, 1, 0.35F, "overview", 0);
+    add_drone("motion", "Motion", "%", 0, 1, 0.25F, "overview", 0);
+    add_drone("space", "Space", "%", 0, 1, 0.6F, "overview", 0);
+    add_drone("intensity", "Intensity", "%", 0, 1, 0.35F, "overview", 0);
+    add_drone("continuous", "Continuous", "", 0, 1, 0, "voice", 1,
+              DeviceParameterKind::boolean);
+    add_drone("continuous-note", "Continuous Note", "MIDI", 0, 127, 36,
+              "voice", 1, DeviceParameterKind::integer);
+    add_drone("polyphony", "Polyphony", "voices", 1, 8, 4, "voice", 1,
+              DeviceParameterKind::integer);
+    add_drone("attack", "Attack", "s", 0.002F, 20, 0.08F, "voice", 1,
+              DeviceParameterKind::continuous,
+              DeviceParameterMapping::logarithmic);
+    add_drone("decay", "Decay", "s", 0.002F, 20, 0.5F, "voice", 1,
+              DeviceParameterKind::continuous,
+              DeviceParameterMapping::logarithmic);
+    add_drone("sustain", "Sustain", "%", 0, 1, 0.8F, "voice", 1);
+    add_drone("release", "Release", "s", 0.005F, 30, 2.5F, "voice", 1,
+              DeviceParameterKind::continuous,
+              DeviceParameterMapping::logarithmic);
+    add_drone("velocity", "Velocity", "%", 0, 1, 0.7F, "voice", 1);
+    add_drone("osc-a-shape", "Osc A Shape", "%", 0, 1, 0.15F,
+              "oscillators", 2);
+    add_drone("osc-a-level", "Osc A Level", "x", 0, 1, 0.75F,
+              "oscillators", 2);
+    add_drone("osc-b-ratio", "Osc B Ratio", "x", 0.125F, 8, 1.5F,
+              "oscillators", 2);
+    add_drone("osc-b-detune", "Osc B Detune", "cent", -100, 100, 7,
+              "oscillators", 2);
+    add_drone("osc-b-shape", "Osc B Shape", "%", 0, 1, 0.45F,
+              "oscillators", 2);
+    add_drone("osc-b-level", "Osc B Level", "x", 0, 1, 0.55F,
+              "oscillators", 2);
+    add_drone("osc-c-ratio", "Osc C Ratio", "x", 0.0625F, 8, 0.5F,
+              "oscillators", 2);
+    add_drone("osc-c-shape", "Osc C Shape", "%", 0, 1, 0,
+              "oscillators", 2);
+    add_drone("osc-c-level", "Osc C Level", "x", 0, 1, 0.35F,
+              "oscillators", 2);
+    add_drone("phase-mod", "Phase Mod", "%", 0, 1, 0.2F,
+              "interaction", 3);
+    add_drone("ring-mod", "Ring Mod", "%", 0, 1, 0.15F,
+              "interaction", 3);
+    add_drone("coupling", "Coupling", "%", 0, 1, 0.15F,
+              "interaction", 3);
+    add_drone("feedback", "Feedback", "%", 0, 0.85F, 0.1F,
+              "interaction", 3);
+    add_drone("drive", "Drive", "dB", 0, 30, 6, "shaping", 4);
+    add_drone("resonator-tune", "Resonator Tune", "st", -24, 24, 0,
+              "resonators", 5);
+    add_drone("resonator-spread", "Resonator Spread", "%", 0, 1, 0.35F,
+              "resonators", 5);
+    add_drone("resonator-decay", "Resonator Decay", "%", 0, 1, 0.65F,
+              "resonators", 5);
+    add_drone("resonator-mix", "Resonator Mix", "%", 0, 1, 0.45F,
+              "resonators", 5);
+    add_drone("motion-rate", "Motion Rate", "Hz", 0.005F, 20, 0.08F,
+              "modulation", 6, DeviceParameterKind::continuous,
+              DeviceParameterMapping::logarithmic);
+    add_drone("random-depth", "Random Motion", "%", 0, 1, 0.25F,
+              "modulation", 6);
+    add_drone("seed", "Random Seed", "", 1, 65535, 104, "modulation", 6,
+              DeviceParameterKind::integer);
+    add_drone("stereo-rate", "Stereo Rate", "Hz", 0.005F, 5, 0.05F,
+              "stereo-output", 7, DeviceParameterKind::continuous,
+              DeviceParameterMapping::logarithmic);
+    add_drone("width", "Width", "%", 0, 1, 0.75F,
+              "stereo-output", 7);
+    add_drone("output", "Output", "x", 0, 1.5F, 0.5F,
+              "stereo-output", 7);
+    if (!registry.register_device(std::move(drone), {}, error)) return false;
     for (const auto [type, name] : {
              std::pair{EffectProcessorType::gain, "Gain"},
              std::pair{EffectProcessorType::stereo_delay, "Stereo Delay"},

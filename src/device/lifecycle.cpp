@@ -400,6 +400,397 @@ class NativeSubtractiveSynthDevice final : public DeviceProcessor {
     DeviceInstanceState state_;
 };
 
+class NativeDroneSynthDevice final : public DeviceProcessor {
+  public:
+    static constexpr std::size_t parameter_count = 40;
+    static constexpr std::size_t pitched_voices = 8;
+    static constexpr std::size_t continuous_voice = pitched_voices;
+    static constexpr std::size_t voice_count = pitched_voices + 1;
+
+    bool prepare(const DevicePrepareSpecification &spec,
+                 const DeviceInstanceState &state, std::string &error) override {
+        if (spec.audio_inputs != 0 || spec.audio_outputs != 2 ||
+            spec.sample_rate < 8000 || !spec.maximum_block_size) {
+            error = "drone synth requires note input and stereo output";
+            return false;
+        }
+        sample_rate_ = spec.sample_rate;
+        state_ = state;
+        values_ = defaults();
+        for (const auto &parameter : state.parameter_values) {
+            const auto index = parameter_index(parameter.id.value);
+            if (index >= parameter_count || !std::isfinite(parameter.value)) {
+                error = "invalid drone parameter state";
+                return false;
+            }
+            values_[index] = parameter.value;
+        }
+        effective_ = values_;
+        random_state_ = seed_value();
+        reset();
+        continuous_latched_off_ = false;
+        continuous_was_enabled_ = values_[8] >= 0.5F;
+        error.clear();
+        return true;
+    }
+
+    void activate() noexcept override {
+        if (values_[8] >= 0.5F && !continuous_latched_off_)
+            start_continuous();
+    }
+
+    void process(DeviceProcessContext &context) noexcept override {
+        std::fill(context.output_left.begin(), context.output_left.end(), 0.0F);
+        std::fill(context.output_right.begin(), context.output_right.end(), 0.0F);
+        effective_ = values_;
+        std::size_t event_index{};
+        for (std::size_t frame = 0; frame < context.output_left.size(); ++frame) {
+            while (event_index < context.events.size() &&
+                   context.events[event_index].frame_offset <= frame)
+                handle_event(context.events[event_index++]);
+            float left{}, right{};
+            for (auto &voice : voices_)
+                if (voice.active) render_voice(voice, left, right);
+            output_current_ += (clamped(39) - output_current_) * 0.0015F;
+            const auto finite = std::isfinite(left) && std::isfinite(right);
+            context.output_left[frame] = finite ? left * output_current_ : 0.0F;
+            context.output_right[frame] = finite ? right * output_current_ : 0.0F;
+            if (!finite) reset_signal_state();
+            ++absolute_frame_;
+        }
+    }
+
+    void reset() noexcept override {
+        voices_.fill({});
+        continuous_latched_off_ = values_[8] >= 0.5F;
+        continuous_was_enabled_ = values_[8] >= 0.5F;
+        output_current_ = std::clamp(values_[39], 0.0F, 1.5F);
+        absolute_frame_ = age_counter_ = 0;
+        random_state_ = seed_value();
+    }
+    void deactivate() noexcept override {}
+
+    bool capture_state(DeviceInstanceState &state,
+                       std::string &error) const override {
+        state = state_;
+        state.parameter_values.clear();
+        const auto ids = identities();
+        state.parameter_values.reserve(ids.size());
+        for (std::size_t index = 0; index < ids.size(); ++index)
+            state.parameter_values.push_back(
+                {{std::string(ids[index])}, values_[index]});
+        error.clear();
+        return true;
+    }
+
+  private:
+    enum class Envelope : std::uint8_t { attack, decay, sustain, release };
+    struct Resonator { float low{}, band{}; };
+    struct Voice {
+        NoteIdentity owner{};
+        std::uint64_t age{};
+        std::array<double, 3> phase{};
+        std::array<Resonator, 6> resonators{};
+        float envelope{}, release_start{}, velocity{1.0F};
+        float feedback{}, smooth_random{}, random_target{}, hold_phase{};
+        Envelope stage{Envelope::attack};
+        std::uint8_t pitch{60};
+        bool active{}, continuous{};
+    };
+
+    static constexpr std::array<std::string_view, parameter_count> identities() {
+        return {"pitch", "structure", "interaction", "fold", "resonance",
+                "motion", "space", "intensity", "continuous",
+                "continuous-note", "polyphony", "attack", "decay",
+                "sustain", "release", "velocity", "osc-a-shape",
+                "osc-a-level", "osc-b-ratio", "osc-b-detune",
+                "osc-b-shape", "osc-b-level", "osc-c-ratio",
+                "osc-c-shape", "osc-c-level", "phase-mod", "ring-mod",
+                "coupling", "feedback", "drive", "resonator-tune",
+                "resonator-spread", "resonator-decay", "resonator-mix",
+                "motion-rate", "random-depth", "seed", "stereo-rate",
+                "width", "output"};
+    }
+    static constexpr std::array<float, parameter_count> defaults() {
+        return {0, .35F, .25F, .2F, .35F, .25F, .6F, .35F, 0, 36, 4,
+                .08F, .5F, .8F, 2.5F, .7F, .15F, .75F, 1.5F, 7,
+                .45F, .55F, .5F, 0, .35F, .2F, .15F, .15F, .1F, 6,
+                0, .35F, .65F, .45F, .08F, .25F, 104, .05F, .75F, .5F};
+    }
+    static std::size_t parameter_index(std::string_view identity) noexcept {
+        const auto ids = identities();
+        const auto found = std::find(ids.begin(), ids.end(), identity);
+        return found == ids.end() ? parameter_count
+                                  : static_cast<std::size_t>(found - ids.begin());
+    }
+    float clamped(std::size_t index) const noexcept {
+        const auto value = effective_[index];
+        return std::isfinite(value) ? value : defaults()[index];
+    }
+    std::uint32_t seed_value() const noexcept {
+        return std::max(1U, static_cast<std::uint32_t>(
+            std::clamp(values_[36], 1.0F, 65535.0F)));
+    }
+    float random_bipolar() noexcept {
+        auto value = random_state_;
+        value ^= value << 13U; value ^= value >> 17U; value ^= value << 5U;
+        random_state_ = value ? value : 1U;
+        return static_cast<float>(random_state_ & 0x00ffffffU) /
+                   static_cast<float>(0x00800000U) - 1.0F;
+    }
+    static float poly_blep(float phase, float increment) noexcept {
+        if (phase < increment) {
+            const auto x = phase / increment;
+            return x + x - x * x - 1.0F;
+        }
+        if (phase > 1.0F - increment) {
+            const auto x = (phase - 1.0F) / increment;
+            return x * x + x + x + 1.0F;
+        }
+        return 0.0F;
+    }
+    static float oscillator(float phase, float increment, float shape) noexcept {
+        constexpr float tau = 6.2831853071795864769F;
+        const auto sine = std::sin(tau * phase);
+        auto saw = 2.0F * phase - 1.0F;
+        saw -= poly_blep(phase, std::min(increment, 0.49F));
+        const auto triangle = 2.0F * std::fabs(2.0F * phase - 1.0F) - 1.0F;
+        shape = std::clamp(shape, 0.0F, 1.0F);
+        return shape < 0.5F
+            ? std::lerp(sine, triangle, shape * 2.0F)
+            : std::lerp(triangle, saw, (shape - 0.5F) * 2.0F);
+    }
+    static float fold(float input, float amount) noexcept {
+        const auto gain = 1.0F + std::clamp(amount, 0.0F, 1.0F) * 7.0F;
+        auto value = std::fmod(input * gain + 3.0F, 4.0F);
+        if (value < 0.0F) value += 4.0F;
+        value = value < 2.0F ? value - 1.0F : 3.0F - value;
+        return value;
+    }
+    static float midi_frequency(float note) noexcept {
+        return 440.0F * std::exp2((note - 69.0F) / 12.0F);
+    }
+    void start_voice(Voice &voice, std::uint8_t pitch, float velocity,
+                     NoteIdentity owner, bool continuous) noexcept {
+        voice = {};
+        voice.owner = owner;
+        voice.pitch = pitch;
+        voice.velocity = continuous ? 1.0F : std::clamp(velocity, 0.0F, 1.0F);
+        voice.age = ++age_counter_;
+        voice.active = true;
+        voice.continuous = continuous;
+        voice.random_target = random_bipolar();
+    }
+    void start_continuous() noexcept {
+        if (!voices_[continuous_voice].active)
+            start_voice(voices_[continuous_voice], static_cast<std::uint8_t>(
+                std::clamp(values_[9], 0.0F, 127.0F)), 1.0F, {}, true);
+    }
+    void note_on(const DeviceEvent &event) noexcept {
+        const auto limit = static_cast<std::size_t>(
+            std::clamp(effective_[10], 1.0F, 8.0F));
+        auto *voice = static_cast<Voice *>(nullptr);
+        for (std::size_t index = 0; index < limit; ++index)
+            if (!voices_[index].active) { voice = &voices_[index]; break; }
+        if (!voice) {
+            voice = &voices_[0];
+            for (std::size_t index = 1; index < limit; ++index)
+                if (voices_[index].age < voice->age) voice = &voices_[index];
+        }
+        start_voice(*voice, event.pitch, event.value, event.note, false);
+    }
+    void note_off(const DeviceEvent &event) noexcept {
+        for (std::size_t index = 0; index < pitched_voices; ++index) {
+            auto &voice = voices_[index];
+            if (voice.active && voice.owner == event.note) {
+                voice.release_start = voice.envelope;
+                voice.stage = Envelope::release;
+            }
+        }
+    }
+    void handle_event(const DeviceEvent &event) noexcept {
+        if (event.type == DeviceEventType::note_on) note_on(event);
+        else if (event.type == DeviceEventType::note_off) note_off(event);
+        else if ((event.type == DeviceEventType::parameter ||
+                  event.type == DeviceEventType::modulation) &&
+                 event.runtime_parameter < parameter_count &&
+                 std::isfinite(event.value)) {
+            effective_[event.runtime_parameter] = event.value;
+            if (event.type == DeviceEventType::parameter) {
+                values_[event.runtime_parameter] = event.value;
+                if (event.runtime_parameter == 36)
+                    random_state_ = seed_value();
+            }
+            if (event.runtime_parameter == 8) {
+                const auto enabled = event.value >= 0.5F;
+                if (!enabled) {
+                    voices_[continuous_voice].active = false;
+                    continuous_latched_off_ = false;
+                } else if (!continuous_was_enabled_ && !continuous_latched_off_)
+                    start_continuous();
+                continuous_was_enabled_ = enabled;
+            }
+        } else if (event.type == DeviceEventType::transport && event.value < 0.0F) {
+            // Host PANIC uses the reset-class transport event. Continuous is
+            // latched off until the authored switch is explicitly cycled.
+            for (auto &voice : voices_) voice.active = false;
+            continuous_latched_off_ = values_[8] >= 0.5F;
+        }
+    }
+    float advance_envelope(Voice &voice) noexcept {
+        if (voice.continuous) {
+            voice.envelope += (1.0F - voice.envelope) * 0.001F;
+            return voice.envelope;
+        }
+        const auto seconds = [&](std::size_t index) {
+            return std::max(0.001F, clamped(index));
+        };
+        switch (voice.stage) {
+        case Envelope::attack:
+            voice.envelope += 1.0F / (seconds(11) * sample_rate_);
+            if (voice.envelope >= 1.0F) {
+                voice.envelope = 1.0F; voice.stage = Envelope::decay;
+            }
+            break;
+        case Envelope::decay: {
+            const auto sustain = std::clamp(clamped(13), 0.0F, 1.0F);
+            voice.envelope -= (1.0F - sustain) /
+                              (seconds(12) * sample_rate_);
+            if (voice.envelope <= sustain) {
+                voice.envelope = sustain; voice.stage = Envelope::sustain;
+            }
+            break;
+        }
+        case Envelope::sustain:
+            voice.envelope += (std::clamp(clamped(13), 0.0F, 1.0F) -
+                               voice.envelope) * 0.001F;
+            break;
+        case Envelope::release:
+            voice.envelope -= voice.release_start /
+                              (seconds(14) * sample_rate_);
+            if (voice.envelope <= 0.0F) {
+                voice.envelope = 0.0F; voice.active = false;
+            }
+            break;
+        }
+        const auto velocity_amount = std::clamp(clamped(15), 0.0F, 1.0F);
+        return voice.envelope * std::lerp(1.0F, voice.velocity, velocity_amount);
+    }
+    float resonator(Resonator &state, float input, float frequency,
+                    float damping) const noexcept {
+        const auto f = 2.0F * std::sin(3.14159265358979323846F *
+            std::clamp(frequency / static_cast<float>(sample_rate_), 0.0001F, .24F));
+        state.low += f * state.band;
+        const auto high = input - state.low - damping * state.band;
+        state.band += f * high;
+        return state.band;
+    }
+    void render_voice(Voice &voice, float &left, float &right) noexcept {
+        constexpr float tau = 6.2831853071795864769F;
+        const auto envelope = advance_envelope(voice);
+        if (!voice.active) return;
+        const auto motion = std::clamp(clamped(5), 0.0F, 1.0F);
+        const auto rate = std::clamp(clamped(34), 0.005F, 20.0F);
+        voice.hold_phase += rate / static_cast<float>(sample_rate_);
+        if (voice.hold_phase >= 1.0F) {
+            voice.hold_phase -= 1.0F;
+            voice.random_target = random_bipolar();
+        }
+        voice.smooth_random += (voice.random_target - voice.smooth_random) *
+                               std::min(1.0F, rate * 4.0F / sample_rate_);
+        const auto lfo = std::sin(tau * static_cast<float>(absolute_frame_) *
+                                  rate / sample_rate_);
+        const auto random_motion = voice.smooth_random * clamped(35);
+        const auto modulation = (lfo * 0.65F + random_motion * 0.35F) * motion;
+        const auto base_note = static_cast<float>(voice.pitch) + clamped(0) +
+                               modulation * 0.7F;
+        const auto base = midi_frequency(base_note);
+        const auto structure = std::clamp(clamped(1), 0.0F, 1.0F);
+        const std::array<float, 3> frequency{
+            base, base * std::clamp(clamped(18), .125F, 8.0F) *
+                std::exp2(clamped(19) / 1200.0F),
+            base * std::clamp(clamped(22), .0625F, 8.0F)};
+        std::array<float, 3> raw{};
+        for (std::size_t oscillator_index = 0; oscillator_index < 3;
+             ++oscillator_index) {
+            const auto increment = std::min(0.45F, frequency[oscillator_index] /
+                                                    sample_rate_);
+            voice.phase[oscillator_index] += increment;
+            voice.phase[oscillator_index] -=
+                std::floor(voice.phase[oscillator_index]);
+        }
+        raw[1] = oscillator(static_cast<float>(voice.phase[1]),
+                            frequency[1] / sample_rate_, clamped(20));
+        raw[2] = oscillator(static_cast<float>(voice.phase[2]),
+                            frequency[2] / sample_rate_, clamped(23));
+        const auto phase_mod = std::clamp(clamped(25) + clamped(2) * 0.5F,
+                                          0.0F, 1.5F);
+        const auto phase_a = static_cast<float>(voice.phase[0]) +
+                             raw[1] * phase_mod * 0.15F +
+                             voice.feedback * clamped(28) * 0.08F;
+        raw[0] = oscillator(phase_a - std::floor(phase_a),
+                            frequency[0] / sample_rate_, clamped(16));
+        const auto interaction = std::clamp(clamped(2), 0.0F, 1.0F);
+        auto source = raw[0] * clamped(17) + raw[1] * clamped(21) +
+                      raw[2] * clamped(24);
+        source += raw[0] * raw[1] * std::clamp(clamped(26) + interaction * .4F,
+                                               0.0F, 1.4F);
+        source += (raw[1] - raw[2]) * clamped(27) * 0.35F;
+        const auto folded = fold(source * 0.45F,
+                                 std::clamp(clamped(3) + clamped(7) * .35F,
+                                            0.0F, 1.0F));
+        const auto drive = std::exp2(std::clamp(clamped(29), 0.0F, 30.0F) /
+                                     6.0205999F);
+        source = std::tanh(folded * drive) / std::max(1.0F, std::sqrt(drive));
+        voice.feedback = source;
+        const auto tune = std::exp2(clamped(30) / 12.0F);
+        const auto spread = std::clamp(clamped(31) + structure * .5F,
+                                       0.0F, 1.5F);
+        const std::array<float, 3> ratios{1.0F, 1.5F + spread * .414F,
+                                         2.0F + spread * 1.17F};
+        const auto damping = std::lerp(1.2F, 0.08F,
+            std::clamp(clamped(32) * .75F + clamped(4) * .25F, 0.0F, 1.0F));
+        float resonant_left{}, resonant_right{};
+        for (std::size_t index = 0; index < 3; ++index) {
+            const auto resonant_frequency = std::clamp(base * tune * ratios[index],
+                                                       20.0F, sample_rate_ * .22F);
+            resonant_left += resonator(voice.resonators[index], source,
+                                       resonant_frequency * (1.0F - .003F * spread),
+                                       damping);
+            resonant_right += resonator(voice.resonators[index + 3], source,
+                                        resonant_frequency * (1.0F + .003F * spread),
+                                        damping);
+        }
+        const auto mix = std::clamp(clamped(33), 0.0F, 1.0F);
+        auto mono_left = std::lerp(source, resonant_left / 3.0F, mix);
+        auto mono_right = std::lerp(source, resonant_right / 3.0F, mix);
+        const auto spatial = std::sin(tau * static_cast<float>(absolute_frame_) *
+            std::clamp(clamped(37), .005F, 5.0F) / sample_rate_ +
+            static_cast<float>(voice.pitch) * .37F);
+        const auto width = std::clamp(clamped(38) * clamped(6), 0.0F, 1.0F);
+        const auto pan = spatial * width;
+        mono_left *= std::sqrt(0.5F * (1.0F - pan));
+        mono_right *= std::sqrt(0.5F * (1.0F + pan));
+        const auto gain = envelope * (0.18F + clamped(7) * .12F);
+        left += mono_left * gain;
+        right += mono_right * gain;
+    }
+    void reset_signal_state() noexcept {
+        for (auto &voice : voices_) {
+            voice.feedback = 0.0F;
+            voice.resonators.fill({});
+        }
+    }
+
+    DeviceInstanceState state_;
+    std::array<float, parameter_count> values_{}, effective_{};
+    std::array<Voice, voice_count> voices_{};
+    std::uint32_t sample_rate_{48000}, random_state_{104};
+    std::uint64_t absolute_frame_{}, age_counter_{};
+    float output_current_{0.5F};
+    bool continuous_latched_off_{}, continuous_was_enabled_{};
+};
+
 class NativeGranularSynthDevice final : public DeviceProcessor {
   public:
     static constexpr std::size_t global_parameters = 10;
@@ -1261,6 +1652,12 @@ std::unique_ptr<DeviceProcessor> native_granular_synth_device_factory() {
 }
 std::unique_ptr<DeviceProcessor> native_granular_effect_device_factory() {
     return std::make_unique<NativeGranularEffectDevice>();
+}
+std::unique_ptr<DeviceProcessor> native_drone_synth_device_factory() {
+    return std::make_unique<NativeDroneSynthDevice>();
+}
+std::size_t native_drone_processor_bytes() noexcept {
+    return sizeof(NativeDroneSynthDevice);
 }
 std::unique_ptr<DeviceProcessor> native_sampler_adapter_factory() {
     return std::make_unique<NativeSamplerAdapter>();

@@ -46,7 +46,7 @@ int main() {
     const auto registered = register_builtin_devices(registry, error);
     require(registered, error.c_str());
     const auto builtins = registry.snapshot();
-    require(builtins.devices.size() == 8 && builtins.revision == 8,
+    require(builtins.devices.size() == 9 && builtins.revision == 9,
             "built-in inventory or revision mismatch");
     const auto *granular = registry.resolve("synth.granular.v1");
     require(granular && granular->category == DeviceCategory::instrument &&
@@ -73,6 +73,12 @@ int main() {
                 granular_effect->parameters.size() == 54 &&
                 granular_effect->declared_latency_frames == 0,
             "production granular effect inventory is inaccurate");
+    const auto *drone = registry.resolve("synth.drone.v1");
+    require(drone && drone->category == DeviceCategory::instrument &&
+                drone->source_factory && drone->parameters.size() == 40 &&
+                drone->parameters.front().id.value == "pitch" &&
+                drone->parameters[7].id.value == "intensity",
+            "production drone inventory is inaccurate");
     require(std::all_of(builtins.devices.begin(), builtins.devices.end(),
                         [](const auto &device) {
                             const auto expected =
@@ -80,7 +86,8 @@ int main() {
                                         device.type.value ==
                                             subtractive_instrument_id ||
                                         device.type.value == sample_instrument_id ||
-                                        device.type.value == "synth.granular.v1"
+                                        device.type.value == "synth.granular.v1" ||
+                                        device.type.value == "synth.drone.v1"
                                     ? DeviceFactoryBoundary::source_factory_reserved
                                     : DeviceFactoryBoundary::legacy_adapter;
                             return device.backend == DeviceBackend::native &&

@@ -1254,3 +1254,13 @@ granular clouds, and explicitly commits through `SampleManager`. Volatile
 bindings are rejected by save until committed. Production PCM covers dual
 regions after overwrite, replacement, MIDI ownership and PANIC. Direct
 live-history playback, waveform editing, listening and physical acceptance remain open.
+
+## Task 104D native drone and texture synthesizer (2026-12-02)
+
+`synth.drone.v1` is a production common-lifecycle instrument with three
+interacting oscillators, bounded delayed feedback, nonlinear folding, a stereo
+resonator network, deterministic internal motion, full pitched ADSR and an
+independent continuous voice. Generic Sound, MIDI, project state and production
+PCM workflows are reused. Eight deterministic listening renders are provided;
+subjective listening, physical controller/appliance acceptance, custom
+visualization and oversampled nonlinear quality remain open.

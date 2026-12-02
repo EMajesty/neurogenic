@@ -91,3 +91,9 @@ IT on the appliance.
 `audio.granular-effect` covers ordinary effect insertion, live input history,
 audible fully-wet processing, freeze, parameter persistence and fresh-fixture
 reopen. Focused lifecycle tests retain exact dry, feedback and reset evidence.
+
+`audio.drone-musical` covers ordinary `synth.drone.v1` insertion, authored
+continuous activation, finite stereo PCM, overlapping MIDI notes, nonlinear
+parameter changes, fresh-application state restoration and PANIC silence. The
+focused drone test separately establishes pitch energy, release, partition
+invariance and sustained extreme-setting bounds.

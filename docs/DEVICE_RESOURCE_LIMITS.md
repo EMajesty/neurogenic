@@ -59,3 +59,10 @@ priority. An eight-second region completes in 94 callbacks alone or 188 when
 two requests share the default budget. Desktop measurements were 24–26 us
 median and 29–33 us p95 with 15,360,000 prepared bytes; these are not G10/N150
 guarantees.
+
+`synth.drone.v1` embeds storage for eight pitched voices and one independent
+continuous voice; the authored default is four pitched voices. Each active
+voice evaluates three oscillators, nonlinear shaping and three resonators per
+stereo channel. Storage cannot grow in the callback. Multiple instances remain
+subject to graph admission and measured callback budgets; desktop results do
+not establish a G10/N150 maximum-density guarantee.

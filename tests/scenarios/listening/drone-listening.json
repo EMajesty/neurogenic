@@ -1,0 +1,56 @@
+{
+  "schema":"neurogenic.workflow.v1",
+  "id":"listening.drone-starting-points",
+  "name":"Drone and texture musical starting points",
+  "group":"listening",
+  "steps":[
+    {"id":"new","op":"application.command","action":"project.new.v1","name":"Drone Listening"},
+    {"id":"track","op":"application.command","action":"track.create.v1","track_id":15,"name":"Drone","length":3840,"instrument_id":"synth.subtractive.v1","instance_id":15},
+    {"id":"sync","op":"audio.advance_frames","frames":128},
+    {"id":"device","op":"application.command","action":"device.instrument-set.v1","track_id":15,"type_id":"synth.drone.v1","instance_id":1500},
+    {"id":"device-sync","op":"audio.advance_frames","frames":128},
+    {"id":"continuous","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"continuous","value":1.0},
+    {"id":"settle","op":"audio.advance_frames","frames":4096},
+
+    {"id":"sub-pitch","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"continuous-note","value":29.0},
+    {"id":"sub-motion","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"motion","value":0.18},
+    {"id":"sub","op":"audio.capture","name":"subterranean","frames":96000},
+    {"id":"sub-wav","op":"audio.export","capture":"subterranean","path":"01-subterranean.wav"},
+
+    {"id":"mono-res","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"resonance","value":0.82},
+    {"id":"mono-structure","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"structure","value":0.75},
+    {"id":"monolith","op":"audio.capture","name":"monolith","frames":96000},
+    {"id":"monolith-wav","op":"audio.export","capture":"monolith","path":"02-monolith.wav"},
+
+    {"id":"rust-ratio","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"osc-b-ratio","value":2.718},
+    {"id":"rust-ring","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"ring-mod","value":0.8},
+    {"id":"rust","op":"audio.capture","name":"rust","frames":96000},
+    {"id":"rust-wav","op":"audio.export","capture":"rust","path":"03-rust.wav"},
+
+    {"id":"static-shape","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"osc-c-shape","value":1.0},
+    {"id":"static-fold","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"fold","value":0.95},
+    {"id":"static","op":"audio.capture","name":"black-static","frames":96000},
+    {"id":"static-wav","op":"audio.export","capture":"black-static","path":"04-black-static.wav"},
+
+    {"id":"breath-motion","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"motion","value":0.85},
+    {"id":"breath-rate","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"motion-rate","value":0.04},
+    {"id":"breath","op":"audio.capture","name":"breathing-machine","frames":96000},
+    {"id":"breath-wav","op":"audio.export","capture":"breathing-machine","path":"05-breathing-machine.wav"},
+
+    {"id":"orbital-space","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"space","value":1.0},
+    {"id":"orbital-width","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"width","value":1.0},
+    {"id":"orbital","op":"audio.capture","name":"orbital","frames":96000},
+    {"id":"orbital-wav","op":"audio.export","capture":"orbital","path":"06-orbital.wav"},
+
+    {"id":"pressure-feedback","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"feedback","value":0.8},
+    {"id":"pressure-intensity","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"intensity","value":0.9},
+    {"id":"pressure","op":"audio.capture","name":"pressure-vessel","frames":96000},
+    {"id":"pressure-wav","op":"audio.export","capture":"pressure-vessel","path":"07-pressure-vessel.wav"},
+
+    {"id":"pulse-rate","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"motion-rate","value":6.0},
+    {"id":"pulse-random","op":"application.command","action":"device.parameter-set.v1","instance_id":1500,"parameter_id":"random-depth","value":0.8},
+    {"id":"pulse","op":"audio.capture","name":"pulse-engine","frames":96000},
+    {"id":"pulse-wav","op":"audio.export","capture":"pulse-engine","path":"08-pulse-engine.wav"},
+    {"id":"panic","op":"application.command","action":"transport.panic.v1"}
+  ]
+}

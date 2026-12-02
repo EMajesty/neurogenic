@@ -77,3 +77,7 @@ ambiguous shared chains, routing Scenes and old presets.
 `fx.granular.v1` is the production stereo live-history granular effect. Its
 source factory exposes 54 common descriptors, two shared-budget clouds, zero
 fixed latency and a nonzero tail. It uses no legacy effect enum or dispatch.
+
+`synth.drone.v1` is the production native drone/texture instrument. Its source
+factory exposes 40 identity-owned descriptors, a fixed eight-note pitched pool
+plus an independent continuous voice, and no assets or legacy dispatch branch.
