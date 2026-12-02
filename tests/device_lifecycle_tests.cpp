@@ -272,6 +272,20 @@ int main() {
     }
     require(frozen_energy > 0.001,
             "frozen granular history stopped producing texture");
+    DeviceInstanceState captured_effect;
+    require(wet_effect->capture_state(captured_effect, error),
+            "capture authored granular effect state");
+    require(std::find_if(captured_effect.parameter_values.begin(),
+                captured_effect.parameter_values.end(), [](const auto &parameter) {
+                    return parameter.id.value == "freeze" &&
+                           parameter.value == 1.0F;
+                }) != captured_effect.parameter_values.end() &&
+            std::find_if(captured_effect.parameter_values.begin(),
+                captured_effect.parameter_values.end(), [](const auto &parameter) {
+                    return parameter.id.value == "feedback" &&
+                           parameter.value == 0.85F;
+                }) != captured_effect.parameter_values.end(),
+            "granular effect capture returns accepted authored parameters");
     wet_effect->reset();
     effect_input_left.fill(0); effect_input_right.fill(0);
     effect_output_left.fill(1); effect_output_right.fill(1);
@@ -282,6 +296,75 @@ int main() {
                 [](float sample) { return sample == 0.0F; }),
             "granular effect reset retained stale history");
     wet_effect->deactivate();
+
+    // Traversal and timed manual position edits are sample-domain operations,
+    // so rendering must not depend on the host's callback partitioning.
+    const auto render_traversal = [&](std::span<const std::size_t> partitions) {
+        auto processor = granular_effect->source_factory();
+        auto state = granular_effect_state(8810, 1);
+        std::uint32_t position_parameter{};
+        for (std::size_t index = 0; index < state.parameter_values.size(); ++index) {
+            auto &parameter = state.parameter_values[index];
+            if (parameter.id.value == "cloud-a-scan-speed") parameter.value = 1.25F;
+            if (parameter.id.value == "cloud-a-position") {
+                parameter.value = 0.1F;
+                position_parameter = static_cast<std::uint32_t>(index);
+            }
+            if (parameter.id.value == "cloud-a-density") parameter.value = 60.0F;
+            if (parameter.id.value == "cloud-a-duration") parameter.value = 75.0F;
+        }
+        require(processor->prepare(granular_effect_spec, state, error),
+                "prepare traversal partition fixture");
+        processor->activate();
+        constexpr std::size_t total_frames = 24576;
+        constexpr std::size_t edit_frame = 13007;
+        std::vector<float> rendered_left, rendered_right;
+        rendered_left.reserve(total_frames);
+        rendered_right.reserve(total_frames);
+        std::size_t absolute{}, partition{};
+        while (absolute < total_frames) {
+            const auto count = std::min(partitions[partition++ % partitions.size()],
+                                        total_frames - absolute);
+            std::vector<float> input_left(count), input_right(count);
+            std::vector<float> output_left(count), output_right(count);
+            for (std::size_t frame = 0; frame < count; ++frame) {
+                input_left[frame] = std::sin((absolute + frame) * 0.017F) * 0.3F;
+                input_right[frame] = std::cos((absolute + frame) * 0.011F) * 0.2F;
+            }
+            std::array<DeviceEvent, 1> event{{
+                {DeviceEventType::parameter,
+                 static_cast<std::uint32_t>(edit_frame - absolute),
+                 position_parameter, {8810}, {}, 0.72F}}};
+            const auto has_event = edit_frame >= absolute &&
+                                   edit_frame < absolute + count;
+            DeviceProcessContext context{input_left, input_right,
+                output_left, output_right,
+                has_event ? std::span<const DeviceEvent>{event}
+                          : std::span<const DeviceEvent>{},
+                {absolute, absolute / 25, 120.0, true}, {8810}, 48000};
+            processor->process(context);
+            rendered_left.insert(rendered_left.end(), output_left.begin(), output_left.end());
+            rendered_right.insert(rendered_right.end(), output_right.begin(), output_right.end());
+            absolute += count;
+        }
+        DeviceInstanceState captured;
+        require(processor->capture_state(captured, error),
+                "capture manual history position");
+        require(std::find_if(captured.parameter_values.begin(),
+                    captured.parameter_values.end(), [](const auto &parameter) {
+                        return parameter.id.value == "cloud-a-position" &&
+                               parameter.value == 0.72F;
+                    }) != captured.parameter_values.end(),
+                "manual position edit is authored while traversal remains runtime-only");
+        processor->deactivate();
+        rendered_left.insert(rendered_left.end(), rendered_right.begin(), rendered_right.end());
+        return rendered_left;
+    };
+    const std::array<std::size_t, 1> regular_effect_blocks{64};
+    const std::array<std::size_t, 4> irregular_effect_blocks{17, 113, 29, 97};
+    require(render_traversal(regular_effect_blocks) ==
+                render_traversal(irregular_effect_blocks),
+            "granular effect traversal changed with callback partitioning");
 
     DeviceGraphConfiguration duplicate;
     duplicate.instances = {

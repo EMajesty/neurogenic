@@ -997,10 +997,23 @@ class NativeGranularEffectDevice final : public DeviceProcessor {
             event.runtime_parameter < values_.size() &&
             std::isfinite(event.value)) {
             values_[event.runtime_parameter] = event.value;
+            if (event.type == DeviceEventType::parameter) {
+                const auto update = std::find_if(
+                    state_.parameter_values.begin(), state_.parameter_values.end(),
+                    [&](const auto &value) {
+                        return parameter_index(value.id.value) ==
+                               event.runtime_parameter;
+                    });
+                if (update != state_.parameter_values.end())
+                    update->value = event.value;
+            }
             if (event.runtime_parameter == 1) {
                 freeze_armed_ = event.value >= 0.5F;
                 freeze_active_ = freeze_armed_ && history_.valid_frames() > 4;
             }
+            for (std::size_t cloud = 0; cloud < 2; ++cloud)
+                if (event.runtime_parameter == cloud_base(cloud) + 2)
+                    runtime_position_[cloud] = std::clamp(event.value, 0.0F, 1.0F);
         }
     }
     void apply_configuration() noexcept {
@@ -1090,7 +1103,11 @@ class NativeGranularEffectDevice final : public DeviceProcessor {
         const auto source = history_.source(
             std::clamp(values_[2], 0.25F, 8.0F));
         std::array<float, 1> wet_left{}, wet_right{};
-        for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+        const auto process_cloud = [&](std::size_t cloud) {
+            auto parameters = kernels_[cloud]->parameters();
+            parameters.position =
+                1.0F - std::clamp(runtime_position_[cloud], 0.0F, 1.0F);
+            kernels_[cloud]->set_parameters(parameters);
             kernels_[cloud]->set_source(source);
             kernels_[cloud]->process(wet_left, wet_right);
             if (!frozen) {
@@ -1099,7 +1116,13 @@ class NativeGranularEffectDevice final : public DeviceProcessor {
                 runtime_position_[cloud] = std::clamp(
                     runtime_position_[cloud] + speed / sample_rate_, 0.0F, 1.0F);
             }
+        };
+        if (fairness_phase_) {
+            process_cloud(1); process_cloud(0);
+        } else {
+            process_cloud(0); process_cloud(1);
         }
+        fairness_phase_ = !fairness_phase_;
         filter_g_current_ += (filter_g_target_ - filter_g_current_) * 0.002F;
         filter_k_current_ += (filter_k_target_ - filter_k_current_) * 0.002F;
         const auto filter = [&](float input, float &ic1eq, float &ic2eq) {
@@ -1137,7 +1160,8 @@ class NativeGranularEffectDevice final : public DeviceProcessor {
         filter_ic1eq_ = {};
         filter_ic2eq_ = {};
         feedback_left_ = feedback_right_ = feedback_current_ = 0.0F;
-        freeze_armed_ = freeze_active_ = false;
+        freeze_armed_ = values_[1] >= 0.5F;
+        freeze_active_ = false;
         expected_absolute_frame_ = last_tick_ = 0;
         last_playing_ = false;
         sync_mode_ = {};
@@ -1166,6 +1190,7 @@ class NativeGranularEffectDevice final : public DeviceProcessor {
     std::uint32_t sample_rate_{48000};
     std::uint64_t expected_absolute_frame_{}, last_tick_{};
     bool last_playing_{}, bypass_suspended_{}, freeze_armed_{}, freeze_active_{};
+    bool fairness_phase_{};
 };
 
 std::unique_ptr<DeviceProcessor> proof_instrument_factory() {

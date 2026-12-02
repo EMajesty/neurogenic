@@ -14,6 +14,7 @@ bool StereoHistory::prepare(std::uint32_t sample_rate, float maximum_seconds) {
     samples_.assign(capacity_ * 2, 0.0F);
     valid_ = 0;
     written_ = 0;
+    generation_ = 1;
     return true;
 }
 
@@ -21,7 +22,7 @@ void StereoHistory::clear() noexcept {
     // Logical invalidation is sufficient because read() checks the absolute
     // valid range. Avoid touching the full multi-megabyte ring on PANIC/reset.
     valid_ = 0;
-    written_ = 0;
+    if (++generation_ == 0) generation_ = 1;
 }
 
 void StereoHistory::write(float left, float right) noexcept {
@@ -70,6 +71,9 @@ float StereoHistory::read(const void *opaque, std::size_t frame,
 
 std::size_t StereoHistory::capacity_frames() const noexcept { return capacity_; }
 std::size_t StereoHistory::valid_frames() const noexcept { return valid_; }
+std::uint64_t StereoHistory::capture_generation() const noexcept {
+    return generation_;
+}
 std::uint64_t StereoHistory::write_position() const noexcept { return written_; }
 std::size_t StereoHistory::memory_bytes() const noexcept {
     return samples_.capacity() * sizeof(float);

@@ -65,6 +65,16 @@ int main() {
             history.write(static_cast<float>(frame), -static_cast<float>(frame));
         require(history_source.sample(0, 0) == 0.0F,
                 "expired history snapshot cannot read overwritten audio");
+        const auto pre_clear_generation = history.capture_generation();
+        const auto pre_clear_position = history.write_position();
+        const auto pre_clear_source = history.source(1.0F, 0);
+        history.clear();
+        require(history.capture_generation() != pre_clear_generation &&
+                    history.write_position() == pre_clear_position,
+                "history clear advances generation without reusing addresses");
+        for (int frame = 0; frame < 10; ++frame) history.write(99.0F, -99.0F);
+        require(pre_clear_source.sample(0, 0) == 0.0F,
+                "previous capture generation cannot read new recording");
         require(std::abs(Kernel::evaluate_window(Window::hann, 0, 101)) < 1e-6F,
                 "hann begins at zero");
         require(std::abs(Kernel::evaluate_window(Window::hann, 100, 101)) < 1e-6F,
