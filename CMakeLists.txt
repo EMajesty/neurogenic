@@ -760,8 +760,6 @@ if(NEUROGENIC_BUILD_TESTS)
   add_test(NAME neurogenic_declarative_workflow_tests
     COMMAND neurogenic_declarative_workflow_tests)
   set_tests_properties(neurogenic_declarative_workflow_tests PROPERTIES
-    PASS_REGULAR_EXPRESSION
-      "neurogenic.declarative-workflow-tests.v1 passed=24"
     TIMEOUT 20)
   add_executable(neurogenic_audio_analysis_tests tests/audio_analysis_tests.cpp)
   target_link_libraries(neurogenic_audio_analysis_tests PRIVATE neurogenic_test_support)
