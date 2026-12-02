@@ -257,6 +257,8 @@ struct SlintSoundSampleItem {
     std::uint32_t slot{};
     std::string name, detail;
     bool available{};
+    bool retained_capture{};
+    std::uint8_t capture_region{};
 };
 
 struct SlintSoundPageState {
@@ -264,8 +266,11 @@ struct SlintSoundPageState {
     std::uint32_t instrument_instance{};
     std::string track{"Unavailable"}, instrument_id, instrument{"None"},
         subview{"instrument"}, preset_library, preset_id,
-        preset_status{"Idle"}, error;
+        preset_status{"Idle"}, error, capture_source{"master-post-effects"},
+        capture_status{"idle"};
     bool synth{}, sample{}, generic{}, instrument_available{};
+    bool capture_enabled{}, capture_source_available{};
+    std::uint64_t capture_valid_frames{};
     std::uint64_t generic_instance{};
     std::size_t selected_parameter{}, selected_modulation{}, selected_asset{},
         selected_sample{};
@@ -686,6 +691,7 @@ class SlintFrontendAdapter {
     [[nodiscard]] bool select_sound_asset_sample(std::size_t index);
     [[nodiscard]] bool assign_sound_asset();
     [[nodiscard]] bool clear_sound_asset();
+    [[nodiscard]] bool sound_capture_action(std::string operation);
     [[nodiscard]] bool cycle_sample_playback_mode();
     [[nodiscard]] bool adjust_sample_instrument(std::string property,
                                                 double steps);

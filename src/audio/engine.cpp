@@ -3516,6 +3516,13 @@ void AudioEngine::process(std::span<float> left,
         // region materialization advance once per callback even when the
         // selected routing source is temporarily unavailable.
         capture->begin_callback();
+        for (std::size_t i = 0; i < mixer_.captured_input_channel_count(); i += 2) {
+            const auto left_input = mixer_.captured_input(i);
+            const auto right_input = i + 1 < mixer_.captured_input_channel_count()
+                ? mixer_.captured_input(i + 1) : left_input;
+            capture->capture(granular::RollingCaptureSource::physical_input,
+                             i, left_input, right_input);
+        }
         for (std::size_t i = 0; i < mixer_.active_track_count(); ++i)
             capture->capture(granular::RollingCaptureSource::track_post_fader,
                              mixer_.active_track_id(i), mixer_.track_left(i),

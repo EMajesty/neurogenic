@@ -165,6 +165,11 @@ export component PerformanceWindow inherits Window {
     in property <string> sound-sample-tuning: "--";
     in property <string> sound-preset-status: "idle";
     in property <string> sound-error: "";
+    in property <string> sound-capture-source: "master-post-effects";
+    in property <string> sound-capture-status: "idle";
+    in property <bool> sound-capture-enabled: false;
+    in property <bool> sound-capture-source-available: false;
+    in property <int> sound-capture-valid-frames: 0;
     in-out property <string> sound-preset-library: "";
     in-out property <string> sound-preset-id: "";
     in property <[MixerChannelItem]> mixer-channels;
@@ -293,7 +298,7 @@ export component PerformanceWindow inherits Window {
     callback sound-parameter-selected(int); callback sound-parameter-adjusted(int, int);
     callback sound-sample-action(string); callback sound-modulation-selected(int);
     callback sound-modulation-action(string); callback sound-preset-action(string, string, string);
-    callback sound-asset-selected(int); callback sound-asset-sample-selected(int); callback sound-asset-action(string);
+    callback sound-asset-selected(int); callback sound-asset-sample-selected(int); callback sound-asset-action(string); callback sound-capture-action(string);
     callback mixer-channel-selected(int); callback mixer-bank-changed(int);
     callback mixer-adjust(string, int); callback mixer-toggle(string); callback mixer-route-cycle(); callback mixer-group-cycle();
     callback mixer-fx-selected(int); callback mixer-fx-adjust(string, int); callback mixer-fx-toggle(string);
@@ -454,11 +459,12 @@ export component PerformanceWindow inherits Window {
             selected-parameter: root.sound-selected-parameter; selected-modulation: root.sound-selected-modulation;
             sample-mode: root.sound-sample-mode; sample-envelope: root.sound-sample-envelope; sample-tuning: root.sound-sample-tuning;
             preset-status: root.sound-preset-status; error: root.sound-error; preset-library <=> root.sound-preset-library; preset-id <=> root.sound-preset-id;
+            capture-source: root.sound-capture-source; capture-status: root.sound-capture-status; capture-enabled: root.sound-capture-enabled; capture-source-available: root.sound-capture-source-available; capture-valid-frames: root.sound-capture-valid-frames;
             subview-selected(value) => { root.sound-subview-selected(value); } instrument-selected(value) => { root.sound-instrument-selected(value); }
             parameter-selected(index) => { root.sound-parameter-selected(index); } parameter-adjusted(index, steps) => { root.sound-parameter-adjusted(index, steps); }
             sample-action(action) => { root.sound-sample-action(action); } modulation-selected(index) => { root.sound-modulation-selected(index); }
             modulation-action(action) => { root.sound-modulation-action(action); } preset-action(action, library, id) => { root.sound-preset-action(action, library, id); }
-            asset-selected(index) => { root.sound-asset-selected(index); } sample-selected(index) => { root.sound-asset-sample-selected(index); } asset-action(action) => { root.sound-asset-action(action); }
+            asset-selected(index) => { root.sound-asset-selected(index); } sample-selected(index) => { root.sound-asset-sample-selected(index); } asset-action(action) => { root.sound-asset-action(action); } capture-action(action) => { root.sound-capture-action(action); }
         }
         if root.page-id == "mixer": MixerPage {
             vertical-stretch: 1; channels: root.mixer-channels; external-fx: root.mixer-external-fx;

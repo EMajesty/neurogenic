@@ -447,7 +447,7 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             {"midi.pitch_bend", {"endpoint", "channel", "value"}},
             {"midi.clock", {"endpoint"}}, {"midi.start", {"endpoint"}},
             {"midi.continue", {"endpoint"}}, {"midi.stop", {"endpoint"}},
-            {"assert.state", {"field", "equals", "tolerance", "minimum", "maximum", "instance_id", "slot_index"}},
+            {"assert.state", {"field", "equals", "tolerance", "minimum", "maximum", "instance_id", "slot_index", "region"}},
             {"assert.audio", {"capture", "predicate", "equals", "threshold", "release_threshold", "minimum", "maximum", "tolerance", "start_frame", "frame_count", "minimum_separation", "fft_size", "channel", "minimum_hz", "maximum_hz"}},
             {"assert.audio_equal", {"left", "right", "tolerance", "relative_tolerance"}},
             {"assert.audio_ratio", {"numerator", "denominator", "metric", "minimum", "maximum", "fft_size", "channel", "minimum_hz", "maximum_hz"}},
@@ -515,23 +515,27 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             static const std::set<std::string> supported{"track_count", "selected_track", "playing",
                 "project_dirty", "can_undo", "can_redo", "project_name", "controller_connected",
                 "device_count", "device_present", "selected_track_muted", "selected_track_solo",
-                "selected_track_armed", "device_asset"};
+                "selected_track_armed", "device_asset", "capture_status",
+                "capture_retained", "capture_valid_frames",
+                "capture_source_available", "capture_commit_status"};
             if (!supported.contains(string_arg(parsed, "field")) || !require_argument("equals")) {
                 diagnostic.path = base + ".field"; diagnostic.reason = "unsupported state assertion field"; return false;
             }
             const auto field = string_arg(parsed, "field");
             const auto expected = parsed.arguments.find("equals");
-            const bool integer_expected = field == "track_count" || field == "selected_track" || field == "device_count" || field == "device_asset";
+            const bool integer_expected = field == "track_count" || field == "selected_track" || field == "device_count" || field == "device_asset" || field == "capture_retained" || field == "capture_valid_frames";
             const bool boolean_expected = field == "playing" || field == "project_dirty" || field == "can_undo" ||
                 field == "can_redo" || field == "controller_connected" || field == "device_present" ||
-                field == "selected_track_muted" || field == "selected_track_solo" || field == "selected_track_armed";
+                field == "selected_track_muted" || field == "selected_track_solo" || field == "selected_track_armed" || field == "capture_source_available";
             if ((integer_expected && !std::holds_alternative<std::int64_t>(expected->second)) ||
                 (boolean_expected && !std::holds_alternative<bool>(expected->second)) ||
-                (field == "project_name" && !std::holds_alternative<std::string>(expected->second))) {
+                ((field == "project_name" || field == "capture_status" || field == "capture_commit_status") && !std::holds_alternative<std::string>(expected->second))) {
                 diagnostic.path = base + ".equals"; diagnostic.reason = "assertion value type does not match the state field"; return false;
             }
             if (field == "device_present" && !require_argument("instance_id")) return false;
             if (field == "device_asset" && (!require_argument("instance_id") || !require_argument("slot_index"))) return false;
+            if ((field == "capture_status" || field == "capture_retained") &&
+                !require_argument("region")) return false;
         }
         if (parsed.operation == "assert.audio") {
             static const std::set<std::string> supported{"finite", "silence", "non_silence", "frame_count", "rms_range", "peak_range", "mean_range", "energy_range", "onset_frame", "onset_count", "last_non_silent", "dominant_frequency", "band_energy", "stereo_correlation", "maximum_discontinuity", "clipped_count"};
@@ -875,6 +879,25 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
                     accepted = slot >= 0 && instance != state.generic_devices.instances.end() &&
                         std::size_t(slot) < instance->assets.size() &&
                         std::get<std::int64_t>(expected->second) == std::int64_t(instance->assets[std::size_t(slot)].value);
+                } else if (field == "capture_status") {
+                    const auto region = integer_arg(step, "region", -1);
+                    accepted = region >= 0 && region < 2 &&
+                        std::get<std::string>(expected->second) ==
+                            state.live_capture.operation_status[std::size_t(region)];
+                } else if (field == "capture_retained") {
+                    const auto region = integer_arg(step, "region", -1);
+                    accepted = region >= 0 && region < 2 &&
+                        std::get<std::int64_t>(expected->second) ==
+                            std::int64_t(state.live_capture.retained_identity[std::size_t(region)]);
+                } else if (field == "capture_valid_frames") {
+                    accepted = std::get<std::int64_t>(expected->second) ==
+                        std::int64_t(state.live_capture.valid_end - state.live_capture.valid_begin);
+                } else if (field == "capture_source_available") {
+                    accepted = std::get<bool>(expected->second) ==
+                        state.live_capture.source_available;
+                } else if (field == "capture_commit_status") {
+                    accepted = std::get<std::string>(expected->second) ==
+                        state.live_capture.commit_status;
                 } else if (field == "selected_track_muted" || field == "selected_track_solo" || field == "selected_track_armed") {
                     const auto track = std::find_if(state.tracks.begin(), state.tracks.end(), [&](const auto &candidate) { return candidate.id == state.selected_track; });
                     if (track == state.tracks.end()) accepted = false;

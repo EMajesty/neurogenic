@@ -1245,3 +1245,12 @@ mixer taps provide actual production PCM without changing routing. The
 musician-facing capture transaction, sample-library commit, granular Cloud A/B
 binding, UI/controller workflow and listening fixtures remain blocking work;
 full Task 104C acceptance is not claimed.
+
+## Task 104C2 rolling capture integration (2026-12-02)
+
+The application owns rolling capture, acknowledges retention/cancellation,
+offers Sound capture controls, binds immutable regions independently to both
+granular clouds, and explicitly commits through `SampleManager`. Volatile
+bindings are rejected by save until committed. Production PCM covers dual
+regions after overwrite, replacement, MIDI ownership and PANIC. Direct
+live-history playback, waveform editing, listening and physical acceptance remain open.

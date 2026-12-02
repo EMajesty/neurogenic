@@ -1217,6 +1217,46 @@ int main() {
                     adapter.state().sound.assets.size() == 2 &&
                     adapter.select_sound_subview("assets"),
                 "descriptor-defined asset slots are musician-facing");
+        require(application.execute({"capture.source-select.v1",
+                    {{"source", std::string("physical-input")},
+                     {"source_id", std::int64_t{0}}}}).accepted,
+                "UI capture source setup");
+        std::array<float, 128> rolling_capture_input{};
+        for (std::size_t frame = 0; frame < 64; ++frame) {
+            rolling_capture_input[frame * 2] = 0.25F;
+            rolling_capture_input[frame * 2 + 1] = -0.5F;
+        }
+        engine.process_duplex(ack_left, ack_right, rolling_capture_input, 2);
+        require(application.execute({"capture.retain-request.v1",
+                    {{"region", std::int64_t{0}}, {"frames", std::int64_t{16}},
+                     {"identity", std::int64_t{77}}}}).accepted,
+                "UI retained source request");
+        engine.process_duplex(ack_left, ack_right, rolling_capture_input, 2);
+        require(adapter.refresh(), "retained capture publication refresh");
+        const auto retained_source = std::find_if(
+            adapter.state().sound.samples.begin(),
+            adapter.state().sound.samples.end(), [](const auto &entry) {
+                return entry.retained_capture && entry.capture_region == 0;
+            });
+        require(retained_source != adapter.state().sound.samples.end(),
+                "retained capture appears in generic Sources picker");
+        const auto retained_source_index = static_cast<std::size_t>(
+            retained_source - adapter.state().sound.samples.begin());
+        require(adapter.select_sound_asset(0),
+                "generic Sources picker selects Cloud A");
+        require(adapter.select_sound_asset_sample(retained_source_index),
+                "generic Sources picker selects retained capture");
+        const auto assigned_retained = adapter.assign_sound_asset();
+        if (!assigned_retained)
+            std::cerr << "retained capture assignment: " << adapter.last_error()
+                      << '\n';
+        require(assigned_retained,
+                "generic Sources picker assigns volatile retained capture");
+        engine.process(ack_left, ack_right);
+        require(adapter.refresh() && adapter.state().sound.assets[0].assigned &&
+                    adapter.state().sound.assets[0].binding.find("Retained region") !=
+                        std::string::npos,
+                "volatile capture binding is visibly distinguished");
         const auto sound_sample = std::find_if(adapter.state().sound.samples.begin(),
             adapter.state().sound.samples.end(), [](const auto &entry) {
                 return entry.slot == 2 && entry.available;

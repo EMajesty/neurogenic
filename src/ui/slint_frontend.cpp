@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 
 namespace neurogenic {
@@ -219,6 +220,14 @@ void publish(const SlintUiState &state,
                                  step.selected, step.playhead, step.available});
             publish_model(models.steps, std::move(steps), [&](auto value) { window->set_steps(value); });
         } else if (state.shell.page_id == "sound") {
+            window->set_sound_capture_source(text(state.sound.capture_source));
+            window->set_sound_capture_status(text(state.sound.capture_status));
+            window->set_sound_capture_enabled(state.sound.capture_enabled);
+            window->set_sound_capture_source_available(
+                state.sound.capture_source_available);
+            window->set_sound_capture_valid_frames(static_cast<int>(
+                std::min<std::uint64_t>(state.sound.capture_valid_frames,
+                    static_cast<std::uint64_t>(std::numeric_limits<int>::max()))));
             std::vector<SoundDeviceTypeItem> devices;
             for (const auto &device : state.sound.device_types)
                 devices.push_back({text(device.id), text(device.name),
@@ -242,7 +251,9 @@ void publish(const SlintUiState &state,
             std::vector<SoundSampleItem> samples;
             for (const auto &sample : state.sound.samples)
                 samples.push_back({static_cast<int>(sample.slot), text(sample.name),
-                                   text(sample.detail), sample.available});
+                                   text(sample.detail), sample.available,
+                                   sample.retained_capture,
+                                   static_cast<int>(sample.capture_region)});
             publish_model(models.sound_samples, std::move(samples),
                           [&](auto value) { window->set_sound_samples(value); });
         } else if (state.shell.page_id == "mixer") {
@@ -562,6 +573,15 @@ void publish(const SlintUiState &state,
         std::to_string(state.sound.sample_settings.release_seconds)));
     window->set_sound_preset_status(text(state.sound.preset_status));
     window->set_sound_error(text(state.sound.error));
+    window->set_sound_capture_source(text(state.sound.capture_source));
+    window->set_sound_capture_status(text(state.sound.capture_status));
+    window->set_sound_capture_enabled(state.sound.capture_enabled);
+    window->set_sound_capture_source_available(
+        state.sound.capture_source_available);
+    window->set_sound_capture_valid_frames(
+        static_cast<int>(std::min<std::uint64_t>(
+            state.sound.capture_valid_frames,
+            static_cast<std::uint64_t>(std::numeric_limits<int>::max()))));
     std::vector<SoundParameterItem> sound_parameters;
     for (const auto &parameter : state.sound.parameters)
         sound_parameters.push_back(
@@ -592,7 +612,9 @@ void publish(const SlintUiState &state,
     std::vector<SoundSampleItem> sound_samples;
     for (const auto &sample : state.sound.samples)
         sound_samples.push_back({static_cast<int>(sample.slot), text(sample.name),
-                                 text(sample.detail), sample.available});
+                                 text(sample.detail), sample.available,
+                                 sample.retained_capture,
+                                 static_cast<int>(sample.capture_region)});
     publish_model(models.sound_samples, std::move(sound_samples),
                   [&](auto value) { window->set_sound_samples(value); });
     window->set_mixer_bank(static_cast<int>(state.mixer.bank));
@@ -1297,6 +1319,10 @@ int run_slint_frontend(ApplicationService &application,
             if (action == "assign") (void)adapter.assign_sound_asset();
             else if (action == "clear") (void)adapter.clear_sound_asset();
             else if (action == "cancel") (void)adapter.select_sound_subview("instrument");
+            publish(adapter.state(), window);
+        });
+        window->on_sound_capture_action([&](slint::SharedString action) {
+            (void)adapter.sound_capture_action(action.data());
             publish(adapter.state(), window);
         });
         window->on_mixer_channel_selected([&](int index) {

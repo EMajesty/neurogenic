@@ -390,6 +390,12 @@ if(NEUROGENIC_BUILD_TESTS)
                         neurogenic_granular Threads::Threads)
   add_test(NAME neurogenic_rolling_capture_concurrency_tests
            COMMAND neurogenic_rolling_capture_concurrency_tests)
+  add_executable(neurogenic_live_capture_application_tests
+                 tests/live_capture_application_tests.cpp)
+  target_link_libraries(neurogenic_live_capture_application_tests PRIVATE
+                        neurogenic_engine)
+  add_test(NAME neurogenic_live_capture_application_tests
+           COMMAND neurogenic_live_capture_application_tests)
   add_executable(neurogenic_gui_smoke tests/gui_smoke.cpp)
   target_link_libraries(neurogenic_gui_smoke PRIVATE neurogenic_engine neurogenic_gui)
   add_test(NAME neurogenic_gui_smoke COMMAND neurogenic_gui_smoke)
@@ -812,6 +818,9 @@ if(NEUROGENIC_BUILD_TESTS)
     PASS_REGULAR_EXPRESSION "neurogenic.benchmark.summary.v1" TIMEOUT 30)
   add_executable(neurogenic_granular_benchmark benchmarks/granular_benchmark.cpp)
   target_link_libraries(neurogenic_granular_benchmark PRIVATE neurogenic_engine)
+  add_executable(neurogenic_rolling_capture_benchmark
+    benchmarks/rolling_capture_benchmark.cpp)
+  target_link_libraries(neurogenic_rolling_capture_benchmark PRIVATE neurogenic_engine)
   if(NEUROGENIC_FETCH_DEPENDENCIES AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME neurogenic_alsa_runtime_link COMMAND ${CMAKE_COMMAND}
       -DNEUROGENIC_EXECUTABLE=$<TARGET_FILE:neurogenic>

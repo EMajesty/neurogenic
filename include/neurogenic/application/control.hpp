@@ -7,6 +7,7 @@
 #include "neurogenic/audio/sample_analysis.hpp"
 #include "neurogenic/audio/sample_processing.hpp"
 #include "neurogenic/audio/slicing.hpp"
+#include "neurogenic/dsp/granular_history.hpp"
 #include "neurogenic/performance/monitor.hpp"
 #include "neurogenic/project/project.hpp"
 #include "neurogenic/project/preset.hpp"
@@ -266,6 +267,21 @@ struct PresetApplicationState {
     float progress{};
     std::vector<std::filesystem::path> missing_assets;
 };
+struct LiveCaptureApplicationState {
+    static constexpr std::uint32_t api_version = 1;
+    std::uint64_t revision{}, capture_generation{}, write_position{},
+        valid_begin{}, valid_end{}, source_identity{};
+    std::string source{"master-post-effects"};
+    bool enabled{true}, source_available{true};
+    std::array<std::uint64_t, 2> request_identity{}, retained_identity{},
+        retained_frames{}, copied_frames{};
+    std::array<std::string, 2> operation_status{{"idle", "idle"}};
+    std::uint64_t rejected{}, expired{}, canceled{};
+    bool commit_pending{};
+    std::uint8_t commit_region{};
+    SampleSlotId commit_destination{};
+    std::string commit_status{"idle"}, error;
+};
 struct ApplicationState {
     std::uint64_t revision{};
     bool playing{};
@@ -409,6 +425,7 @@ struct ApplicationState {
     std::vector<MusicalEvent> arrangement_automation;
     MacroDiscoverySnapshot performance_macros;
     GenericDeviceInteractionSnapshot generic_devices;
+    LiveCaptureApplicationState live_capture;
     std::array<bool, maximum_midi_ports> midi_output_connected{};
     std::array<bool, maximum_midi_ports> midi_input_connected{};
 };
@@ -563,6 +580,15 @@ class ApplicationService {
     bool publish_device_graph_locked(DeviceGraphConfiguration,
                                      std::string &,
                                      const Timeline *timeline_override = nullptr);
+    bool assign_retained_capture_locked(const ApplicationCommand &,
+                                        std::string &);
+    bool clear_retained_capture_locked(std::size_t, std::string &);
+    bool request_retained_capture_locked(const ApplicationCommand &,
+                                         std::string &);
+    bool commit_retained_capture_locked(const ApplicationCommand &,
+                                        std::string &);
+    bool execute_capture_action_locked(const ApplicationCommand &,
+                                       std::string &);
     void synchronize_device_graph_locked() const;
     static constexpr std::size_t application_history_capacity = 32;
     bool publish_modulation_with_macros(const ModulationConfiguration &,
@@ -584,6 +610,7 @@ class ApplicationService {
     mutable SampleAnalysisService sample_analysis_;
     mutable SampleProcessingService sample_processing_;
     mutable RecordingService recording_;
+    std::unique_ptr<granular::RollingCapture> rolling_capture_;
     mutable LiveLoopService live_loops_;
     mutable ArrangementRecordingService arrangement_recording_;
     mutable PerformanceLauncher performance_launcher_;
@@ -598,6 +625,14 @@ class ApplicationService {
     mutable MixerConfiguration mixer_configuration_;
     mutable std::set<TrackId> solo_tracks_, armed_tracks_;
     mutable std::optional<TrackId> recording_owner_track_;
+    struct PendingCaptureCommit {
+        std::uint8_t region{};
+        SampleSlotId destination{};
+        granular::RetainedRegionId identity{};
+        std::shared_ptr<const Sample> owner;
+        std::filesystem::path path;
+    };
+    mutable std::optional<PendingCaptureCommit> pending_capture_commit_;
     mutable ModulationConfiguration modulation_configuration_;
     MidiOutputScheduler midi_output_;
     MidiRouter midi_router_;
@@ -605,6 +640,7 @@ class ApplicationService {
     ModulatorInstanceId next_modulator_instance_id_{1};
     std::uint64_t next_macro_morph_id_{1};
     std::uint64_t next_generic_note_owner_{1};
+    std::uint64_t next_capture_region_identity_{1};
     struct LiveNoteKey {
         std::string source;
         std::uint64_t instance{};

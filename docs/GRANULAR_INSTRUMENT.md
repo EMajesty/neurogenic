@@ -124,6 +124,6 @@ tools/render-granular-listening-fixtures.sh \
 ```
 
 Task 104C adds immutable retained-region versions suitable for the prepared
-asset boundary. Ordinary Cloud A/B binding remains blocked on an acknowledged
-application capture transaction; the instrument never inspects mutable rolling
-history directly.
+asset boundary. Task 104C2 adds acknowledged volatile binding to either cloud;
+the instrument still never inspects mutable rolling history. A volatile binding
+must be committed and rebound to a project sample before save.

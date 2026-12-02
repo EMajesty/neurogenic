@@ -82,3 +82,8 @@ No copyrighted or generated WAV collection is stored in the repository.
 
 Software regression does not replace subjective listening or physical G10
 acceptance; both remain NOT RUN unless owner evidence is recorded.
+
+Task 104C2 reuses this effect's generation-aware `StereoHistory` contract for
+application-owned rolling capture. Capture source changes invalidate history
+generation; retained immutable versions remain distinct from effect freeze and
+continue safely after the live ring overwrites their original addresses.

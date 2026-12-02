@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -165,12 +166,15 @@ int main() try {
         return erase_engine.queue_timeline(value, error);
     }, initial);
     SampleManager samples(erase_engine);
-    ApplicationService application(erase_engine, timeline, samples);
+    // ApplicationService intentionally owns substantial bounded production
+    // state. Keep it off this already-large ASan-instrumented test stack.
+    auto application = std::make_unique<ApplicationService>(
+        erase_engine, timeline, samples);
     erase_engine.process(left, right);
-    require(application.execute({"transport.play.v1", {}}).accepted,
+    require(application->execute({"transport.play.v1", {}}).accepted,
             "explicit transport start failed");
     erase_engine.process(left, right);
-    auto result = application.execute(
+    auto result = application->execute(
         {"sequencer.live-erase-begin.v1",
          {{"pattern_id", std::int64_t{0}}, {"track_id", std::int64_t{11}},
           {"pitch", std::int64_t{60}}, {"owner", std::int64_t{1}},
@@ -178,18 +182,18 @@ int main() try {
     require(result.accepted, result.error);
     // 13,000 frames reaches tick 520: event 1 is visited, event 3 is not.
     for (int block = 0; block < 51; ++block) erase_engine.process(left, right);
-    (void)application.snapshot();
-    result = application.execute(
+    (void)application->snapshot();
+    result = application->execute(
         {"sequencer.live-erase-end.v1",
          {{"owner", std::int64_t{1}}, {"generation", std::int64_t{1}}}});
     require(result.accepted, result.error);
     const auto erased = timeline.snapshot().timeline.tracks.front().pattern.events;
     require(erased.size() == 2 && erased[0].id == 2 && erased[1].id == 3,
             "live erase removed an unvisited or nonmatching event");
-    result = application.execute({"edit.undo.v1", {}});
+    result = application->execute({"edit.undo.v1", {}});
     require(result.accepted, result.error);
     erase_engine.process(left, right);
-    (void)application.snapshot();
+    (void)application->snapshot();
     require(timeline.snapshot().timeline.tracks.front().pattern.events.size() == 3,
             "unified Undo did not restore the grouped live erase");
 

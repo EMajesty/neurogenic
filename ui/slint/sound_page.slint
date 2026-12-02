@@ -6,7 +6,7 @@ export struct SoundParameterItem { id: string, name: string, value: string, unit
 export struct SoundDeviceTypeItem { id: string, name: string, vendor: string, selected: bool, available: bool }
 export struct SoundModulationItem { id: int, source: string, destination: string, amount: string, enabled: bool }
 export struct SoundAssetItem { id: string, name: string, binding: string, status: string, assigned: bool }
-export struct SoundSampleItem { slot: int, name: string, detail: string, available: bool }
+export struct SoundSampleItem { slot: int, name: string, detail: string, available: bool, retained-capture: bool, capture-region: int }
 
 export component SoundPage inherits VerticalLayout {
     in property <string> track; in property <string> instrument;
@@ -20,12 +20,15 @@ export component SoundPage inherits VerticalLayout {
     in property <int> selected-modulation; in property <string> sample-mode;
     in property <string> sample-envelope; in property <string> sample-tuning;
     in property <string> preset-status; in property <string> error;
+    in property <string> capture-source; in property <string> capture-status;
+    in property <bool> capture-enabled; in property <bool> capture-source-available;
+    in property <int> capture-valid-frames;
     in-out property <string> preset-library; in-out property <string> preset-id;
     callback subview-selected(string); callback instrument-selected(string);
     callback parameter-selected(int); callback parameter-adjusted(int, int);
     callback sample-action(string); callback modulation-selected(int);
     callback modulation-action(string); callback preset-action(string, string, string);
-    callback asset-selected(int); callback sample-selected(int); callback asset-action(string);
+    callback asset-selected(int); callback sample-selected(int); callback asset-action(string); callback capture-action(string);
     spacing: 6px;
     HorizontalLayout { height: 42px; spacing: 5px;
         PageButton { text: root.track; implemented: true; clicked => { } }
@@ -44,6 +47,11 @@ export component SoundPage inherits VerticalLayout {
         }
         ScrollView { horizontal-stretch: 2; VerticalLayout { spacing: 4px; Text { text: "Project samples"; color: Theme.accent; }
             for sample[i] in root.samples: PageButton { text: sample.name + "  " + sample.detail; selected: i == root.selected-sample; implemented: sample.available; clicked => { root.sample-selected(i); } }
+            Text { text: "Rolling capture: " + root.capture-source + " / " + root.capture-valid-frames + " frames" + (root.capture-source-available ? "" : " [source unavailable]"); color: Theme.accent; wrap: word-wrap; }
+            HorizontalLayout { PageButton { text: root.capture-enabled ? "Capture On" : "Capture Off"; clicked => { root.capture-action("toggle"); } } PageButton { text: "Next Source"; clicked => { root.capture-action("source-next"); } } }
+            HorizontalLayout { PageButton { text: "Retain A"; clicked => { root.capture-action("retain-a"); } } PageButton { text: "Retain B"; clicked => { root.capture-action("retain-b"); } } PageButton { text: "Cancel A"; clicked => { root.capture-action("cancel-a"); } } PageButton { text: "Cancel B"; clicked => { root.capture-action("cancel-b"); } } }
+            HorizontalLayout { PageButton { text: "Commit A"; clicked => { root.capture-action("commit-a"); } } PageButton { text: "Commit B"; clicked => { root.capture-action("commit-b"); } } PageButton { text: "Clear A"; clicked => { root.capture-action("clear-a"); } } PageButton { text: "Clear B"; clicked => { root.capture-action("clear-b"); } } }
+            Text { text: "Retention: " + root.capture-status; color: Theme.muted; }
         } }
     }
     if !root.instrument-available: EmptyState { title: "No supported instrument"; message: "Select a registered instrument for this track. Missing-device state remains preserved."; }

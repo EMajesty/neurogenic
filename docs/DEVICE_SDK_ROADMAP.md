@@ -118,7 +118,8 @@ consumers.
   explicit. VHIKK X is conceptual inspiration only, not a compatibility target.
 
   The rolling live-buffer foundation now provides generation-aware prepared
-  capture and immutable retained versions. Application authoring, library
-  commit and playable device binding remain the next Task 104C slice.
+  capture and immutable retained versions. Task 104C2 adds application
+  authoring, explicit library commit and playable Cloud A/B binding. Direct
+  live-history binding and polished waveform editing remain future work.
 - 105: CLAP adapter and scanning/isolation policy.
 - 106: VST3 adapter after CLAP evidence.

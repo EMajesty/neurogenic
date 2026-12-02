@@ -54,3 +54,8 @@ this is 15,360,000 bytes per maximum-size capture instance. It exposes two
 current retained slots; replacement can temporarily retain old immutable
 versions in the other banks. Materialization copies at most 4096 frames per
 callback by default and rejects requests when every non-current bank is owned.
+Concurrent requests divide the budget each callback with rotating remainder
+priority. An eight-second region completes in 94 callbacks alone or 188 when
+two requests share the default budget. Desktop measurements were 24–26 us
+median and 29–33 us p95 with 15,360,000 prepared bytes; these are not G10/N150
+guarantees.

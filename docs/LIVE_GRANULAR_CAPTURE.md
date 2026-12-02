@@ -43,7 +43,24 @@ history reserve 15,360,000 bytes per maximum-size capture instance. Requests
 larger than the prepared bound are rejected. Two slots can be current; old
 versions may occupy the remaining banks until consumers release them.
 
-## Remaining production slice
+## Production authoring slice (Task 104C2)
+
+`ApplicationService` owns capture and exposes acknowledged actions for source
+selection, enable/disable, exact or recent retention, cancellation, clearing,
+Cloud A/B binding and explicit library commit. Acceptance is distinct from the
+pending, completed, canceled, expired and rejected snapshot states.
+
+The Sound Sources view exposes physical input, track/group post-fader,
+auxiliary return and master pre/post-effects taps. Selection activates at a
+callback boundary and advances capture generation. Beat/bar shortcuts use the
+current tempo and are duration conveniences, not exact historical boundaries.
+
+Retained bindings are volatile and project save rejects them with a diagnostic.
+Explicit commit publishes through `SampleManager` on the control thread;
+rebinding the resulting sample enables persistence. Direct mutable live-history
+binding and physical acceptance remain open.
+
+## Original Task 104C remaining production slice
 
 The ordinary `AudioEngine` tap and immutable retained-region publication are
 implemented and tested with actual engine PCM. The application command/history
@@ -63,3 +80,11 @@ available through an ordinary musician-facing project workflow.
 Listening fixtures depend on that authoring slice and are not provided yet.
 Subjective listening, physical input, controller operation, G10 performance,
 and physical audio acceptance remain **NOT RUN**.
+
+Render the deterministic retained-A, retained-B and dual-cloud listening files:
+
+```sh
+./build/dev/neurogenic-scenario-runner \
+  --workflow tests/scenarios/device/live-capture-retained.json \
+  --output /tmp/neurogenic-live-capture
+```

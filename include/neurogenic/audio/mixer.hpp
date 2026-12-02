@@ -208,6 +208,15 @@ class Mixer {
                    ? std::span<const float>{physical_input_[index].data(), frames_}
                    : std::span<const float>{};
     }
+    [[nodiscard]] std::size_t captured_input_channel_count() const noexcept {
+        return physical_input_channels_;
+    }
+    [[nodiscard]] std::span<const float>
+    captured_input(std::size_t index) const noexcept {
+        return index < physical_input_channels_
+                   ? std::span<const float>{physical_input_[index].data(), frames_}
+                   : std::span<const float>{};
+    }
     [[nodiscard]] std::span<const float>
     external_return_left(std::size_t) const noexcept;
     [[nodiscard]] std::span<const float>

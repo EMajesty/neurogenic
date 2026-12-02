@@ -16,6 +16,40 @@
 
 namespace neurogenic {
 namespace {
+constexpr std::uint64_t volatile_capture_asset_mask = 1ULL << 63U;
+DeviceAssetId capture_asset(granular::RetainedRegionId identity) noexcept {
+    return {volatile_capture_asset_mask |
+            (identity & ~volatile_capture_asset_mask)};
+}
+bool is_capture_asset(DeviceAssetId asset) noexcept {
+    return (asset.value & volatile_capture_asset_mask) != 0;
+}
+granular::RetainedRegionId capture_region_identity(DeviceAssetId asset) noexcept {
+    return asset.value & ~volatile_capture_asset_mask;
+}
+const char *capture_source_name(granular::RollingCaptureSource source) noexcept {
+    using Source = granular::RollingCaptureSource;
+    switch (source) {
+    case Source::physical_input: return "physical-input";
+    case Source::track_post_fader: return "track-post-fader";
+    case Source::group_post_fader: return "group-post-fader";
+    case Source::auxiliary_return: return "auxiliary-return";
+    case Source::master_pre_effects: return "master-pre-effects";
+    case Source::master_post_effects: return "master-post-effects";
+    }
+    return "unknown";
+}
+std::optional<granular::RollingCaptureSource>
+parse_capture_source(std::string_view value) noexcept {
+    using Source = granular::RollingCaptureSource;
+    if (value == "physical-input") return Source::physical_input;
+    if (value == "track-post-fader") return Source::track_post_fader;
+    if (value == "group-post-fader") return Source::group_post_fader;
+    if (value == "auxiliary-return") return Source::auxiliary_return;
+    if (value == "master-pre-effects") return Source::master_pre_effects;
+    if (value == "master-post-effects") return Source::master_post_effects;
+    return std::nullopt;
+}
 ActionDescriptor action(std::string id, std::string name, std::string category,
                         std::vector<ArgumentSpec> arguments = {},
                         bool available = true, std::string reason = {}) {
@@ -304,6 +338,33 @@ ActionRegistry::ActionRegistry() {
     add(action("device.asset-clear.v1", "Clear device asset slot", "Devices",
                {{"instance_id", ValueType::integer},
                 {"slot_id", ValueType::text}}));
+    add(action("capture.source-select.v1", "Select rolling capture source",
+               "Capture", {{"source", ValueType::text},
+                           {"source_id", ValueType::integer}}));
+    add(action("capture.enable-set.v1", "Enable rolling capture", "Capture",
+               {{"enabled", ValueType::boolean}}));
+    add(action("capture.retain-request.v1", "Retain recent capture region",
+               "Capture", {{"region", ValueType::integer},
+                           {"frames", ValueType::integer},
+                           {"identity", ValueType::integer, false}}));
+    add(action("capture.retain-recent.v1", "Retain musical recent history",
+               "Capture", {{"region", ValueType::integer},
+                           {"duration", ValueType::text},
+                           {"identity", ValueType::integer, false}}));
+    add(action("capture.retain-cancel.v1", "Cancel retained region request",
+               "Capture", {{"region", ValueType::integer}}));
+    add(action("capture.region-clear.v1", "Clear retained capture region",
+               "Capture", {{"region", ValueType::integer}}));
+    add(action("device.capture-region-assign.v1",
+               "Assign retained capture region to device", "Capture",
+               {{"instance_id", ValueType::integer},
+                {"slot_id", ValueType::text},
+                {"region", ValueType::integer}}));
+    add(action("capture.commit-to-library.v1",
+               "Commit retained region to sample library", "Capture",
+               {{"region", ValueType::integer},
+                {"sample_slot", ValueType::integer},
+                {"path", ValueType::text}}));
     add(action("pattern.select.v1", "Select pattern", "Sequencer",
                {{"pattern_id", ValueType::integer}}));
     add(action("pattern.previous.v1", "Select previous pattern", "Sequencer"));
@@ -1811,8 +1872,13 @@ ApplicationService::ApplicationService(AudioEngine &engine,
     MidiRoutingConfiguration initial_midi;
     if (!engine_.publish_midi_routing(initial_midi))
         throw std::runtime_error("cannot publish initial MIDI routing");
+    rolling_capture_ = std::make_unique<granular::RollingCapture>();
+    if (!rolling_capture_->prepare(engine_.sample_rate(), 8.0F, 8.0F))
+        throw std::runtime_error("cannot prepare rolling capture service");
+    engine_.set_rolling_capture(rolling_capture_.get());
 }
 ApplicationService::~ApplicationService() {
+    engine_.set_rolling_capture(nullptr);
     engine_.set_midi_output_scheduler(nullptr);
     engine_.set_recording_service(nullptr);
 }
@@ -3011,6 +3077,13 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         return {false, sequence, snapshot().revision, std::move(error)};
     const auto before_snapshot = snapshot_shared();
     const auto &before = *before_snapshot;
+    if (command.action_id.rfind("capture.", 0) == 0) {
+        const auto accepted = execute_capture_action_locked(command, error);
+        if (accepted) changed_locked();
+        else state_.live_capture.error = error;
+        return {accepted, sequence, snapshot().revision,
+                accepted ? std::string{} : std::move(error)};
+    }
     if (command.action_id.rfind("device.", 0) == 0) {
         bool accepted{};
         if (command.action_id == "device.browser-open.v1")
@@ -3196,6 +3269,11 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 {static_cast<std::uint64_t>(*argument<std::int64_t>(
                     command, "instance_id"))},
                 {*argument<std::string>(command, "parameter_id")}, error);
+        }
+        else if (command.action_id == "device.capture-region-assign.v1") {
+            if (pending_device_graph_)
+                error = "a device graph edit is awaiting activation";
+            else accepted = assign_retained_capture_locked(command, error);
         }
         else if (command.action_id == "device.asset-assign.v1" ||
                  command.action_id == "device.asset-clear.v1") {
@@ -6195,6 +6273,10 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 event_recording_range_start_ = 0;
                 event_recording_range_end_ = 0;
                 transport_started_explicitly_ = false;
+                rolling_capture_->reset();
+                pending_capture_commit_.reset();
+                state_.live_capture.commit_pending = false;
+                state_.live_capture.commit_status = "idle";
             }
             if (command.action_id == "project.rename.v1") {
                 const auto &name = *argument<std::string>(command, "name");
@@ -6216,6 +6298,20 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 if (path.empty())
                     return {false, sequence, before.revision,
                             "project path is not set; use Save As"};
+                const auto saving_devices = device_parameters_.configuration();
+                const auto volatile_binding = std::any_of(
+                    saving_devices.instances.begin(),
+                    saving_devices.instances.end(),
+                    [](const auto &instance) {
+                        return std::any_of(instance.state.assets.begin(),
+                                           instance.state.assets.end(),
+                                           [](const auto asset) {
+                                               return is_capture_asset(asset);
+                                           });
+                    });
+                if (volatile_binding)
+                    return {false, sequence, before.revision,
+                            "project contains volatile capture bindings; commit and assign them from the sample library before saving"};
                 Project saving;
                 saving.name = before.project_name;
                 if (const auto found = command.arguments.find("name");
@@ -12438,6 +12534,189 @@ void ApplicationService::synchronize_checkpoint_locked() const {
     }
 }
 
+bool ApplicationService::assign_retained_capture_locked(
+    const ApplicationCommand &command, std::string &error) {
+    const auto region = *argument<std::int64_t>(command, "region");
+    auto retained = region >= 0 && region < static_cast<std::int64_t>(
+                                 granular::RollingCapture::retained_slots)
+        ? rolling_capture_->retained(static_cast<std::size_t>(region))
+        : std::nullopt;
+    auto candidate = device_parameters_.configuration();
+    const auto identity = DeviceInstanceId{static_cast<std::uint64_t>(
+        *argument<std::int64_t>(command, "instance_id"))};
+    const auto instance = std::find_if(
+        candidate.instances.begin(), candidate.instances.end(),
+        [&](const auto &entry) { return entry.state.instance == identity; });
+    const auto slot_id = *argument<std::string>(command, "slot_id");
+    const auto *descriptor = instance == candidate.instances.end()
+        ? nullptr : device_registry_.resolve(instance->state.type.value);
+    const auto requirement = descriptor == nullptr
+        ? std::vector<std::string>::const_iterator{}
+        : std::find(descriptor->asset_requirements.begin(),
+                    descriptor->asset_requirements.end(), slot_id);
+    if (!retained) error = "retained capture region is unavailable";
+    else if (instance == candidate.instances.end() || !descriptor)
+        error = "unknown device instance";
+    else if (requirement == descriptor->asset_requirements.end())
+        error = "unknown device asset slot";
+    else {
+        const auto index = static_cast<std::size_t>(
+            requirement - descriptor->asset_requirements.begin());
+        instance->state.assets.resize(descriptor->asset_requirements.size());
+        instance->state.assets[index] = capture_asset(retained->identity);
+        return publish_device_graph_locked(std::move(candidate), error);
+    }
+    return false;
+}
+
+bool ApplicationService::clear_retained_capture_locked(
+    std::size_t region, std::string &error) {
+    const auto retained = rolling_capture_->retained(region);
+    if (!retained) {
+        error = "capture region is empty";
+        return false;
+    }
+    const auto asset = capture_asset(retained->identity);
+    const auto configuration = device_parameters_.configuration();
+    const auto referenced = std::any_of(
+        configuration.instances.begin(), configuration.instances.end(),
+        [&](const auto &instance) {
+            return std::find(instance.state.assets.begin(),
+                             instance.state.assets.end(), asset) !=
+                   instance.state.assets.end();
+        });
+    if (referenced) {
+        error = "clear device cloud bindings before clearing the retained region";
+        return false;
+    }
+    return rolling_capture_->clear_retained(region);
+}
+
+bool ApplicationService::request_retained_capture_locked(
+    const ApplicationCommand &command, std::string &error) {
+    const auto region = *argument<std::int64_t>(command, "region");
+    std::int64_t frames{};
+    if (command.action_id == "capture.retain-request.v1")
+        frames = *argument<std::int64_t>(command, "frames");
+    else {
+        const auto duration = *argument<std::string>(command, "duration");
+        double beats{};
+        if (duration == "last-beat") beats = 1.0;
+        else if (duration == "last-bar")
+            beats = state_.time_signature_numerator *
+                    (4.0 / state_.time_signature_denominator);
+        else if (duration == "last-two-bars")
+            beats = 2.0 * state_.time_signature_numerator *
+                    (4.0 / state_.time_signature_denominator);
+        else if (duration == "last-four-bars")
+            beats = 4.0 * state_.time_signature_numerator *
+                    (4.0 / state_.time_signature_denominator);
+        else error = "unknown recent-history duration";
+        if (error.empty())
+            frames = static_cast<std::int64_t>(std::llround(
+                beats * 60.0 / state_.tempo_bpm * engine_.sample_rate()));
+    }
+    const auto identity = argument<std::int64_t>(command, "identity")
+        ? *argument<std::int64_t>(command, "identity")
+        : static_cast<std::int64_t>(next_capture_region_identity_++);
+    if (region < 0 || region >= static_cast<std::int64_t>(
+                                  granular::RollingCapture::retained_slots) ||
+        frames <= 0 || identity <= 0) {
+        error = "capture retention request is invalid";
+        return false;
+    }
+    const auto accepted = rolling_capture_->request_retain(
+        static_cast<std::size_t>(region), static_cast<std::uint64_t>(frames),
+        static_cast<std::uint64_t>(identity), error);
+    if (accepted) {
+        const auto slot = static_cast<std::size_t>(region);
+        state_.live_capture.request_identity[slot] = identity;
+        state_.live_capture.operation_status[slot] = "pending";
+    }
+    return accepted;
+}
+
+bool ApplicationService::execute_capture_action_locked(
+    const ApplicationCommand &command, std::string &error) {
+    if (command.action_id == "capture.source-select.v1") {
+        const auto source = parse_capture_source(
+            *argument<std::string>(command, "source"));
+        const auto identity = *argument<std::int64_t>(command, "source_id");
+        if (!source || identity < 0) {
+            error = "capture source selection is invalid";
+            return false;
+        }
+        rolling_capture_->select_source(*source, static_cast<std::uint64_t>(identity));
+        state_.live_capture.operation_status = {{"idle", "idle"}};
+        return true;
+    }
+    if (command.action_id == "capture.enable-set.v1") {
+        rolling_capture_->set_enabled(*argument<bool>(command, "enabled"));
+        return true;
+    }
+    if (command.action_id == "capture.retain-request.v1" ||
+        command.action_id == "capture.retain-recent.v1")
+        return request_retained_capture_locked(command, error);
+    if (command.action_id == "capture.commit-to-library.v1")
+        return commit_retained_capture_locked(command, error);
+    const auto region = *argument<std::int64_t>(command, "region");
+    if (region < 0 || region >= static_cast<std::int64_t>(
+                                  granular::RollingCapture::retained_slots)) {
+        error = "capture region is invalid";
+        return false;
+    }
+    if (command.action_id == "capture.region-clear.v1")
+        return clear_retained_capture_locked(static_cast<std::size_t>(region), error);
+    const auto accepted = rolling_capture_->cancel(static_cast<std::size_t>(region));
+    if (accepted)
+        state_.live_capture.operation_status[static_cast<std::size_t>(region)] =
+            "cancellation-requested";
+    else error = "capture retention request is not cancellable";
+    return accepted;
+}
+
+bool ApplicationService::commit_retained_capture_locked(
+    const ApplicationCommand &command, std::string &error) {
+    const auto region = *argument<std::int64_t>(command, "region");
+    const auto raw_slot = *argument<std::int64_t>(command, "sample_slot");
+    const auto path = std::filesystem::path(*argument<std::string>(command, "path"));
+    if (pending_capture_commit_)
+        error = "a retained-region commit is awaiting activation";
+    else if (region < 0 || region >= static_cast<std::int64_t>(
+                                       granular::RollingCapture::retained_slots) ||
+             raw_slot < 0 || raw_slot >= static_cast<std::int64_t>(
+                 std::numeric_limits<std::uint32_t>::max()) || path.empty())
+        error = "capture library commit is invalid";
+    else if (auto retained = rolling_capture_->retained(
+                 static_cast<std::size_t>(region)); !retained)
+        error = "capture region is empty";
+    else {
+        std::error_code filesystem_error;
+        if (!path.parent_path().empty())
+            std::filesystem::create_directories(path.parent_path(), filesystem_error);
+        if (filesystem_error)
+            error = "cannot create capture asset directory: " +
+                    filesystem_error.message();
+        else if (RecordingService::save_sample_wav(
+                     *retained->sample, path, RecordingWavFormat::float32, error)) {
+            const auto destination = SampleSlotId{static_cast<std::uint32_t>(raw_slot)};
+            if (!samples_.publish_prepared(destination, retained->sample, path))
+                error = "sample publication capacity is exhausted";
+            else {
+                pending_capture_commit_ = PendingCaptureCommit{
+                    static_cast<std::uint8_t>(region), destination,
+                    retained->identity, retained->sample, path};
+                state_.live_capture.commit_pending = true;
+                state_.live_capture.commit_region = static_cast<std::uint8_t>(region);
+                state_.live_capture.commit_destination = destination;
+                state_.live_capture.commit_status = "pending-activation";
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool ApplicationService::publish_device_graph_locked(
     DeviceGraphConfiguration configuration, std::string &error,
     const Timeline *timeline_override) {
@@ -12574,6 +12853,22 @@ bool ApplicationService::publish_device_graph_locked(
             if (asset_views.size() >= PreparedDeviceAssets::maximum_assets) {
                 error = "prepared device asset capacity is full";
                 return false;
+            }
+            if (is_capture_asset(asset)) {
+                const auto identity = capture_region_identity(asset);
+                std::optional<granular::RetainedRegion> retained;
+                for (std::size_t region = 0;
+                     region < granular::RollingCapture::retained_slots; ++region) {
+                    auto candidate = rolling_capture_->retained(region);
+                    if (candidate && candidate->identity == identity) {
+                        retained = std::move(candidate);
+                        break;
+                    }
+                }
+                if (retained)
+                    asset_views.push_back(
+                        {asset, retained->capture_generation, retained->sample});
+                continue; // Missing volatile regions remain silent/recoverable.
             }
             const auto slot = SampleSlotId{
                 static_cast<std::uint32_t>(asset.value - 1)};
@@ -12750,6 +13045,68 @@ void ApplicationService::synchronize_device_graph_locked() const {
 void ApplicationService::synchronize_locked() const {
     synchronize_checkpoint_locked();
     synchronize_device_graph_locked();
+    const auto capture = rolling_capture_->snapshot();
+    if (capture.revision != state_.live_capture.revision) {
+        auto &published = state_.live_capture;
+        published.revision = capture.revision;
+        published.capture_generation = capture.capture_generation;
+        published.write_position = capture.write_position;
+        published.valid_begin = capture.valid_begin;
+        published.valid_end = capture.valid_end;
+        published.source = capture_source_name(capture.source);
+        published.source_identity = capture.source_identity;
+        published.enabled = capture.enabled;
+        published.source_available = capture.source_available;
+        published.rejected = capture.rejected_requests;
+        published.expired = capture.expired_requests;
+        published.canceled = capture.canceled_requests;
+        for (std::size_t region = 0;
+             region < granular::RollingCapture::retained_slots; ++region) {
+            published.retained_identity[region] = capture.retained[region];
+            published.retained_frames[region] = capture.retained_frames[region];
+            published.copied_frames[region] =
+                capture.retention_copied_frames[region];
+            if (capture.retention_pending[region]) {
+                if (published.operation_status[region] !=
+                    "cancellation-requested")
+                    published.operation_status[region] = "pending";
+            } else if (published.request_identity[region] &&
+                       capture.retained[region] ==
+                           published.request_identity[region]) {
+                published.operation_status[region] = "completed";
+            } else if (published.operation_status[region] ==
+                       "cancellation-requested") {
+                published.operation_status[region] = "canceled";
+            } else if (published.operation_status[region] == "pending") {
+                published.operation_status[region] = "expired";
+            }
+        }
+        ++state_.revision;
+    }
+    if (pending_capture_commit_) {
+        const auto status = samples_.status(
+            pending_capture_commit_->destination);
+        const auto owner = samples_.active_sample(
+            pending_capture_commit_->destination);
+        if (status.state == SampleSlotLoadState::error) {
+            state_.live_capture.commit_pending = false;
+            state_.live_capture.commit_status = "rejected";
+            state_.live_capture.error = status.error;
+            pending_capture_commit_.reset();
+            ++state_.revision;
+        } else if (status.state == SampleSlotLoadState::loaded && owner ==
+                   pending_capture_commit_->owner) {
+            project_.samples.sample_paths[
+                pending_capture_commit_->destination.value] =
+                pending_capture_commit_->path;
+            state_.live_capture.commit_pending = false;
+            state_.live_capture.commit_status = "completed";
+            state_.live_capture.error.clear();
+            state_.project_dirty = true;
+            pending_capture_commit_.reset();
+            ++state_.revision;
+        }
+    }
     const auto previous_live_loops = state_.live_loops;
     live_loops_.update();
     state_.live_loops = live_loops_.sessions();

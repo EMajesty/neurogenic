@@ -73,6 +73,15 @@ struct RetainedRegion {
     std::shared_ptr<const Sample> sample;
 };
 
+enum class RollingCaptureSource : std::uint8_t {
+    physical_input,
+    track_post_fader,
+    group_post_fader,
+    auxiliary_return,
+    master_pre_effects,
+    master_post_effects
+};
+
 struct RollingCaptureSnapshot {
     std::uint64_t revision{}, capture_generation{}, write_position{};
     std::uint64_t valid_begin{}, valid_end{};
@@ -82,15 +91,9 @@ struct RollingCaptureSnapshot {
     std::array<std::uint64_t, 2> retention_request{};
     std::array<std::uint64_t, 2> retention_copied_frames{};
     std::uint64_t rejected_requests{}, expired_requests{}, canceled_requests{};
-    bool enabled{true};
-};
-
-enum class RollingCaptureSource : std::uint8_t {
-    track_post_fader,
-    group_post_fader,
-    auxiliary_return,
-    master_pre_effects,
-    master_post_effects
+    RollingCaptureSource source{RollingCaptureSource::master_post_effects};
+    std::uint64_t source_identity{};
+    bool enabled{true}, source_available{};
 };
 
 // Prepared rolling capture plus two independently retained immutable regions.
@@ -122,6 +125,7 @@ class RollingCapture {
                                       RetainedRegionId identity,
                                       std::string &error);
     [[nodiscard]] bool cancel(std::size_t slot) noexcept;
+    [[nodiscard]] bool clear_retained(std::size_t slot) noexcept;
     [[nodiscard]] std::optional<RetainedRegion> retained(std::size_t slot);
     [[nodiscard]] SourceView live_source(float seconds) const noexcept {
         return history_.source(seconds);
@@ -171,6 +175,7 @@ class RollingCapture {
     std::atomic<std::uint64_t> published_generation_{1}, published_write_{},
         published_valid_{};
     std::atomic<bool> enabled_{true};
+    std::atomic<bool> source_available_{};
     std::atomic<bool> reset_requested_{};
     std::atomic<std::uint64_t> source_publication_sequence_{};
     std::atomic<RollingCaptureSource> requested_source_{

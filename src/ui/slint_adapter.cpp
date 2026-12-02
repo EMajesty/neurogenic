@@ -149,6 +149,16 @@ std::uint64_t slint_structural_fingerprint(const ApplicationState &state) {
     add(state.performance_macros.macros.size());
     add(state.generic_devices.revision);
     add(state.generic_devices.inventory_revision);
+    add(static_cast<std::uint64_t>(state.live_capture.enabled));
+    add(static_cast<std::uint64_t>(state.live_capture.source_available));
+    add(std::hash<std::string>{}(state.live_capture.source));
+    add(state.live_capture.source_identity);
+    for (std::size_t region = 0;
+         region < state.live_capture.retained_identity.size(); ++region) {
+        add(state.live_capture.retained_identity[region]);
+        add(std::hash<std::string>{}(state.live_capture.operation_status[region]));
+    }
+    add(std::hash<std::string>{}(state.live_capture.commit_status));
     add(state.interaction.revision);
     add(state.midi.route_count);
     add(static_cast<std::uint64_t>(state.midi.clock_source));
@@ -769,6 +779,11 @@ bool SlintFrontendAdapter::refresh() {
         }
         state_.setup.callback_load = snapshot.performance.audio.average_load_percent;
         state_.setup.callback_peak_load = snapshot.performance.audio.peak_load_percent;
+        state_.sound.capture_valid_frames = snapshot.live_capture.valid_end -
+                                            snapshot.live_capture.valid_begin;
+        state_.sound.capture_status = snapshot.live_capture.operation_status[0] +
+                                      " / " +
+                                      snapshot.live_capture.operation_status[1];
         for (auto &presented : state_.sound.parameters) {
             const auto parameter = std::find_if(
                 snapshot.parameters.begin(), snapshot.parameters.end(),
@@ -1573,6 +1588,15 @@ bool SlintFrontendAdapter::refresh() {
     next.sound.selected_modulation = state_.sound.selected_modulation;
     next.sound.selected_asset = state_.sound.selected_asset;
     next.sound.selected_sample = state_.sound.selected_sample;
+    next.sound.capture_source = snapshot.live_capture.source;
+    next.sound.capture_enabled = snapshot.live_capture.enabled;
+    next.sound.capture_source_available = snapshot.live_capture.source_available;
+    next.sound.capture_valid_frames = snapshot.live_capture.valid_end -
+                                      snapshot.live_capture.valid_begin;
+    next.sound.capture_status = snapshot.live_capture.operation_status[0] +
+        " / " + snapshot.live_capture.operation_status[1];
+    if (!snapshot.live_capture.error.empty())
+        next.sound.error = snapshot.live_capture.error;
     if (const auto track = std::find_if(
             snapshot.tracks.begin(), snapshot.tracks.end(), [&](const auto &value) {
                 return value.id == snapshot.selected_track;
@@ -1632,11 +1656,17 @@ bool SlintFrontendAdapter::refresh() {
                  index < descriptor->asset_requirements.size(); ++index) {
                 const auto asset = index < generic->assets.size()
                     ? generic->assets[index].value : 0;
+                const auto volatile_capture = (asset & (1ULL << 63U)) != 0;
                 next.sound.assets.push_back({descriptor->asset_requirements[index],
                     descriptor->asset_requirements[index],
-                    asset ? "Sample slot " + std::to_string(asset - 1)
+                    volatile_capture
+                        ? "Retained region " +
+                              std::to_string(asset & ~(1ULL << 63U)) +
+                              " (volatile)"
+                    : asset ? "Sample slot " + std::to_string(asset - 1)
                           : "Unassigned",
-                    asset ? "Ready" : "Select a project sample", asset != 0});
+                    volatile_capture ? "Commit before saving project"
+                    : asset ? "Ready" : "Select a project sample", asset != 0});
             }
         }
     }
@@ -1647,7 +1677,18 @@ bool SlintFrontendAdapter::refresh() {
         next.sound.samples.push_back({slot.id.value, label,
             std::to_string(slot.channels) + "ch / " +
                 std::to_string(slot.frames) + " frames",
-            slot.has_sample && slot.state == SampleSlotLoadState::loaded});
+            slot.has_sample && slot.state == SampleSlotLoadState::loaded,
+            false, 0});
+    }
+    for (std::size_t region = 0;
+         region < snapshot.live_capture.retained_identity.size(); ++region) {
+        const auto identity = snapshot.live_capture.retained_identity[region];
+        if (!identity) continue;
+        next.sound.samples.push_back({0,
+            "Retained " + std::string(1, static_cast<char>('A' + region)),
+            std::to_string(snapshot.live_capture.retained_frames[region]) +
+                " frames / volatile",
+            true, true, static_cast<std::uint8_t>(region)});
     }
     if (!next.sound.assets.empty())
         next.sound.selected_asset = std::min(next.sound.selected_asset,
@@ -4369,6 +4410,11 @@ bool SlintFrontendAdapter::assign_sound_asset() {
     const auto &asset = state_.sound.assets[state_.sound.selected_asset];
     const auto &sample = state_.sound.samples[state_.sound.selected_sample];
     if (!sample.available) return false;
+    if (sample.retained_capture)
+        return execute({"device.capture-region-assign.v1",
+            {{"instance_id", static_cast<std::int64_t>(state_.sound.generic_instance)},
+             {"slot_id", asset.id},
+             {"region", static_cast<std::int64_t>(sample.capture_region)}}, {}, 0});
     return execute({"device.asset-assign.v1",
         {{"instance_id", static_cast<std::int64_t>(state_.sound.generic_instance)},
          {"slot_id", asset.id},
@@ -4384,6 +4430,61 @@ bool SlintFrontendAdapter::clear_sound_asset() {
     return execute({"device.asset-clear.v1",
         {{"instance_id", static_cast<std::int64_t>(state_.sound.generic_instance)},
          {"slot_id", state_.sound.assets[state_.sound.selected_asset].id}}, {}, 0});
+}
+
+bool SlintFrontendAdapter::sound_capture_action(std::string operation) {
+    const auto snapshot = application_.snapshot();
+    if (operation == "toggle")
+        return execute({"capture.enable-set.v1",
+            {{"enabled", !snapshot.live_capture.enabled}}, {}, 0});
+    if (operation == "source-next") {
+        std::string source = "master-post-effects";
+        std::uint64_t identity{};
+        if (snapshot.live_capture.source == "master-post-effects") {
+            source = "track-post-fader";
+            identity = snapshot.selected_track;
+        } else if (snapshot.live_capture.source == "track-post-fader") {
+            source = "physical-input";
+        }
+        return execute({"capture.source-select.v1",
+            {{"source", std::move(source)},
+             {"source_id", static_cast<std::int64_t>(identity)}}, {}, 0});
+    }
+    const auto region = operation.ends_with("-b") ? 1 : 0;
+    if (operation.starts_with("retain-"))
+        return execute({"capture.retain-recent.v1",
+            {{"region", static_cast<std::int64_t>(region)},
+             {"duration", std::string("last-bar")}}, {}, 0});
+    if (operation.starts_with("cancel-"))
+        return execute({"capture.retain-cancel.v1",
+            {{"region", static_cast<std::int64_t>(region)}}, {}, 0});
+    if (operation.starts_with("clear-"))
+        return execute({"capture.region-clear.v1",
+            {{"region", static_cast<std::int64_t>(region)}}, {}, 0});
+    if (operation.starts_with("commit-")) {
+        if (snapshot.project_path.empty()) {
+            last_error_ = "Save the project before committing live capture";
+            return false;
+        }
+        std::uint32_t slot{};
+        while (slot < maximum_preset_samples &&
+               std::any_of(snapshot.sample_slots.begin(), snapshot.sample_slots.end(),
+                   [&](const auto &candidate) {
+                       return candidate.id.value == slot && candidate.has_sample;
+                   })) ++slot;
+        if (slot >= maximum_preset_samples) {
+            last_error_ = "Project sample slots are full";
+            return false;
+        }
+        const auto path = snapshot.project_path / "captures" /
+            (std::string("retained-") + (region ? "b" : "a") + ".wav");
+        return execute({"capture.commit-to-library.v1",
+            {{"region", static_cast<std::int64_t>(region)},
+             {"sample_slot", static_cast<std::int64_t>(slot)},
+             {"path", path.string()}}, {}, 0});
+    }
+    last_error_ = "Unknown live capture action";
+    return false;
 }
 
 bool SlintFrontendAdapter::set_track_instrument(std::string instrument_id) {

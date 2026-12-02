@@ -46,5 +46,8 @@ preallocated bank and becomes eligible for device/sample publication only
 after completion. The published `shared_ptr<const Sample>` is an ordinary
 bounded immutable version; active consumers may retain it while capture and
 later replacements continue. Transient history is never serialized or exposed
-as a persistent raw pointer. Application publication of these versions remains
-an explicit Task 104C blocker.
+as a persistent raw pointer. Task 104C2 publishes completed versions through
+the application capture service. Volatile identities can bind to Cloud A/B but
+cannot be saved. Explicit commit publishes the immutable owner through
+`SampleManager`; repeated observation is read-only and old consumers survive
+replacement.

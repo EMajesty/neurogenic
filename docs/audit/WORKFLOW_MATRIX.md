@@ -25,6 +25,12 @@ after selection change through protocol disconnect and PCM retirement; the
 latter proves independent MIDI endpoint ownership, stable dual-cloud asset
 slots, fresh-application persistence and PANIC through audible engine output.
 
+Task 104C2 adds `device.live-capture-retained`: application-owned capture,
+acknowledged A/B retention and binding, distinguishable PCM, survival after
+history overwrite, MIDI release and PANIC. Persistent handoff is covered by
+`neurogenic_live_capture_application_tests`; injected physical input is not
+physical-interface acceptance.
+
 | # | Workflow and required path | Existing path and evidence | Blocking gap / workaround | Status |
 |---|---|---|---|---|
 | 1 | Empty project: New, name, create tracks, choose instruments | `project.new.v1`, `track.create.v1`, Browser New; project tests | Slint has no create/delete track UI and New uses a fixed “Untitled” name. Use semantic/CLI path. | B/P |
