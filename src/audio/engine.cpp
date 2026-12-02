@@ -1,5 +1,6 @@
 #include "neurogenic/audio/engine.hpp"
 #include "neurogenic/audio/recording.hpp"
+#include "neurogenic/dsp/granular_history.hpp"
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include <algorithm>
 #include <bit>
@@ -3510,6 +3511,21 @@ void AudioEngine::process(std::span<float> left,
                                    left.first(frames), right.first(frames),
                                    callback_frame);
     }
+    if (auto *capture = rolling_capture_.load(std::memory_order_acquire)) {
+        for (std::size_t i = 0; i < mixer_.active_track_count(); ++i)
+            capture->capture(granular::RollingCaptureSource::track_post_fader,
+                             mixer_.active_track_id(i), mixer_.track_left(i),
+                             mixer_.track_right(i));
+        for (std::size_t i = 0; i < mixer_aux_count; ++i)
+            capture->capture(granular::RollingCaptureSource::auxiliary_return,
+                             i, mixer_.aux_left(i), mixer_.aux_right(i));
+        for (std::size_t i = 0; i < mixer_.active_group_count(); ++i)
+            capture->capture(granular::RollingCaptureSource::group_post_fader,
+                             mixer_.active_group_id(i), mixer_.group_left(i),
+                             mixer_.group_right(i));
+        capture->capture(granular::RollingCaptureSource::master_pre_effects, 0,
+                         left.first(frames), right.first(frames));
+    }
     mixer_.apply_master_gain(left.first(frames), right.first(frames));
     mixer_.process_master_effects(
         left.first(frames), right.first(frames), active_devices,
@@ -3544,6 +3560,9 @@ void AudioEngine::process(std::span<float> left,
         recorder->capture_internal(RecordingSource::master_post_effects,
                                    left.first(frames), right.first(frames),
                                    callback_frame);
+    if (auto *capture = rolling_capture_.load(std::memory_order_acquire))
+        capture->capture(granular::RollingCaptureSource::master_post_effects, 0,
+                         left.first(frames), right.first(frames));
     // The click is a monitor signal, not musical project material. Rendering
     // after every recorder tap prevents it entering resampling, stems, loops,
     // or track recordings while the normal master route still reaches the

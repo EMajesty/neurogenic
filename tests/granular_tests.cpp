@@ -1,5 +1,6 @@
 #include "granular_reference.hpp"
 #include "neurogenic/audio/sample.hpp"
+#include "neurogenic/audio/engine.hpp"
 #include "neurogenic/device/assets.hpp"
 #include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/dsp/granular.hpp"
@@ -75,6 +76,81 @@ int main() {
         for (int frame = 0; frame < 10; ++frame) history.write(99.0F, -99.0F);
         require(pre_clear_source.sample(0, 0) == 0.0F,
                 "previous capture generation cannot read new recording");
+
+        RollingCapture capture;
+        require(capture.prepare(10, 1.0F, 1.0F),
+                "prepare bounded rolling capture");
+        std::array<float, 20> capture_left{}, capture_right{};
+        for (std::size_t frame = 0; frame < capture_left.size(); ++frame) {
+            capture_left[frame] = static_cast<float>(frame);
+            capture_right[frame] = -static_cast<float>(frame);
+        }
+        capture.process(capture_left, capture_right);
+        std::string capture_error;
+        require(capture.request_retain(0, 6, 101, capture_error),
+                "request retained region A");
+        require(capture.snapshot().retention_pending[0],
+                "retained region reports pending materialization");
+        capture.process({}, {}, 3);
+        require(!capture.retained(0), "partial retention is not published");
+        capture.process({}, {}, 3);
+        auto retained_a = capture.retained(0);
+        require(retained_a && retained_a->sample &&
+                    retained_a->sample->frames() == 6 &&
+                    retained_a->sample->interleaved[0] == 14.0F &&
+                    retained_a->sample->interleaved[11] == -19.0F,
+                "retained region materializes exact stereo history incrementally");
+        for (std::size_t frame = 0; frame < capture_left.size(); ++frame) {
+            capture_left[frame] = 100.0F + static_cast<float>(frame);
+            capture_right[frame] = -capture_left[frame];
+        }
+        capture.process(capture_left, capture_right);
+        require(retained_a->sample->interleaved[0] == 14.0F,
+                "retained immutable region survives rolling-history overwrite");
+        require(capture.request_retain(1, 4, 202, capture_error),
+                "request independent retained region B");
+        capture.process({}, {});
+        auto retained_b = capture.retained(1);
+        require(retained_b && retained_b->sample->interleaved[0] == 116.0F &&
+                    capture.snapshot().retained[0] == 101 &&
+                    capture.snapshot().retained[1] == 202,
+                "independent retained regions publish stable identities");
+        require(capture.request_retain(0, 3, 303, capture_error) &&
+                    capture.cancel(0) && capture.snapshot().canceled_requests == 1,
+                "pending retained region cancellation is bounded");
+        const auto capture_generation = capture.snapshot().capture_generation;
+        capture.reset();
+        require(capture.snapshot().capture_generation != capture_generation &&
+                    capture.snapshot().valid_begin == capture.snapshot().valid_end,
+                "rolling reset invalidates capture generation and valid range");
+
+        // The reusable recorder is fed by the ordinary post-master engine tap,
+        // not a test-only DSP path.
+        AudioEngine capture_engine{48000};
+        RollingCapture engine_capture;
+        require(engine_capture.prepare(48000, 1.0F, 1.0F),
+                "prepare engine rolling capture");
+        require(engine_capture.memory_bytes() == 1'920'000,
+                "rolling capture memory budget is explicit and bounded");
+        engine_capture.select_source(RollingCaptureSource::master_post_effects);
+        capture_engine.set_rolling_capture(&engine_capture);
+        Sample engine_sample{48000, 2, std::vector<float>(2048, 0.25F)};
+        capture_engine.set_sample(std::move(engine_sample));
+        capture_engine.trigger(60, 1.0F);
+        std::array<float, 256> engine_left{}, engine_right{};
+        capture_engine.process(engine_left, engine_right);
+        require(engine_capture.snapshot().valid_end == 256 &&
+                    engine_capture.request_retain(0, 128, 404, capture_error),
+                "ordinary engine master tap feeds rolling capture");
+        capture_engine.process(engine_left, engine_right);
+        auto engine_region = engine_capture.retained(0);
+        require(engine_region && std::any_of(
+                    engine_region->sample->interleaved.begin(),
+                    engine_region->sample->interleaved.end(),
+                    [](float value) { return std::abs(value) > 1e-6F; }),
+                "production-routed retained region contains audible PCM");
+        capture_engine.set_rolling_capture(nullptr);
+
         require(std::abs(Kernel::evaluate_window(Window::hann, 0, 101)) < 1e-6F,
                 "hann begins at zero");
         require(std::abs(Kernel::evaluate_window(Window::hann, 100, 101)) < 1e-6F,

@@ -37,3 +37,14 @@ prepares a coherent graph transaction, participates in unified history and
 dirty state, and survives save/reopen. Missing publications remain preserved
 and locally silent until recoverable; no PCM owner or filesystem path enters
 the callback.
+
+## Volatile rolling capture
+
+`granular::RollingCapture` is a mutable producer and is not itself a prepared
+immutable asset. A selected history range is copied incrementally into a
+preallocated bank and becomes eligible for device/sample publication only
+after completion. The published `shared_ptr<const Sample>` is an ordinary
+bounded immutable version; active consumers may retain it while capture and
+later replacements continue. Transient history is never serialized or exposed
+as a persistent raw pointer. Application publication of these versions remains
+an explicit Task 104C blocker.

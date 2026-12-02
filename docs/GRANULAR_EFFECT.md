@@ -62,6 +62,12 @@ foundation. Task 104C may add capture ownership, frozen regions and external
 recording handoff, but must retain the same no-allocation reader and must not
 turn mutable history into a project sample asset.
 
+Task 104C keeps absolute addresses monotonic across reset and adds explicit
+capture generations, so a pre-reset view cannot read unrelated post-reset PCM.
+`RollingCapture` reuses this reader and materializes retained versions into
+prepared banks incrementally. Effect freeze is not conflated with retaining a
+region or pausing a recorder.
+
 ## Listening renders
 
 The reproducible workflows use generated sources and the scenario runner. Run:

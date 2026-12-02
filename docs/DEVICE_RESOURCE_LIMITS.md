@@ -47,3 +47,10 @@ plus two fixed kernel pools. `history-length` changes the readable region but
 does not allocate. Expired grain addresses become silence. Multiple maximum
 density instances require explicit workload measurement; admission is not an
 unlimited host guarantee.
+
+The Task 104C `RollingCapture` foundation defaults to an eight-second stereo
+history and four preallocated eight-second stereo retained banks. At 48 kHz
+this is 15,360,000 bytes per maximum-size capture instance. It exposes two
+current retained slots; replacement can temporarily retain old immutable
+versions in the other banks. Materialization copies at most 4096 frames per
+callback by default and rejects requests when every non-current bank is owned.

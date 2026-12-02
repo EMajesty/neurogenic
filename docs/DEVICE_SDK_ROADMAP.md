@@ -116,5 +116,9 @@ consumers.
   independently registered continuous-generation instrument; activation,
   transport independence, mute/solo, PANIC and feedback semantics must be
   explicit. VHIKK X is conceptual inspiration only, not a compatibility target.
+
+  The rolling live-buffer foundation now provides generation-aware prepared
+  capture and immutable retained versions. Application authoring, library
+  commit and playable device binding remain the next Task 104C slice.
 - 105: CLAP adapter and scanning/isolation policy.
 - 106: VST3 adapter after CLAP evidence.

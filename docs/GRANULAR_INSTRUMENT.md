@@ -122,3 +122,8 @@ Render the deterministic listening set with:
 tools/render-granular-listening-fixtures.sh \
   ./build/dev/neurogenic-scenario-runner /tmp/neurogenic-granular-listening
 ```
+
+Task 104C adds immutable retained-region versions suitable for the prepared
+asset boundary. Ordinary Cloud A/B binding remains blocked on an acknowledged
+application capture transaction; the instrument never inspects mutable rolling
+history directly.

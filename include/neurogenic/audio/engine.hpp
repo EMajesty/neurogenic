@@ -24,6 +24,7 @@
 #include <vector>
 namespace neurogenic {
 class RecordingService;
+namespace granular { class RollingCapture; }
 enum class MetronomeRoute : std::uint8_t { master_monitor };
 struct MetronomeConfiguration {
     bool enabled{};
@@ -385,6 +386,9 @@ class AudioEngine {
                     std::uint16_t input_channels = 0) noexcept;
     void set_recording_service(RecordingService *service) noexcept {
         recording_.store(service, std::memory_order_release);
+    }
+    void set_rolling_capture(granular::RollingCapture *capture) noexcept {
+        rolling_capture_.store(capture, std::memory_order_release);
     }
     void set_midi_output_scheduler(MidiOutputScheduler *scheduler) noexcept {
         midi_output_.store(scheduler, std::memory_order_release);
@@ -909,6 +913,7 @@ class AudioEngine {
     std::atomic<std::uint32_t> buffer_frames_{};
     std::atomic<std::uint64_t> instrument_nanoseconds_{}, effect_nanoseconds_{};
     std::atomic<RecordingService *> recording_{};
+    std::atomic<granular::RollingCapture *> rolling_capture_{};
     std::atomic<MidiOutputScheduler *> midi_output_{};
     MidiClockGenerator midi_clock_;
     MidiClockFollower midi_clock_follower_;

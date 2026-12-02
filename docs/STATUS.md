@@ -1235,3 +1235,13 @@ clouds, freeze, bounded feedback, dry/wet and TPT tone shaping. Generic FX,
 state, automation and routing authorities are reused. Custom history
 visualization, subjective listening and physical appliance acceptance remain
 open and are not inferred from deterministic PCM tests.
+
+## Task 104C rolling capture foundation (2026-12-02)
+
+The shared history now has monotonic generation-aware identity and a reusable
+prepared `RollingCapture` with two retained slots, four immutable version banks,
+incremental callback copying, cancellation and bounded diagnostics. Ordinary
+mixer taps provide actual production PCM without changing routing. The
+musician-facing capture transaction, sample-library commit, granular Cloud A/B
+binding, UI/controller workflow and listening fixtures remain blocking work;
+full Task 104C acceptance is not claimed.

@@ -1,8 +1,15 @@
 #pragma once
 
 #include "neurogenic/dsp/granular.hpp"
+#include "neurogenic/audio/sample.hpp"
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace neurogenic::granular {
@@ -42,6 +49,9 @@ class StereoHistory {
     [[nodiscard]] std::size_t valid_frames() const noexcept;
     [[nodiscard]] std::uint64_t capture_generation() const noexcept;
     [[nodiscard]] std::uint64_t write_position() const noexcept;
+    [[nodiscard]] float sample_absolute(std::uint64_t frame,
+                                        std::uint16_t channel,
+                                        std::uint64_t generation) const noexcept;
     [[nodiscard]] std::size_t memory_bytes() const noexcept;
 
   private:
@@ -52,6 +62,90 @@ class StereoHistory {
     std::size_t capacity_{}, valid_{};
     std::uint64_t written_{};
     std::uint64_t generation_{1};
+};
+
+using RetainedRegionId = std::uint64_t;
+
+struct RetainedRegion {
+    RetainedRegionId identity{};
+    std::uint64_t capture_generation{};
+    std::uint64_t absolute_begin{}, absolute_end{};
+    std::shared_ptr<const Sample> sample;
+};
+
+struct RollingCaptureSnapshot {
+    std::uint64_t revision{}, capture_generation{}, write_position{};
+    std::uint64_t valid_begin{}, valid_end{};
+    std::array<RetainedRegionId, 2> retained{};
+    std::array<std::uint64_t, 2> retained_frames{};
+    std::array<bool, 2> retention_pending{};
+    std::uint64_t rejected_requests{}, expired_requests{}, canceled_requests{};
+    bool enabled{true};
+};
+
+enum class RollingCaptureSource : std::uint8_t {
+    track_post_fader,
+    group_post_fader,
+    auxiliary_return,
+    master_pre_effects,
+    master_post_effects
+};
+
+// Prepared rolling capture plus two independently retained immutable regions.
+// The control thread submits bounded retention requests. The callback copies at
+// most copy_budget_frames per process() call into a preallocated bank and only
+// the control thread publishes/retire shared owners.
+class RollingCapture {
+  public:
+    static constexpr std::size_t retained_slots = 2;
+    static constexpr std::size_t retained_banks = 4;
+    [[nodiscard]] bool prepare(std::uint32_t sample_rate,
+                               float history_seconds = 8.0F,
+                               float maximum_region_seconds = 8.0F);
+    void set_enabled(bool enabled) noexcept;
+    void select_source(RollingCaptureSource source,
+                       std::uint64_t identity = 0) noexcept;
+    void capture(RollingCaptureSource source, std::uint64_t identity,
+                 std::span<const float> left,
+                 std::span<const float> right) noexcept;
+    void process(std::span<const float> left, std::span<const float> right,
+                 std::size_t copy_budget_frames = 4096) noexcept;
+    void reset() noexcept;
+    [[nodiscard]] bool request_retain(std::size_t slot,
+                                      std::uint64_t recent_frames,
+                                      RetainedRegionId identity,
+                                      std::string &error);
+    [[nodiscard]] bool cancel(std::size_t slot) noexcept;
+    [[nodiscard]] std::optional<RetainedRegion> retained(std::size_t slot);
+    [[nodiscard]] SourceView live_source(float seconds) const noexcept {
+        return history_.source(seconds);
+    }
+    [[nodiscard]] RollingCaptureSnapshot snapshot() const noexcept;
+    [[nodiscard]] std::size_t memory_bytes() const noexcept;
+
+  private:
+    enum class BankState : std::uint8_t { idle, copying, ready, canceled, expired };
+    struct Bank {
+        std::shared_ptr<Sample> sample;
+        std::atomic<BankState> state{BankState::idle};
+        std::uint64_t generation{}, begin{}, end{}, copied{};
+        RetainedRegionId identity{};
+        std::uint8_t slot{};
+    };
+    void materialize(std::size_t budget) noexcept;
+    StereoHistory history_;
+    std::array<Bank, retained_banks> banks_;
+    std::array<std::atomic<int>, retained_slots> pending_{{-1, -1}};
+    std::array<std::atomic<int>, retained_slots> current_{{-1, -1}};
+    std::atomic<std::uint64_t> revision_{}, rejected_{}, expired_{}, canceled_{};
+    std::atomic<std::uint64_t> published_generation_{1}, published_write_{},
+        published_valid_{};
+    std::atomic<bool> enabled_{true};
+    std::atomic<RollingCaptureSource> source_{
+        RollingCaptureSource::master_post_effects};
+    std::atomic<std::uint64_t> source_identity_{};
+    std::uint32_t sample_rate_{48000};
+    std::size_t maximum_region_frames_{};
 };
 
 } // namespace neurogenic::granular
