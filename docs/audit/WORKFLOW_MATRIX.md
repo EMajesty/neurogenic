@@ -82,3 +82,6 @@ USB hotplug, RP2040 feedback, third-party MIDI feedback, touchscreen gestures,
 display readability, suspend/power behavior and long-duration thermal stability
 all require physical validation. Host simulations cannot promote these rows to
 IT on the appliance.
+`audio.granular-effect` covers ordinary effect insertion, live input history,
+audible fully-wet processing, freeze, parameter persistence and fresh-fixture
+reopen. Focused lifecycle tests retain exact dry, feedback and reset evidence.

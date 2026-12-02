@@ -1,0 +1,58 @@
+{
+  "schema":"neurogenic.workflow.v1",
+  "id":"listening.granular-effect-textures",
+  "name":"Granular effect listening textures",
+  "group":"listening",
+  "fixture":{"engine_block_size":128,"callback_partitions":[31,128,7,64]},
+  "peripherals":{"midi":[{"id":"keys","port":6}]},
+  "steps":[
+    {"id":"new","op":"application.command","action":"project.new.v1","name":"Granular FX listening"},
+    {"id":"track","op":"application.command","action":"track.create.v1","track_id":14,"name":"Source","length":3840,"instrument_id":"synth.subtractive.v1","instance_id":14},
+    {"id":"sync","op":"audio.advance_frames","frames":128},
+    {"id":"effect","op":"application.command","action":"device.effect-insert.v1","track_id":14,"type_id":"fx.granular.v1","instance_id":1401},
+    {"id":"activate","op":"audio.advance_frames","frames":128},
+    {"id":"wet","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"wet","value":1.0},
+    {"id":"select","op":"application.command","action":"track.select.v1","track_id":14},
+    {"id":"connect","op":"midi.connect","endpoint":"keys"},
+    {"id":"note","op":"midi.note_on","endpoint":"keys","channel":0,"note":48,"velocity":115},
+    {"id":"fill","op":"audio.advance_frames","frames":12000},
+
+    {"id":"freeze","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"freeze","value":1.0},
+    {"id":"wash-duration","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-duration","value":700.0},
+    {"id":"wash-density","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-density","value":28.0},
+    {"id":"wash","op":"audio.capture","name":"wash","frames":8192},
+    {"id":"wash-wav","op":"audio.export","capture":"wash","path":"01-frozen-ambient-wash.wav"},
+
+    {"id":"live","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"freeze","value":0.0},
+    {"id":"rhythm-duration","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-duration","value":35.0},
+    {"id":"rhythm-density","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-density-sync","value":5.0},
+    {"id":"rhythm","op":"audio.capture","name":"rhythm","frames":8192},
+    {"id":"rhythm-wav","op":"audio.export","capture":"rhythm","path":"02-rhythmic-fragmentation.wav"},
+
+    {"id":"reverse","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-reverse","value":1.0},
+    {"id":"reverse-position","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-position","value":0.6},
+    {"id":"reverse-audio","op":"audio.capture","name":"reverse","frames":8192},
+    {"id":"reverse-wav","op":"audio.export","capture":"reverse","path":"03-reverse-granular-delay.wav"},
+
+    {"id":"octave","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-b-pitch","value":12.0},
+    {"id":"octave-level","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-b-level","value":0.65},
+    {"id":"shimmer","op":"audio.capture","name":"shimmer","frames":8192},
+    {"id":"shimmer-wav","op":"audio.export","capture":"shimmer","path":"04-octave-shimmer.wav"},
+
+    {"id":"metal-duration","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-duration","value":9.0},
+    {"id":"metal-pitch","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-pitch-variation","value":18.0},
+    {"id":"metal-drive","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"drive","value":0.75},
+    {"id":"metallic","op":"audio.capture","name":"metallic","frames":8192},
+    {"id":"metallic-wav","op":"audio.export","capture":"metallic","path":"05-industrial-metallic.wav"},
+
+    {"id":"evolve-a","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-a-scan-speed","value":0.1},
+    {"id":"evolve-b","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"cloud-b-scan-speed","value":-0.07},
+    {"id":"evolving","op":"audio.capture","name":"evolving","frames":8192},
+    {"id":"evolving-wav","op":"audio.export","capture":"evolving","path":"06-evolving-dual-cloud.wav"},
+
+    {"id":"feedback","op":"application.command","action":"device.parameter-set.v1","instance_id":1401,"parameter_id":"feedback","value":0.65},
+    {"id":"feedback-texture","op":"audio.capture","name":"feedback-texture","frames":8192},
+    {"id":"feedback-wav","op":"audio.export","capture":"feedback-texture","path":"07-controlled-feedback.wav"},
+    {"id":"off","op":"midi.note_off","endpoint":"keys","channel":0,"note":48,"velocity":0}
+  ]
+}

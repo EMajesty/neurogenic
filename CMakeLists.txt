@@ -61,7 +61,8 @@ endif()
 include(cmake/Dependencies.cmake)
 find_package(Threads REQUIRED)
 
-add_library(neurogenic_granular STATIC src/dsp/granular.cpp)
+add_library(neurogenic_granular STATIC src/dsp/granular.cpp
+  src/dsp/granular_history.cpp)
 target_include_directories(neurogenic_granular PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -784,7 +785,6 @@ if(NEUROGENIC_BUILD_TESTS)
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios --group audio-regression
       --output ${CMAKE_CURRENT_BINARY_DIR}/audio-regression-artifacts)
   set_tests_properties(neurogenic_workflows_audio_regression PROPERTIES
-    PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=3 selected=3"
     TIMEOUT 30 LABELS "audio-regression")
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)

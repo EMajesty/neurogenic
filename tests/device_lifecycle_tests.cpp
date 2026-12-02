@@ -177,6 +177,112 @@ int main() {
     }
     routed_graph.deactivate();
 
+    // The production granular insert consumes the ordinary effect input. A
+    // fully dry prepared state is exact; a wet state fills and reads the
+    // bounded live history without assets or a parallel routing path.
+    const auto *granular_effect = registry.resolve("fx.granular.v1");
+    require(granular_effect && granular_effect->source_factory,
+            "granular effect factory missing");
+    const auto granular_effect_state = [&](std::uint64_t instance, float wet) {
+        DeviceInstanceState value;
+        value.type = granular_effect->type;
+        value.instance = {instance};
+        value.implementation_version = granular_effect->implementation_version;
+        value.state_format = granular_effect->state_format;
+        value.audio_inputs = value.audio_outputs = 2;
+        for (const auto &parameter : granular_effect->parameters)
+            value.parameter_values.push_back({parameter.id,
+                                               parameter.default_value});
+        for (auto &parameter : value.parameter_values) {
+            if (parameter.id.value == "wet") parameter.value = wet;
+            if (parameter.id.value == "cloud-b-enabled") parameter.value = 0;
+            if (parameter.id.value == "cloud-a-density") parameter.value = 80;
+            if (parameter.id.value == "cloud-a-duration") parameter.value = 40;
+            if (parameter.id.value == "cloud-a-position") parameter.value = 0;
+            if (parameter.id.value == "output") parameter.value = 1;
+        }
+        return value;
+    };
+    DevicePrepareSpecification granular_effect_spec;
+    granular_effect_spec.audio_inputs = granular_effect_spec.audio_outputs = 2;
+    granular_effect_spec.maximum_block_size = 256;
+    auto dry_effect = granular_effect->source_factory();
+    require(dry_effect->prepare(granular_effect_spec,
+                granular_effect_state(8801, 0), error), error);
+    dry_effect->activate();
+    std::array<float, 256> effect_input_left{}, effect_input_right{};
+    std::array<float, 256> effect_output_left{}, effect_output_right{};
+    for (std::size_t frame = 0; frame < effect_input_left.size(); ++frame) {
+        effect_input_left[frame] = std::sin(frame * 0.13F) * 0.4F;
+        effect_input_right[frame] = std::cos(frame * 0.09F) * 0.3F;
+    }
+    DeviceProcessContext dry_context{effect_input_left, effect_input_right,
+        effect_output_left, effect_output_right, {}, {}, {8801}, 48000};
+    dry_effect->process(dry_context);
+    require(effect_output_left == effect_input_left &&
+                effect_output_right == effect_input_right,
+            "fully dry granular effect is not exact");
+    dry_effect->deactivate();
+
+    auto wet_effect = granular_effect->source_factory();
+    require(wet_effect->prepare(granular_effect_spec,
+                granular_effect_state(8802, 1), error), error);
+    wet_effect->activate();
+    double wet_energy{};
+    std::uint64_t absolute{};
+    for (std::size_t block = 0; block < 220; ++block) {
+        for (std::size_t frame = 0; frame < effect_input_left.size(); ++frame) {
+            const auto time = static_cast<float>(absolute + frame);
+            effect_input_left[frame] = std::sin(time * 0.031F) * 0.3F;
+            effect_input_right[frame] = std::sin(time * 0.047F) * 0.2F;
+        }
+        effect_output_left.fill(0); effect_output_right.fill(0);
+        DeviceProcessContext wet_context{effect_input_left, effect_input_right,
+            effect_output_left, effect_output_right, {},
+            {absolute, absolute / 25, 120.0, true}, {8802}, 48000};
+        wet_effect->process(wet_context);
+        if (block > 80)
+            for (std::size_t frame = 0; frame < effect_output_left.size(); ++frame)
+                wet_energy += effect_output_left[frame] * effect_output_left[frame] +
+                              effect_output_right[frame] * effect_output_right[frame];
+        absolute += effect_input_left.size();
+    }
+    require(wet_energy > 0.01 && std::isfinite(wet_energy),
+            "fully wet granular effect did not process live history");
+    effect_input_left.fill(0); effect_input_right.fill(0);
+    const std::array<DeviceEvent, 2> freeze_events{{
+        {DeviceEventType::parameter, 0, 1, {8802}, {}, 1.0F},
+        {DeviceEventType::parameter, 0, 5, {8802}, {}, 0.85F}}};
+    double frozen_energy{};
+    for (std::size_t block = 0; block < 40; ++block) {
+        effect_output_left.fill(0); effect_output_right.fill(0);
+        DeviceProcessContext frozen_context{effect_input_left, effect_input_right,
+            effect_output_left, effect_output_right,
+            block ? std::span<const DeviceEvent>{} : freeze_events,
+            {absolute, absolute / 25, 120.0, true}, {8802}, 48000};
+        wet_effect->process(frozen_context);
+        for (std::size_t frame = 0; frame < effect_output_left.size(); ++frame) {
+            require(std::isfinite(effect_output_left[frame]) &&
+                        std::isfinite(effect_output_right[frame]),
+                    "granular effect feedback produced non-finite output");
+            frozen_energy += effect_output_left[frame] * effect_output_left[frame] +
+                             effect_output_right[frame] * effect_output_right[frame];
+        }
+        absolute += effect_input_left.size();
+    }
+    require(frozen_energy > 0.001,
+            "frozen granular history stopped producing texture");
+    wet_effect->reset();
+    effect_input_left.fill(0); effect_input_right.fill(0);
+    effect_output_left.fill(1); effect_output_right.fill(1);
+    DeviceProcessContext reset_context{effect_input_left, effect_input_right,
+        effect_output_left, effect_output_right, {}, {}, {8802}, 48000};
+    wet_effect->process(reset_context);
+    require(std::all_of(effect_output_left.begin(), effect_output_left.end(),
+                [](float sample) { return sample == 0.0F; }),
+            "granular effect reset retained stale history");
+    wet_effect->deactivate();
+
     DeviceGraphConfiguration duplicate;
     duplicate.instances = {
         {state(proof_instrument_type, 77, 0.25F), true,

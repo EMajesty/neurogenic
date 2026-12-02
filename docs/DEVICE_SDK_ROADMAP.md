@@ -5,8 +5,9 @@ validation and offline rendering as a provisional source boundary. Task 103
 now supplies its first substantial consumer: deterministic granular scheduling,
 interpolation, windows, bounded grains and voices, immutable sources and offline
 fixtures. Task 104A now has a bounded dual-cloud production milestone; its
-custom activity visualization and physical listening gates remain open. Tasks 104B–104C
-build the granular effect and rolling buffer; Task 104D drone and Task 104E
+custom activity visualization and physical listening gates remain open. Task 104B
+now supplies the production live-history granular insert; Task 104C extends its
+absolute-addressed ring contract into the rolling buffer. Task 104D drone and Task 104E
 drum synthesis remain independent.
 
 Task 104A2 establishes strict shared admission and generation-aware ownership.

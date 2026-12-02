@@ -20,7 +20,8 @@ enum class PitchVariationMode : std::uint8_t {
 enum class PitchScale : std::uint8_t { major, natural_minor, pentatonic };
 
 struct SourceView {
-    using Reader = float (*)(const void *, std::size_t, std::uint16_t) noexcept;
+    using Reader = float (*)(const void *, std::size_t, std::uint16_t,
+                             std::uint64_t) noexcept;
     DeviceAssetId identity{};
     std::uint64_t version{};
     const float *interleaved{};

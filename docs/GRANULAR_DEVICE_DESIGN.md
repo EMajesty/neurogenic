@@ -25,6 +25,12 @@ pitch from source traversal.
 
 ## Task 104B — granular insert effect
 
+Task 104B registers `fx.granular.v1`. It consumes actual stereo effect input
+through a prepared eight-second absolute-addressed ring and runs two shared-
+budget kernel clouds. Freeze, bounded feedback, dry/wet, TPT tone shaping and
+generic FX parameter pages are specified in `GRANULAR_EFFECT.md`. Mutable
+history is intentionally distinct from immutable prepared sample assets.
+
 Provide a separately owned bounded input-history source, wet/dry and freeze.
 Specify pre/post-fader placement and latency. Feedback, if added, belongs to the
 wrapper and needs an explicit safe bound; the shared kernel has none.

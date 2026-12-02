@@ -1,4 +1,5 @@
 #include "neurogenic/device/lifecycle.hpp"
+#include "neurogenic/dsp/granular_history.hpp"
 #include "neurogenic/device/assets.hpp"
 #include "neurogenic/dsp/granular.hpp"
 #include "neurogenic/audio/mixer.hpp"
@@ -847,6 +848,326 @@ class NativeGranularSynthDevice final : public DeviceProcessor {
     bool last_playing_{};
 };
 
+class NativeGranularEffectDevice final : public DeviceProcessor {
+  public:
+    static constexpr std::size_t global_parameters = 10;
+    static constexpr std::size_t cloud_parameters = 22;
+    static constexpr std::size_t parameter_count =
+        global_parameters + cloud_parameters * 2;
+
+    bool prepare(const DevicePrepareSpecification &spec,
+                 const DeviceInstanceState &state, std::string &error) override {
+        if (!spec.audio_inputs || spec.audio_outputs != 2 ||
+            !spec.maximum_block_size || !spec.sample_rate) {
+            error = "granular effect requires prepared stereo processing";
+            return false;
+        }
+        sample_rate_ = spec.sample_rate;
+        state_ = state;
+        values_.fill(0.0F);
+        constexpr std::array<float, global_parameters> defaults{
+            0.5F, 0.0F, 4.0F, 64.0F, 0.0F,
+            0.0F, 18000.0F, 0.1F, 0.0F, 0.8F};
+        std::copy(defaults.begin(), defaults.end(), values_.begin());
+        for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+            auto *v = values_.data() + cloud_base(cloud);
+            constexpr std::array<float, cloud_parameters> cloud_defaults{
+                1.0F, 1.0F, 0.2F, 0.0F, 0.08F, 100.0F, 0.0F, 12.0F,
+                0.0F, 0.0F, 0.0F, 0.0F, 0.5F, 0.35F, 0.0F, 0.0F,
+                1.0F, 104.0F, 0.0F, 0.0F, 0.0F, 0.0F};
+            std::copy(cloud_defaults.begin(), cloud_defaults.end(), v);
+            v[17] += static_cast<float>(cloud);
+        }
+        for (const auto &parameter : state.parameter_values) {
+            const auto index = parameter_index(parameter.id.value);
+            if (index < parameter_count) values_[index] = parameter.value;
+        }
+        if (state.parameter_values.empty())
+            for (std::size_t index = 0;
+                 index < std::min(state.parameters.size(), values_.size()); ++index)
+                values_[index] = state.parameters[index];
+        if (std::any_of(values_.begin(), values_.end(),
+                        [](float value) { return !std::isfinite(value); }) ||
+            !history_.prepare(sample_rate_, 8.0F)) {
+            error = "invalid granular effect state or history allocation";
+            return false;
+        }
+        for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+            kernels_[cloud] = std::make_unique<granular::Kernel>(sample_rate_);
+            kernels_[cloud]->set_shared_admission(&admission_,
+                                                   static_cast<std::uint8_t>(cloud));
+            runtime_position_[cloud] = values_[cloud_base(cloud) + 2];
+        }
+        reset();
+        freeze_armed_ = values_[1] >= 0.5F;
+        wet_current_ = std::clamp(values_[0], 0.0F, 1.0F);
+        filter_g_current_ = filter_g_target_;
+        filter_k_current_ = filter_k_target_;
+        error.clear();
+        return true;
+    }
+
+    void activate() noexcept override {
+        for (auto &kernel : kernels_) (void)kernel->note_on(0);
+    }
+
+    void process(DeviceProcessContext &context) noexcept override {
+        if (context.output_left.empty() || context.output_right.empty()) {
+            apply_events(context.events);
+            bypass_suspended_ = true;
+            return;
+        }
+        if (bypass_suspended_) {
+            clear_runtime();
+            bypass_suspended_ = false;
+        }
+        transport_ = context.transport;
+        // Transport discontinuities are block-boundary facts.  Evaluating this
+        // in process_frame() would repeatedly restart the scheduler throughout
+        // the first block after start/seek.
+        for (std::size_t cloud = 0; cloud < 2; ++cloud)
+            synchronize_phase(cloud);
+        std::size_t cursor{};
+        const auto render = [&](std::size_t end) {
+            apply_configuration();
+            for (; cursor < end; ++cursor) process_frame(context, cursor);
+        };
+        for (const auto &event : context.events) {
+            render(std::min<std::size_t>(event.frame_offset,
+                                         context.output_left.size()));
+            apply_event(event);
+        }
+        render(context.output_left.size());
+        expected_absolute_frame_ = context.transport.absolute_frame +
+                                   context.output_left.size();
+        last_tick_ = context.transport.musical_tick;
+        last_playing_ = context.transport.playing;
+    }
+
+    void reset() noexcept override {
+        clear_runtime();
+        bypass_suspended_ = false;
+    }
+    void deactivate() noexcept override { reset(); }
+    bool capture_state(DeviceInstanceState &state,
+                       std::string &error) const override {
+        state = state_;
+        error.clear();
+        return true;
+    }
+
+  private:
+    static constexpr std::size_t cloud_base(std::size_t cloud) noexcept {
+        return global_parameters + cloud * cloud_parameters;
+    }
+    static std::size_t parameter_index(std::string_view id) noexcept {
+        constexpr std::array<std::string_view, global_parameters> globals{
+            "wet", "freeze", "history-length", "grain-budget",
+            "cloud-balance", "feedback", "cutoff", "resonance", "drive",
+            "output"};
+        const auto global = std::find(globals.begin(), globals.end(), id);
+        if (global != globals.end()) return global - globals.begin();
+        constexpr std::array<std::string_view, cloud_parameters> locals{
+            "enabled", "level", "position", "scan-speed", "spray",
+            "duration", "duration-variation", "density", "timing-variation",
+            "pitch", "pitch-variation", "reverse", "stereo-width",
+            "pan-variation", "gain-variation", "window", "interpolation",
+            "seed", "schedule", "density-sync", "pitch-mode", "scale"};
+        for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+            const auto prefix = cloud == 0 ? "cloud-a-" : "cloud-b-";
+            if (!id.starts_with(prefix)) continue;
+            const auto local_id = id.substr(8);
+            const auto local = std::find(locals.begin(), locals.end(), local_id);
+            if (local != locals.end())
+                return cloud_base(cloud) + (local - locals.begin());
+        }
+        return parameter_count;
+    }
+    static float sync_density(std::uint32_t mode, double tempo) noexcept {
+        if (!mode || !std::isfinite(tempo) || tempo <= 0.0) return 0.0F;
+        constexpr std::array<float, 7> per_beat{0, 1, 2, 4.0F / 3.0F, 3, 4, 6};
+        return static_cast<float>(tempo / 60.0) * per_beat[mode];
+    }
+    void apply_events(std::span<const DeviceEvent> events) noexcept {
+        for (const auto &event : events) apply_event(event);
+    }
+    void apply_event(const DeviceEvent &event) noexcept {
+        if ((event.type == DeviceEventType::parameter ||
+             event.type == DeviceEventType::modulation) &&
+            event.runtime_parameter < values_.size() &&
+            std::isfinite(event.value)) {
+            values_[event.runtime_parameter] = event.value;
+            if (event.runtime_parameter == 1) {
+                freeze_armed_ = event.value >= 0.5F;
+                freeze_active_ = freeze_armed_ && history_.valid_frames() > 4;
+            }
+        }
+    }
+    void apply_configuration() noexcept {
+        admission_.limit = static_cast<std::uint16_t>(
+            std::clamp(values_[3], 1.0F, 256.0F));
+        for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+            const auto base = cloud_base(cloud);
+            const bool enabled = values_[base] >= 0.5F;
+            kernels_[cloud]->set_grain_limit(enabled ? admission_.limit : 0);
+            kernels_[cloud]->set_shared_requesting(enabled);
+            granular::Parameters p;
+            p.position = 1.0F - std::clamp(runtime_position_[cloud], 0.0F, 1.0F);
+            p.position_spray = values_[base + 4];
+            p.duration_ms = values_[base + 5];
+            p.duration_variation = values_[base + 6];
+            const auto sync = static_cast<std::uint32_t>(
+                std::clamp(values_[base + 19], 0.0F, 6.0F));
+            p.density = sync
+                ? (transport_.playing ? sync_density(sync, transport_.tempo) : 0.0F)
+                : values_[base + 7];
+            p.density_variation = values_[base + 18] >= 0.5F
+                ? values_[base + 8] : 0.0F;
+            p.pitch_semitones = values_[base + 9];
+            p.pitch_variation = values_[base + 10];
+            p.pitch_variation_mode = static_cast<granular::PitchVariationMode>(
+                std::clamp<int>(values_[base + 20], 0, 3));
+            p.pitch_scale = static_cast<granular::PitchScale>(
+                std::clamp<int>(values_[base + 21], 0, 2));
+            p.reverse_probability = values_[base + 11];
+            const auto balance = std::clamp(values_[4], -1.0F, 1.0F);
+            const auto cloud_gain = cloud == 0 ? 1.0F - std::max(0.0F, balance)
+                                               : 1.0F + std::min(0.0F, balance);
+            p.amplitude = std::clamp(values_[base + 1] * cloud_gain * 0.12F,
+                                     0.0F, 1.0F);
+            p.source_width = values_[base + 12];
+            p.stereo_spread = values_[base + 13];
+            p.amplitude_variation = values_[base + 14];
+            p.window = static_cast<granular::Window>(
+                std::clamp<int>(values_[base + 15], 0, 3));
+            p.interpolation = static_cast<granular::Interpolation>(
+                std::clamp<int>(values_[base + 16], 0, 1));
+            p.boundary = granular::Boundary::stop;
+            kernels_[cloud]->set_parameters(p);
+            kernels_[cloud]->set_seed(static_cast<std::uint64_t>(
+                std::clamp(values_[base + 17], 1.0F, 65535.0F)));
+        }
+        const auto cutoff = std::clamp(values_[6], 20.0F, 20000.0F);
+        filter_g_target_ = std::tan(3.14159265358979323846F *
+            std::min(cutoff, sample_rate_ * 0.45F) / sample_rate_);
+        filter_k_target_ = 2.0F - 1.9F * std::clamp(values_[7], 0.0F, 0.95F);
+    }
+    void synchronize_phase(std::size_t cloud) noexcept {
+        const auto base = cloud_base(cloud);
+        const auto mode = static_cast<std::uint32_t>(
+            std::clamp(values_[base + 19], 0.0F, 6.0F));
+        const auto discontinuity = !last_playing_ ||
+            transport_.absolute_frame != expected_absolute_frame_ ||
+            transport_.musical_tick < last_tick_ || mode != sync_mode_[cloud];
+        if (mode && transport_.playing && discontinuity &&
+            std::isfinite(transport_.tempo) && transport_.tempo > 0.0) {
+            constexpr std::array<std::uint64_t, 7> intervals{
+                0, ticks_per_quarter, ticks_per_quarter / 2,
+                ticks_per_quarter * 3 / 4, ticks_per_quarter / 3,
+                ticks_per_quarter / 4, ticks_per_quarter / 6};
+            const auto interval = intervals[mode];
+            const auto remainder = transport_.musical_tick % interval;
+            const auto delay_ticks = remainder ? interval - remainder : 0;
+            kernels_[cloud]->set_spawn_delay(
+                static_cast<double>(delay_ticks) * sample_rate_ * 60.0 /
+                (transport_.tempo * ticks_per_quarter));
+        }
+        sync_mode_[cloud] = mode;
+    }
+    void process_frame(DeviceProcessContext &context, std::size_t frame) noexcept {
+        const auto dry_left = frame < context.input_left.size()
+            ? context.input_left[frame] : 0.0F;
+        const auto dry_right = frame < context.input_right.size()
+            ? context.input_right[frame] : dry_left;
+        if (freeze_armed_ && !freeze_active_ && history_.valid_frames() > 4)
+            freeze_active_ = true;
+        const bool frozen = freeze_active_;
+        if (!frozen) {
+            const auto feedback = std::clamp(feedback_current_, -1.0F, 1.0F);
+            history_.write(dry_left + feedback * feedback_left_,
+                           dry_right + feedback * feedback_right_);
+        }
+        const auto source = history_.source(
+            std::clamp(values_[2], 0.25F, 8.0F));
+        std::array<float, 1> wet_left{}, wet_right{};
+        for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+            kernels_[cloud]->set_source(source);
+            kernels_[cloud]->process(wet_left, wet_right);
+            if (!frozen) {
+                const auto speed = std::clamp(values_[cloud_base(cloud) + 3],
+                                              -4.0F, 4.0F);
+                runtime_position_[cloud] = std::clamp(
+                    runtime_position_[cloud] + speed / sample_rate_, 0.0F, 1.0F);
+            }
+        }
+        filter_g_current_ += (filter_g_target_ - filter_g_current_) * 0.002F;
+        filter_k_current_ += (filter_k_target_ - filter_k_current_) * 0.002F;
+        const auto filter = [&](float input, float &ic1eq, float &ic2eq) {
+            const auto a1 = 1.0F / (1.0F + filter_g_current_ *
+                                      (filter_g_current_ + filter_k_current_));
+            const auto a2 = filter_g_current_ * a1;
+            const auto a3 = filter_g_current_ * a2;
+            const auto v3 = input - ic2eq;
+            const auto v1 = a1 * ic1eq + a2 * v3;
+            const auto low = ic2eq + a2 * ic1eq + a3 * v3;
+            ic1eq = 2.0F * v1 - ic1eq;
+            ic2eq = 2.0F * low - ic2eq;
+            const auto driven = std::tanh(low * (1.0F +
+                std::clamp(values_[8], 0.0F, 1.0F) * 7.0F));
+            return std::isfinite(driven) ? driven : 0.0F;
+        };
+        const auto shaped_left = filter(wet_left[0], filter_ic1eq_[0], filter_ic2eq_[0]);
+        const auto shaped_right = filter(wet_right[0], filter_ic1eq_[1], filter_ic2eq_[1]);
+        feedback_current_ += (std::clamp(values_[5], 0.0F, 0.85F) -
+                              feedback_current_) * 0.002F;
+        // Explicit bounded saturation prevents a dense recursive texture from
+        // becoming an uncontrolled feedback oscillator.
+        feedback_left_ = std::tanh(shaped_left);
+        feedback_right_ = std::tanh(shaped_right);
+        wet_current_ += (std::clamp(values_[0], 0.0F, 1.0F) - wet_current_) * 0.002F;
+        const auto output = std::clamp(values_[9], 0.0F, 2.0F);
+        context.output_left[frame] = dry_left * (1.0F - wet_current_) +
+                                     shaped_left * output * wet_current_;
+        context.output_right[frame] = dry_right * (1.0F - wet_current_) +
+                                      shaped_right * output * wet_current_;
+    }
+    void clear_runtime() noexcept {
+        history_.clear();
+        admission_ = {};
+        filter_ic1eq_ = {};
+        filter_ic2eq_ = {};
+        feedback_left_ = feedback_right_ = feedback_current_ = 0.0F;
+        freeze_armed_ = freeze_active_ = false;
+        expected_absolute_frame_ = last_tick_ = 0;
+        last_playing_ = false;
+        sync_mode_ = {};
+        for (std::size_t cloud = 0; cloud < kernels_.size(); ++cloud) {
+            auto &kernel = kernels_[cloud];
+            if (!kernel) continue;
+            kernel->reset();
+            kernel->set_shared_admission(&admission_, static_cast<std::uint8_t>(cloud));
+            (void)kernel->note_on(0);
+        }
+    }
+
+    DeviceInstanceState state_;
+    std::array<float, parameter_count> values_{};
+    std::array<std::unique_ptr<granular::Kernel>, 2> kernels_;
+    granular::StereoHistory history_;
+    granular::SharedAdmission admission_{};
+    DeviceTransportView transport_{};
+    std::array<float, 2> runtime_position_{};
+    std::array<float, 2> filter_ic1eq_{}, filter_ic2eq_{};
+    std::array<std::uint32_t, 2> sync_mode_{};
+    float filter_g_target_{0.001F}, filter_g_current_{0.001F};
+    float filter_k_target_{1.8F}, filter_k_current_{1.8F};
+    float wet_current_{0.5F}, feedback_current_{};
+    float feedback_left_{}, feedback_right_{};
+    std::uint32_t sample_rate_{48000};
+    std::uint64_t expected_absolute_frame_{}, last_tick_{};
+    bool last_playing_{}, bypass_suspended_{}, freeze_armed_{}, freeze_active_{};
+};
+
 std::unique_ptr<DeviceProcessor> proof_instrument_factory() {
     return std::make_unique<ProofInstrument>();
 }
@@ -912,6 +1233,9 @@ std::unique_ptr<DeviceProcessor> native_subtractive_synth_device_factory() {
 }
 std::unique_ptr<DeviceProcessor> native_granular_synth_device_factory() {
     return std::make_unique<NativeGranularSynthDevice>();
+}
+std::unique_ptr<DeviceProcessor> native_granular_effect_device_factory() {
+    return std::make_unique<NativeGranularEffectDevice>();
 }
 std::unique_ptr<DeviceProcessor> native_sampler_adapter_factory() {
     return std::make_unique<NativeSamplerAdapter>();

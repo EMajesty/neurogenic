@@ -46,7 +46,7 @@ int main() {
     const auto registered = register_builtin_devices(registry, error);
     require(registered, error.c_str());
     const auto builtins = registry.snapshot();
-    require(builtins.devices.size() == 7 && builtins.revision == 7,
+    require(builtins.devices.size() == 8 && builtins.revision == 8,
             "built-in inventory or revision mismatch");
     const auto *granular = registry.resolve("synth.granular.v1");
     require(granular && granular->category == DeviceCategory::instrument &&
@@ -66,6 +66,13 @@ int main() {
                 granular_parameter("resonance")->available &&
                 granular_parameter("resonance")->modulatable,
             "production granular musical descriptors are incomplete");
+    const auto *granular_effect = registry.resolve("fx.granular.v1");
+    require(granular_effect &&
+                granular_effect->category == DeviceCategory::audio_effect &&
+                granular_effect->source_factory &&
+                granular_effect->parameters.size() == 54 &&
+                granular_effect->declared_latency_frames == 0,
+            "production granular effect inventory is inaccurate");
     require(std::all_of(builtins.devices.begin(), builtins.devices.end(),
                         [](const auto &device) {
                             const auto expected =
@@ -82,7 +89,8 @@ int main() {
                         }),
             "built-in capability reporting was inaccurate");
     for (const auto &device : builtins.devices)
-        if (device.category == DeviceCategory::audio_effect)
+        if (device.category == DeviceCategory::audio_effect &&
+            device.type.value != "fx.granular.v1")
             require(device.source_factory && device.parameters.size() >= 2 &&
                         device.parameters.back().id.value == "wet",
                     "production effect factory or common wet descriptor missing");

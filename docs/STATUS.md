@@ -1226,3 +1226,12 @@ Production PCM and eight reproducible listening renders use TEST-004 paths. A
 bounded custom waveform/activity snapshot, reviewed asset-bearing presets,
 physical controller focus and G10 listening remain open; full presentation and
 physical acceptance is not claimed.
+
+## Task 104B granular insert effect (2026-12-02)
+
+`fx.granular.v1` is a registered production stereo insert using the shared
+kernel, a prepared absolute-addressed eight-second history, two strict-budget
+clouds, freeze, bounded feedback, dry/wet and TPT tone shaping. Generic FX,
+state, automation and routing authorities are reused. Custom history
+visualization, subjective listening and physical appliance acceptance remain
+open and are not inferred from deterministic PCM tests.

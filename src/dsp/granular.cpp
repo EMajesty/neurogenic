@@ -26,7 +26,7 @@ bool SourceView::valid() const noexcept {
 }
 
 float SourceView::sample(std::size_t frame, std::uint16_t channel) const noexcept {
-    if (reader) return reader(reader_context, frame, channel);
+    if (reader) return reader(reader_context, frame, channel, version);
     return interleaved[frame * channels + channel];
 }
 

@@ -74,3 +74,6 @@ is removed from the compatibility rack and is not processed through both paths.
 Task 101C completes common parameter descriptors and the
 generic UI/controller interface. The legacy enum/four-value decoder remains for
 ambiguous shared chains, routing Scenes and old presets.
+`fx.granular.v1` is the production stereo live-history granular effect. Its
+source factory exposes 54 common descriptors, two shared-budget clouds, zero
+fixed latency and a nonzero tail. It uses no legacy effect enum or dispatch.

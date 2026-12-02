@@ -396,6 +396,134 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
             {"Major", "Natural Minor", "Pentatonic"});
     }
     if (!registry.register_device(std::move(granular), {}, error)) return false;
+    DeviceDescriptor granular_effect;
+    granular_effect.type.value = "fx.granular.v1";
+    granular_effect.display_name = "Dual-cloud Granular Effect";
+    granular_effect.vendor = "NEUROGENIC";
+    granular_effect.description =
+        "Bounded stereo live-history granular insert effect";
+    granular_effect.category = DeviceCategory::audio_effect;
+    granular_effect.backend = DeviceBackend::native;
+    granular_effect.factory = DeviceFactoryBoundary::source_factory_reserved;
+    granular_effect.source_factory = &native_granular_effect_device_factory;
+    granular_effect.implementation_version = {1, 0, 0};
+    granular_effect.state_format = {1};
+    granular_effect.capabilities = DeviceCapability::audio_input |
+        DeviceCapability::audio_output | DeviceCapability::parameters |
+        DeviceCapability::state | DeviceCapability::tail;
+    granular_effect.ports = {1, 2, 2, 2, false, false};
+    granular_effect.state_supported = true;
+    const auto add_effect = [&](std::string id, std::string name,
+                                std::string unit, float minimum, float maximum,
+                                float initial, std::string group,
+                                std::uint16_t page,
+                                DeviceParameterKind kind =
+                                    DeviceParameterKind::continuous,
+                                DeviceParameterMapping mapping =
+                                    DeviceParameterMapping::linear,
+                                std::vector<std::string> labels = {}) {
+        auto parameter = make_parameter(id, std::move(name), std::move(unit),
+                                        minimum, maximum, initial, mapping);
+        parameter.kind = kind;
+        parameter.step = kind == DeviceParameterKind::continuous
+            ? (maximum - minimum) / 200.0F : 1.0F;
+        parameter.enumeration_labels = std::move(labels);
+        parameter.group = group;
+        parameter.group_id = group;
+        parameter.page_id = group;
+        parameter.preferred_page = page;
+        parameter.preferred_order = static_cast<std::uint16_t>(
+            granular_effect.parameters.size());
+        granular_effect.parameters.push_back(std::move(parameter));
+    };
+    add_effect("wet", "Dry / Wet", "%", 0, 1, 0.5F, "overview", 0);
+    add_effect("freeze", "Freeze", "", 0, 1, 0, "overview", 0,
+               DeviceParameterKind::boolean);
+    add_effect("history-length", "History", "s", 0.25F, 8, 4,
+               "overview", 0, DeviceParameterKind::continuous,
+               DeviceParameterMapping::logarithmic);
+    add_effect("grain-budget", "Grain Budget", "grains", 1, 256, 64,
+               "overview", 0, DeviceParameterKind::integer);
+    add_effect("cloud-balance", "Cloud Balance", "%", -1, 1, 0,
+               "overview", 0);
+    add_effect("feedback", "Feedback", "%", 0, 0.85F, 0,
+               "feedback-tone", 7);
+    add_effect("cutoff", "Cutoff", "Hz", 20, 20000, 18000,
+               "feedback-tone", 7, DeviceParameterKind::continuous,
+               DeviceParameterMapping::logarithmic);
+    add_effect("resonance", "Resonance", "%", 0, 0.95F, 0.1F,
+               "feedback-tone", 7);
+    add_effect("drive", "Drive", "%", 0, 1, 0, "feedback-tone", 7);
+    add_effect("output", "Output", "x", 0, 2, 0.8F,
+               "feedback-tone", 7);
+    for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+        const auto prefix = cloud == 0 ? "cloud-a-" : "cloud-b-";
+        const auto source = cloud == 0 ? "cloud-a-source" : "cloud-b-source";
+        const auto grain = cloud == 0 ? "cloud-a-grain" : "cloud-b-grain";
+        const auto texture = cloud == 0 ? "cloud-a-texture" : "cloud-b-texture";
+        const auto source_page = static_cast<std::uint16_t>(1 + cloud * 3);
+        const auto grain_page = static_cast<std::uint16_t>(2 + cloud * 3);
+        const auto texture_page = static_cast<std::uint16_t>(3 + cloud * 3);
+        add_effect(prefix + std::string("enabled"), "Enabled", "", 0, 1, 1,
+                   source, source_page, DeviceParameterKind::boolean);
+        add_effect(prefix + std::string("level"), "Level", "x", 0, 2, 1,
+                   source, source_page);
+        add_effect(prefix + std::string("position"), "Behind Head", "%", 0, 1,
+                   0.2F, source, source_page);
+        add_effect(prefix + std::string("scan-speed"), "Traversal", "regions/s",
+                   -4, 4, 0, source, source_page);
+        add_effect(prefix + std::string("spray"), "Position Spray", "%", 0, 1,
+                   0.08F, grain, grain_page);
+        add_effect(prefix + std::string("duration"), "Duration", "ms", 5, 1000,
+                   100, grain, grain_page, DeviceParameterKind::continuous,
+                   DeviceParameterMapping::logarithmic);
+        add_effect(prefix + std::string("duration-variation"),
+                   "Duration Variation", "%", 0, 1, 0, grain, grain_page);
+        add_effect(prefix + std::string("density"), "Density", "grains/s", 0,
+                   1000, 12, grain, grain_page);
+        add_effect(prefix + std::string("timing-variation"),
+                   "Timing Variation", "%", 0, 1, 0, grain, grain_page);
+        add_effect(prefix + std::string("pitch"), "Pitch", "st", -48, 48, 0,
+                   grain, grain_page);
+        add_effect(prefix + std::string("pitch-variation"), "Pitch Variation",
+                   "st", 0, 24, 0, grain, grain_page);
+        add_effect(prefix + std::string("reverse"), "Reverse Probability", "%",
+                   0, 1, 0, grain, grain_page);
+        add_effect(prefix + std::string("stereo-width"), "Stereo Width", "%",
+                   0, 1, 0.5F, texture, texture_page);
+        add_effect(prefix + std::string("pan-variation"), "Pan Variation", "%",
+                   0, 1, 0.35F, texture, texture_page);
+        add_effect(prefix + std::string("gain-variation"), "Gain Variation", "%",
+                   0, 1, 0, texture, texture_page);
+        add_effect(prefix + std::string("window"), "Window", "", 0, 3, 0,
+                   texture, texture_page, DeviceParameterKind::enumeration,
+                   DeviceParameterMapping::linear,
+                   {"Hann", "Triangle", "Tukey", "Rectangular"});
+        add_effect(prefix + std::string("interpolation"), "Interpolation", "",
+                   0, 1, 1, texture, texture_page,
+                   DeviceParameterKind::enumeration,
+                   DeviceParameterMapping::linear, {"Linear", "Cubic"});
+        add_effect(prefix + std::string("seed"), "Random Seed", "", 1, 65535,
+                   cloud == 0 ? 104 : 105, texture, texture_page,
+                   DeviceParameterKind::integer);
+        add_effect(prefix + std::string("schedule"), "Schedule", "", 0, 1, 0,
+                   texture, texture_page, DeviceParameterKind::enumeration,
+                   DeviceParameterMapping::linear, {"Periodic", "Randomized"});
+        add_effect(prefix + std::string("density-sync"), "Density Sync", "", 0,
+                   6, 0, texture, texture_page, DeviceParameterKind::enumeration,
+                   DeviceParameterMapping::linear,
+                   {"Free", "1/4", "1/8", "1/8 D", "1/8 T", "1/16", "1/16 T"});
+        add_effect(prefix + std::string("pitch-mode"), "Pitch Mode", "", 0, 3,
+                   0, texture, texture_page, DeviceParameterKind::enumeration,
+                   DeviceParameterMapping::linear,
+                   {"Continuous", "Chromatic", "Scale", "Octaves"});
+        add_effect(prefix + std::string("scale"), "Scale", "", 0, 2, 0,
+                   texture, texture_page, DeviceParameterKind::enumeration,
+                   DeviceParameterMapping::linear,
+                   {"Major", "Natural Minor", "Pentatonic"});
+    }
+    if (!registry.register_device(std::move(granular_effect), {}, error))
+        return false;
     for (const auto [type, name] : {
              std::pair{EffectProcessorType::gain, "Gain"},
              std::pair{EffectProcessorType::stereo_delay, "Stereo Delay"},

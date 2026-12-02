@@ -40,3 +40,10 @@ The Sound source picker copies only bounded descriptor metadata and the
 project's bounded sample-slot inventory. It never publishes PCM or grain-pool
 state. Listening-workflow PCM remains test-process data subject to declarative
 harness aggregate budgets.
+
+`fx.granular.v1` has the same 1–256 shared-grain bound and prepares one
+eight-second stereo float history per instance: 3,072,000 bytes at 48 kHz,
+plus two fixed kernel pools. `history-length` changes the readable region but
+does not allocate. Expired grain addresses become silence. Multiple maximum
+density instances require explicit workload measurement; admission is not an
+unlimited host guarantee.

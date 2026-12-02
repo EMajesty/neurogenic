@@ -130,4 +130,63 @@ int main() {
                               << " deadline_overruns=" << overruns << '\n';
                     processor->deactivate();
                 }
+
+    const auto *effect = registry.resolve("fx.granular.v1");
+    if (!effect) return 5;
+    for (const auto budget : {64U, 128U, 256U})
+        for (const auto block : {64U, 128U, 256U})
+            for (const auto quality : {0U, 1U})
+                for (const auto feedback : {0.0F, 0.6F}) {
+                    neurogenic::DeviceInstanceState state;
+                    state.type = effect->type; state.instance = {901};
+                    state.implementation_version = effect->implementation_version;
+                    state.state_format = effect->state_format;
+                    state.audio_inputs = state.audio_outputs = 2;
+                    for (const auto &parameter : effect->parameters) {
+                        auto value = parameter.default_value;
+                        if (parameter.id.value == "grain-budget") value = budget;
+                        if (parameter.id.value == "wet") value = 1.0F;
+                        if (parameter.id.value == "feedback") value = feedback;
+                        if (parameter.id.value.ends_with("density")) value = 1000.0F;
+                        if (parameter.id.value.ends_with("duration")) value = 1000.0F;
+                        if (parameter.id.value.ends_with("interpolation")) value = quality;
+                        state.parameter_values.push_back({parameter.id, value});
+                    }
+                    neurogenic::DevicePrepareSpecification spec;
+                    spec.maximum_block_size = 256; spec.audio_inputs = 2;
+                    spec.audio_outputs = 2;
+                    auto processor = effect->source_factory();
+                    if (!processor->prepare(spec, state, error)) return 6;
+                    processor->activate();
+                    std::vector<float> in_l(block), in_r(block), out_l(block), out_r(block);
+                    for (std::size_t frame = 0; frame < block; ++frame) {
+                        in_l[frame] = std::sin(float(frame) * 0.07F);
+                        in_r[frame] = std::cos(float(frame) * 0.11F);
+                    }
+                    neurogenic::DeviceProcessContext context{in_l, in_r, out_l, out_r,
+                        {}, {}, {901}, 48000};
+                    for (unsigned warm = 0; warm < 256; ++warm) processor->process(context);
+                    std::vector<long long> samples; samples.reserve(128);
+                    unsigned overruns{};
+                    for (unsigned iteration = 0; iteration < 128; ++iteration) {
+                        const auto begin = std::chrono::steady_clock::now();
+                        processor->process(context);
+                        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - begin).count();
+                        samples.push_back(ns);
+                        overruns += ns > static_cast<long long>(block) * 1000000000LL / 48000;
+                    }
+                    std::sort(samples.begin(), samples.end());
+                    std::cout << "neurogenic.granular-effect-benchmark.v1 clouds=2"
+                              << " budget=" << budget << " block=" << block
+                              << " interpolation=" << (quality ? "cubic" : "linear")
+                              << " feedback=" << feedback
+                              << " median_ns=" << samples[samples.size()/2]
+                              << " p95_ns=" << samples[samples.size()*95/100]
+                              << " peak_ns=" << samples.back()
+                              << " deadline_overruns=" << overruns
+                              << " history_bytes=" << 8U * 48000U * 2U * sizeof(float)
+                              << '\n';
+                    processor->deactivate();
+                }
 }

@@ -3,6 +3,7 @@
 #include "neurogenic/device/assets.hpp"
 #include "neurogenic/device/lifecycle.hpp"
 #include "neurogenic/dsp/granular.hpp"
+#include "neurogenic/dsp/granular_history.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -51,6 +52,19 @@ int main() {
     using namespace neurogenic;
     using namespace neurogenic::granular;
     try {
+        StereoHistory history;
+        require(history.prepare(10, 1.0F), "prepared bounded stereo history");
+        for (int frame = 0; frame < 12; ++frame)
+            history.write(static_cast<float>(frame), -static_cast<float>(frame));
+        const auto history_source = history.source(1.0F, 0);
+        require(history_source.valid() && history_source.frames == 10 &&
+                    history_source.sample(0, 0) == 2.0F &&
+                    history_source.sample(9, 1) == -11.0F,
+                "history ring wrap preserves absolute stereo addressing");
+        for (int frame = 12; frame < 22; ++frame)
+            history.write(static_cast<float>(frame), -static_cast<float>(frame));
+        require(history_source.sample(0, 0) == 0.0F,
+                "expired history snapshot cannot read overwritten audio");
         require(std::abs(Kernel::evaluate_window(Window::hann, 0, 101)) < 1e-6F,
                 "hann begins at zero");
         require(std::abs(Kernel::evaluate_window(Window::hann, 100, 101)) < 1e-6F,
