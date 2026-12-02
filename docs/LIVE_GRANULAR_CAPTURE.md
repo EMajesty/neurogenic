@@ -1,7 +1,8 @@
 # Live granular capture
 
-Task 104C currently delivers the reusable capture and retention foundation. It
-does not yet claim the complete musician-facing live granular device.
+Tasks 104C/104C2 deliver the reusable capture/retention foundation and its
+ordinary application authoring path. Direct mutable-history playback and a
+polished waveform editor remain future work.
 
 ## Implemented contract
 
@@ -60,26 +61,31 @@ Explicit commit publishes through `SampleManager` on the control thread;
 rebinding the resulting sample enables persistence. Direct mutable live-history
 binding and physical acceptance remain open.
 
-## Original Task 104C remaining production slice
+## Audited follow-up backlog
 
-The ordinary `AudioEngine` tap and immutable retained-region publication are
-implemented and tested with actual engine PCM. The application command/history
-boundary, sample-library commit action, generic source picker, controller/UI
-operations, and retained-version binding to `synth.granular.v1` are not yet
-published. An attempted direct command binding exposed that the request did
-not survive the existing command synchronization boundary, so it was removed
-rather than reporting false acceptance.
+The 104C2 path is application-owned and callback-acknowledged, but four
+follow-ups remain explicit rather than being hidden by the completed workflow:
 
-The next coherent Task 104C slice must add an acknowledged application-owned
-capture service, publish retained versions through `SampleManager`, reuse
-`device.asset-assign.v1` for Cloud A/B, add undo/dirty/persistence semantics for
-explicitly committed assets, and provide TEST-001–004 workflows. Until then,
-retained regions are compatible with the immutable sample contract but are not
-available through an ordinary musician-facing project workflow.
+- retained identities supplied by callers are validated against active and
+  pending identities, but a future public capture API should make identity
+  allocation exclusively application-owned;
+- a volatile version remains valid for active processors through its immutable
+  owner, while preparation of an unrelated later graph can resolve only the
+  two currently published volatile slots; a bounded application-side version
+  catalogue is required before arbitrary old volatile bindings are supported;
+- library commit writes its WAV before `SampleManager` activation. A failed
+  publication can leave a file at the explicitly requested destination; safe
+  cleanup needs creation/overwrite provenance so it never deletes a
+  caller-owned pre-existing file;
+- `ApplicationService` currently prepares the 15.36 MiB capture allocation
+  eagerly. Lazy preparation is a resource optimization, not a callback-safety
+  correction, and must preserve tap publication and failure diagnostics.
 
-Listening fixtures depend on that authoring slice and are not provided yet.
-Subjective listening, physical input, controller operation, G10 performance,
-and physical audio acceptance remain **NOT RUN**.
+The existing workflow intentionally rejects project save while volatile
+bindings remain. Explicit library commit plus ordinary persistent assignment
+is the supported save/reopen contract. Subjective listening, physical input,
+controller operation, G10 performance and physical audio acceptance remain
+**NOT RUN**.
 
 Render the deterministic retained-A, retained-B and dual-cloud listening files:
 
