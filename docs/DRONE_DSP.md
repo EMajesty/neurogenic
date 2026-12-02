@@ -20,12 +20,14 @@ use PolyBLEP at their principal discontinuity. Nonlinear stages can still alias
 at high pitches and extreme fold/interaction because version 1.0 deliberately
 does not add oversampling or latency.
 
-Three bounded state-variable band-pass resonators per channel receive the
-shaped signal. Their ratios move from harmonic toward inharmonic under
-Structure/Spread, and a small channel detune creates genuine stereo energy.
-Frequencies are bounded below Nyquist and damping is bounded away from zero.
-Non-finite recovery clears signal state, but it is not the stability mechanism:
-feedback, frequency and damping are bounded before processing.
+Three bounded topology-preserving-transform state-variable band-pass
+resonators per channel receive the shaped signal. Bilinear integrators keep the
+advertised tuning and damping range stable. Their ratios move from harmonic
+toward inharmonic under Structure/Spread, and a small channel detune creates
+genuine stereo energy. Frequencies are bounded below Nyquist and damping is
+bounded away from zero. Non-finite recovery clears signal state, but it is not
+the stability mechanism: feedback, frequency and damping are bounded before
+processing.
 
 ## Evolution, ownership and bounds
 
@@ -35,6 +37,13 @@ random depth and seed remain separate. This complements host automation rather
 than introducing a second routing matrix. Seed changes occur only on authored
 parameter events or preparation.
 
+Slow and spatial modulation use bounded per-voice phase accumulators, avoiding
+long-performance precision loss from an ever-growing frame counter. Pitch,
+ratios, interaction, fold, drive, resonator controls, width and output use a
+12 ms one-pole transition. Continuous Note therefore changes live without
+restarting phase. Width zero is exact dual-mono; nonzero width retains the
+bounded resonator decorrelation and equal-power movement.
+
 Storage is fixed for eight pitched voices plus one independent continuous
 voice. The authored default is four. A new note uses a free slot within the
 authored limit, otherwise deterministically steals the oldest. Release matches
@@ -42,11 +51,12 @@ full `NoteIdentity`, not pitch. Voice state is cleared on stealing, so old tails
 cannot resurrect under a new owner.
 
 Pitched voices use full ADSR. Release begins at the actual note-off level. The
-continuous voice has a separate smooth activation ramp and never owns a pitched
-note. PANIC/reset clears every voice and latches continuous generation off; the
-musician must cycle Continuous off then on to resume it.
+continuous voice has a separate smooth activation ramp, a bounded 30 ms
+authored-disable fade, and never owns a pitched note. PANIC/reset remains
+immediate, clears every voice and latches continuous generation off; transient
+modulation cannot clear that latch. The musician must cycle the authored
+Continuous control off then on to resume it.
 
 All processor storage is prepared or embedded before activation. Processing
 per frame is bounded by nine voices and performs no allocation, lock, file I/O,
 logging or owning-resource destruction.
-

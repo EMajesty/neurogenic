@@ -104,9 +104,43 @@ int main() {
             "continuous mode produced non-finite PCM");
     require(band(drone.left, 110.0F) > band(drone.left, 70.0F),
             "continuous pitch did not produce its fundamental region");
+
+    // Authored continuous pitch follows live changes without reinitializing the
+    // voice. The second half must move from A2 to A3 while remaining audible.
+    const std::array pitch_change{parameter(9, 57, 24000)};
+    auto changed_pitch = process(*continuous, 48000, pitch_change, 127);
+    std::vector<float> pitch_tail(changed_pitch.left.begin() + 30000,
+                                  changed_pitch.left.end());
+    require(band(pitch_tail, 220.0F) > band(pitch_tail, 110.0F),
+            "live continuous-note change was not audible");
+
+    // Continuous disable fades rather than discontinuously dropping the voice.
+    const std::array disable{parameter(8, 0)};
+    const auto faded = process(*continuous, 4096, disable);
+    require(std::fabs(faded.left.front()) > 0.00001F &&
+            rms(std::vector<float>(faded.left.end() - 1024,
+                                   faded.left.end())) < 0.0001F,
+            "continuous disable did not apply a bounded fade");
+    const std::array enable{parameter(8, 1)};
+    require(rms(process(*continuous, 8192, enable).left) > .001F,
+            "continuous generation did not resume after authored enable");
+
+    // Width zero is explicitly dual-mono, including the resonator path.
+    auto mono_device = native_drone_synth_device_factory();
+    require(mono_device->prepare(specification,
+        state({{{"continuous"}, 1}, {{"width"}, 0}, {{"space"}, 1}}), error),
+        "mono-width prepare failed");
+    mono_device->activate();
+    const auto mono = process(*mono_device, 8192);
+    require(mono.left == mono.right, "width zero was not mono compatible");
+
     continuous->reset();
     require(rms(process(*continuous, 4096).left) == 0.0F,
             "PANIC/reset restarted continuous generation");
+    DeviceEvent transient_enable = parameter(8, 1);
+    transient_enable.type = DeviceEventType::modulation;
+    require(rms(process(*continuous, 4096, {&transient_enable, 1}).left) == 0.0F,
+            "transient modulation cleared the continuous PANIC latch");
     const std::array resume{parameter(8, 0), parameter(8, 1, 1)};
     require(rms(process(*continuous, 8192, resume).left) > .001F,
             "continuous generation did not resume after explicit switch cycle");
@@ -145,14 +179,26 @@ int main() {
     require(regular.left == irregular.left && regular.right == irregular.right,
             "drone output depends on callback partition");
 
-    // Extreme documented values remain bounded for a sustained interval.
+    // Extreme documented values remain bounded over a long interval and do not
+    // enter the processor's numerical recovery/silent-reset path.
     const std::array extremes{parameter(2, 1), parameter(3, 1),
         parameter(4, 1), parameter(7, 1), parameter(25, 1),
         parameter(28, .85F), parameter(29, 30), parameter(32, 1)};
-    const auto extreme = process(*a, 48000 * 4, extremes, 256);
+    const auto extreme = process(*a, 48000 * 20, extremes, 256);
     require(std::all_of(extreme.left.begin(), extreme.left.end(), [](float value) {
                 return std::isfinite(value) && std::fabs(value) < 8.0F;
             }), "extreme drone settings were not finite and bounded");
+    std::size_t silent_windows{};
+    for (std::size_t offset = 0; offset + 1024 <= extreme.left.size();
+         offset += 1024) {
+        const auto energy = std::inner_product(
+            extreme.left.begin() + static_cast<std::ptrdiff_t>(offset),
+            extreme.left.begin() + static_cast<std::ptrdiff_t>(offset + 1024),
+            extreme.left.begin() + static_cast<std::ptrdiff_t>(offset), 0.0);
+        if (energy < 1.0e-12) ++silent_windows;
+    }
+    require(silent_windows == 0,
+            "extreme drone entered a silent numerical-recovery state");
 
     DeviceInstanceState captured;
     require(a->capture_state(captured, error) && captured.parameter_values.size() == 40,
