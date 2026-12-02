@@ -116,10 +116,15 @@ int main() {
                     capture.snapshot().retained[1] == 202,
                 "independent retained regions publish stable identities");
         require(capture.request_retain(0, 3, 303, capture_error) &&
-                    capture.cancel(0) && capture.snapshot().canceled_requests == 1,
-                "pending retained region cancellation is bounded");
+                    capture.cancel(0) && capture.snapshot().retention_pending[0],
+                "cancellation retains ownership until callback acknowledgement");
+        capture.begin_callback(1);
+        require(!capture.snapshot().retention_pending[0] &&
+                    capture.snapshot().canceled_requests == 1,
+                "callback acknowledges retained region cancellation");
         const auto capture_generation = capture.snapshot().capture_generation;
         capture.reset();
+        capture.begin_callback();
         require(capture.snapshot().capture_generation != capture_generation &&
                     capture.snapshot().valid_begin == capture.snapshot().valid_end,
                 "rolling reset invalidates capture generation and valid range");

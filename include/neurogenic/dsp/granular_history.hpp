@@ -79,6 +79,8 @@ struct RollingCaptureSnapshot {
     std::array<RetainedRegionId, 2> retained{};
     std::array<std::uint64_t, 2> retained_frames{};
     std::array<bool, 2> retention_pending{};
+    std::array<std::uint64_t, 2> retention_request{};
+    std::array<std::uint64_t, 2> retention_copied_frames{};
     std::uint64_t rejected_requests{}, expired_requests{}, canceled_requests{};
     bool enabled{true};
 };
@@ -108,6 +110,10 @@ class RollingCapture {
     void capture(RollingCaptureSource source, std::uint64_t identity,
                  std::span<const float> left,
                  std::span<const float> right) noexcept;
+    // Called exactly once at an audio callback boundary. It activates a
+    // coherent source selection and advances/cancels bounded materialization
+    // independently of whether the selected routing tap still exists.
+    void begin_callback(std::size_t copy_budget_frames = 4096) noexcept;
     void process(std::span<const float> left, std::span<const float> right,
                  std::size_t copy_budget_frames = 4096) noexcept;
     void reset() noexcept;
@@ -124,26 +130,55 @@ class RollingCapture {
     [[nodiscard]] std::size_t memory_bytes() const noexcept;
 
   private:
-    enum class BankState : std::uint8_t { idle, copying, ready, canceled, expired };
+    enum class BankState : std::uint8_t {
+        free,
+        control_preparing,
+        queued,
+        audio_copying,
+        cancel_requested,
+        canceled_acknowledged,
+        completed,
+        published,
+        retired,
+        expired_acknowledged
+    };
     struct Bank {
         std::shared_ptr<Sample> sample;
-        std::atomic<BankState> state{BankState::idle};
+        std::atomic<BankState> state{BankState::free};
+        std::uint64_t request{};
         std::uint64_t generation{}, begin{}, end{}, copied{};
         RetainedRegionId identity{};
         std::uint8_t slot{};
     };
     void materialize(std::size_t budget) noexcept;
+    void publish_history() noexcept;
+    void activate_source_selection() noexcept;
+    [[nodiscard]] bool read_history_publication(
+        std::uint64_t &generation, std::uint64_t &write,
+        std::uint64_t &valid) const noexcept;
     StereoHistory history_;
     std::array<Bank, retained_banks> banks_;
     std::array<std::atomic<int>, retained_slots> pending_{{-1, -1}};
     std::array<std::atomic<int>, retained_slots> current_{{-1, -1}};
+    std::array<std::atomic<std::uint64_t>, retained_slots> published_identity_{};
+    std::array<std::atomic<std::uint64_t>, retained_slots> published_frames_{};
+    std::array<std::atomic<std::uint64_t>, retained_slots> region_publication_sequence_{};
+    std::array<std::atomic<std::uint64_t>, retained_slots> published_request_{};
+    std::array<std::atomic<std::uint64_t>, retained_slots> published_copied_{};
     std::atomic<std::uint64_t> revision_{}, rejected_{}, expired_{}, canceled_{};
+    std::atomic<std::uint64_t> next_request_{1};
+    std::atomic<std::uint64_t> history_publication_sequence_{};
     std::atomic<std::uint64_t> published_generation_{1}, published_write_{},
         published_valid_{};
     std::atomic<bool> enabled_{true};
-    std::atomic<RollingCaptureSource> source_{
+    std::atomic<bool> reset_requested_{};
+    std::atomic<std::uint64_t> source_publication_sequence_{};
+    std::atomic<RollingCaptureSource> requested_source_{
         RollingCaptureSource::master_post_effects};
-    std::atomic<std::uint64_t> source_identity_{};
+    std::atomic<std::uint64_t> requested_source_identity_{};
+    RollingCaptureSource active_source_{RollingCaptureSource::master_post_effects};
+    std::uint64_t active_source_identity_{};
+    std::size_t fairness_cursor_{};
     std::uint32_t sample_rate_{48000};
     std::size_t maximum_region_frames_{};
 };

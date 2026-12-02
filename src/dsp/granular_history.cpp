@@ -102,22 +102,34 @@ bool RollingCapture::prepare(std::uint32_t sample_rate, float history_seconds,
             bank.sample->sample_rate = sample_rate;
             bank.sample->channels = 2;
             bank.sample->interleaved.assign(maximum_region_frames_ * 2, 0.0F);
-            bank.state.store(BankState::idle, std::memory_order_relaxed);
+            bank.state.store(BankState::free, std::memory_order_relaxed);
         }
     } catch (...) {
         return false;
     }
     for (auto &value : pending_) value.store(-1, std::memory_order_relaxed);
     for (auto &value : current_) value.store(-1, std::memory_order_relaxed);
+    for (auto &value : published_identity_) value.store(0, std::memory_order_relaxed);
+    for (auto &value : published_frames_) value.store(0, std::memory_order_relaxed);
+    for (auto &value : region_publication_sequence_) value.store(0, std::memory_order_relaxed);
+    for (auto &value : published_request_) value.store(0, std::memory_order_relaxed);
+    for (auto &value : published_copied_) value.store(0, std::memory_order_relaxed);
     revision_.store(1, std::memory_order_relaxed);
     rejected_.store(0, std::memory_order_relaxed);
     expired_.store(0, std::memory_order_relaxed);
     canceled_.store(0, std::memory_order_relaxed);
     enabled_.store(true, std::memory_order_relaxed);
+    reset_requested_.store(false, std::memory_order_relaxed);
     published_generation_.store(history_.capture_generation(),
                                 std::memory_order_relaxed);
     published_write_.store(0, std::memory_order_relaxed);
     published_valid_.store(0, std::memory_order_relaxed);
+    history_publication_sequence_.store(0, std::memory_order_relaxed);
+    source_publication_sequence_.store(0, std::memory_order_relaxed);
+    next_request_.store(1, std::memory_order_relaxed);
+    active_source_ = requested_source_.load(std::memory_order_relaxed);
+    active_source_identity_ = requested_source_identity_.load(std::memory_order_relaxed);
+    fairness_cursor_ = 0;
     return true;
 }
 
@@ -128,8 +140,10 @@ void RollingCapture::set_enabled(bool enabled) noexcept {
 
 void RollingCapture::select_source(RollingCaptureSource source,
                                    std::uint64_t identity) noexcept {
-    source_identity_.store(identity, std::memory_order_relaxed);
-    source_.store(source, std::memory_order_release);
+    source_publication_sequence_.fetch_add(1, std::memory_order_acq_rel);
+    requested_source_.store(source, std::memory_order_relaxed);
+    requested_source_identity_.store(identity, std::memory_order_relaxed);
+    source_publication_sequence_.fetch_add(1, std::memory_order_release);
     revision_.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -137,35 +151,94 @@ void RollingCapture::capture(RollingCaptureSource source,
                              std::uint64_t identity,
                              std::span<const float> left,
                              std::span<const float> right) noexcept {
-    if (source_.load(std::memory_order_acquire) != source ||
-        source_identity_.load(std::memory_order_relaxed) != identity)
+    if (active_source_ != source || active_source_identity_ != identity)
         return;
-    process(left, right);
+    if (!enabled_.load(std::memory_order_acquire)) return;
+    const auto frames = std::min(left.size(), right.size());
+    for (std::size_t frame = 0; frame < frames; ++frame)
+        history_.write(left[frame], right[frame]);
+    publish_history();
+}
+
+void RollingCapture::activate_source_selection() noexcept {
+    RollingCaptureSource source{};
+    std::uint64_t identity{};
+    for (;;) {
+        const auto before = source_publication_sequence_.load(std::memory_order_acquire);
+        if (before & 1U) continue;
+        source = requested_source_.load(std::memory_order_relaxed);
+        identity = requested_source_identity_.load(std::memory_order_relaxed);
+        const auto after = source_publication_sequence_.load(std::memory_order_acquire);
+        if (before == after) break;
+    }
+    if (source == active_source_ && identity == active_source_identity_) return;
+    active_source_ = source;
+    active_source_identity_ = identity;
+    history_.clear();
+    publish_history();
+}
+
+void RollingCapture::begin_callback(std::size_t copy_budget_frames) noexcept {
+    if (reset_requested_.exchange(false, std::memory_order_acq_rel)) {
+        history_.clear();
+        for (std::size_t slot = 0; slot < retained_slots; ++slot) {
+            const auto index = pending_[slot].load(std::memory_order_acquire);
+            if (index < 0) continue;
+            auto &state = banks_[static_cast<std::size_t>(index)].state;
+            auto expected = state.load(std::memory_order_acquire);
+            while (expected == BankState::queued ||
+                   expected == BankState::audio_copying) {
+                if (state.compare_exchange_weak(expected,
+                                                BankState::cancel_requested,
+                                                std::memory_order_acq_rel))
+                    break;
+            }
+        }
+        publish_history();
+    }
+    activate_source_selection();
+    materialize(std::min<std::size_t>(copy_budget_frames, 16384));
 }
 
 void RollingCapture::process(std::span<const float> left,
                              std::span<const float> right,
                              std::size_t copy_budget_frames) noexcept {
-    materialize(std::min<std::size_t>(copy_budget_frames, 16384));
+    begin_callback(copy_budget_frames);
     if (!enabled_.load(std::memory_order_acquire)) return;
     const auto frames = std::min(left.size(), right.size());
     for (std::size_t frame = 0; frame < frames; ++frame)
         history_.write(left[frame], right[frame]);
-    published_generation_.store(history_.capture_generation(),
-                                std::memory_order_relaxed);
+    publish_history();
+}
+
+void RollingCapture::publish_history() noexcept {
+    history_publication_sequence_.fetch_add(1, std::memory_order_acq_rel);
+    published_generation_.store(history_.capture_generation(), std::memory_order_relaxed);
     published_valid_.store(history_.valid_frames(), std::memory_order_relaxed);
-    published_write_.store(history_.write_position(), std::memory_order_release);
+    published_write_.store(history_.write_position(), std::memory_order_relaxed);
+    history_publication_sequence_.fetch_add(1, std::memory_order_release);
     revision_.fetch_add(1, std::memory_order_relaxed);
 }
 
+bool RollingCapture::read_history_publication(std::uint64_t &generation,
+                                              std::uint64_t &write,
+                                              std::uint64_t &valid) const noexcept {
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        const auto before = history_publication_sequence_.load(std::memory_order_acquire);
+        if (before & 1U) continue;
+        generation = published_generation_.load(std::memory_order_relaxed);
+        write = published_write_.load(std::memory_order_relaxed);
+        valid = published_valid_.load(std::memory_order_relaxed);
+        const auto after = history_publication_sequence_.load(std::memory_order_acquire);
+        if (before == after) return true;
+    }
+    return false;
+}
+
 void RollingCapture::reset() noexcept {
-    history_.clear();
-    published_generation_.store(history_.capture_generation(),
-                                std::memory_order_relaxed);
-    published_valid_.store(0, std::memory_order_relaxed);
-    published_write_.store(history_.write_position(), std::memory_order_release);
-    for (std::size_t slot = 0; slot < retained_slots; ++slot)
-        (void)cancel(slot);
+    // Reset is a control request. The callback owns history and bank copying,
+    // so invalidation and cancellation are acknowledged at its next boundary.
+    reset_requested_.store(true, std::memory_order_release);
     revision_.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -185,38 +258,47 @@ bool RollingCapture::request_retain(std::size_t slot,
     int selected = -1;
     for (std::size_t index = 0; index < banks_.size(); ++index) {
         auto &bank = banks_[index];
-        const auto state = bank.state.load(std::memory_order_acquire);
+        auto state = bank.state.load(std::memory_order_acquire);
         const auto is_current = std::any_of(
             current_.begin(), current_.end(), [&](const auto &current) {
                 return current.load(std::memory_order_acquire) ==
                        static_cast<int>(index);
             });
-        if ((state == BankState::idle || state == BankState::ready ||
-             state == BankState::canceled || state == BankState::expired) &&
+        if ((state == BankState::canceled_acknowledged ||
+             state == BankState::expired_acknowledged ||
+             state == BankState::retired) && bank.sample.use_count() == 1)
+            bank.state.compare_exchange_strong(state, BankState::free,
+                                               std::memory_order_acq_rel);
+        if (bank.state.load(std::memory_order_acquire) == BankState::free &&
             bank.sample.use_count() == 1 && !is_current) {
             selected = static_cast<int>(index);
             break;
         }
     }
-    const auto end = published_write_.load(std::memory_order_acquire);
-    const auto valid = published_valid_.load(std::memory_order_relaxed);
-    const auto frames = std::min<std::uint64_t>(recent_frames, valid);
-    if (selected < 0 || !frames) {
+    std::uint64_t generation{}, end{}, valid{};
+    if (!read_history_publication(generation, end, valid) ||
+        recent_frames > valid || selected < 0) {
         rejected_.fetch_add(1, std::memory_order_relaxed);
-        error = selected < 0 ? "retained-region banks are exhausted"
-                             : "rolling history is empty";
+        error = selected < 0 ? "retained-region banks are exhausted" :
+                recent_frames > valid ? "requested exact range is not available" :
+                                        "rolling history observation is unstable";
         return false;
     }
     auto &bank = banks_[static_cast<std::size_t>(selected)];
-    bank.sample->interleaved.resize(maximum_region_frames_ * 2);
-    bank.generation = published_generation_.load(std::memory_order_relaxed);
-    bank.begin = end - frames;
+    bank.state.store(BankState::control_preparing, std::memory_order_relaxed);
+    bank.sample->interleaved.resize(static_cast<std::size_t>(recent_frames) * 2);
+    bank.request = next_request_.fetch_add(1, std::memory_order_relaxed);
+    if (!bank.request) bank.request = next_request_.fetch_add(1, std::memory_order_relaxed);
+    bank.generation = generation;
+    bank.begin = end - recent_frames;
     bank.end = end;
     bank.copied = 0;
     bank.identity = identity;
     bank.slot = static_cast<std::uint8_t>(slot);
-    bank.state.store(BankState::copying, std::memory_order_release);
+    bank.state.store(BankState::queued, std::memory_order_release);
     pending_[slot].store(selected, std::memory_order_release);
+    published_request_[slot].store(bank.request, std::memory_order_release);
+    published_copied_[slot].store(0, std::memory_order_release);
     revision_.fetch_add(1, std::memory_order_relaxed);
     error.clear();
     return true;
@@ -224,22 +306,40 @@ bool RollingCapture::request_retain(std::size_t slot,
 
 bool RollingCapture::cancel(std::size_t slot) noexcept {
     if (slot >= retained_slots) return false;
-    const auto index = pending_[slot].exchange(-1, std::memory_order_acq_rel);
+    const auto index = pending_[slot].load(std::memory_order_acquire);
     if (index < 0) return false;
-    banks_[static_cast<std::size_t>(index)].state.store(
-        BankState::canceled, std::memory_order_release);
-    canceled_.fetch_add(1, std::memory_order_relaxed);
-    revision_.fetch_add(1, std::memory_order_relaxed);
-    return true;
+    auto &bank = banks_[static_cast<std::size_t>(index)];
+    auto state = bank.state.load(std::memory_order_acquire);
+    while (state == BankState::queued || state == BankState::audio_copying) {
+        if (bank.state.compare_exchange_weak(state, BankState::cancel_requested,
+                                             std::memory_order_acq_rel)) {
+            revision_.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return false;
 }
 
 void RollingCapture::materialize(std::size_t budget) noexcept {
-    for (std::size_t slot = 0; slot < retained_slots && budget; ++slot) {
+    for (std::size_t offset = 0; offset < retained_slots && budget; ++offset) {
+        const auto slot = (fairness_cursor_ + offset) % retained_slots;
         const auto index = pending_[slot].load(std::memory_order_acquire);
         if (index < 0) continue;
         auto &bank = banks_[static_cast<std::size_t>(index)];
-        if (bank.state.load(std::memory_order_acquire) != BankState::copying)
+        auto state = bank.state.load(std::memory_order_acquire);
+        if (state == BankState::cancel_requested) {
+            bank.state.store(BankState::canceled_acknowledged, std::memory_order_release);
+            pending_[slot].store(-1, std::memory_order_release);
+            published_copied_[slot].store(bank.copied, std::memory_order_release);
+            canceled_.fetch_add(1, std::memory_order_relaxed);
+            revision_.fetch_add(1, std::memory_order_relaxed);
             continue;
+        }
+        if (state == BankState::queued) {
+            if (!bank.state.compare_exchange_strong(state, BankState::audio_copying,
+                                                    std::memory_order_acq_rel))
+                continue;
+        } else if (state != BankState::audio_copying) continue;
         const auto remaining = bank.end - bank.begin - bank.copied;
         const auto count = std::min<std::uint64_t>(remaining, budget);
         bool valid = true;
@@ -259,25 +359,35 @@ void RollingCapture::materialize(std::size_t budget) noexcept {
                 history_.sample_absolute(absolute, 1, bank.generation);
         }
         if (!valid) {
-            bank.state.store(BankState::expired, std::memory_order_release);
+            bank.state.store(BankState::expired_acknowledged, std::memory_order_release);
             pending_[slot].store(-1, std::memory_order_release);
             expired_.fetch_add(1, std::memory_order_relaxed);
             revision_.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
         bank.copied += count;
+        published_copied_[slot].store(bank.copied, std::memory_order_release);
         budget -= static_cast<std::size_t>(count);
         if (bank.begin + bank.copied == bank.end) {
-            bank.state.store(BankState::ready, std::memory_order_release);
+            auto completing = BankState::audio_copying;
+            if (!bank.state.compare_exchange_strong(completing, BankState::completed,
+                                                    std::memory_order_acq_rel))
+                continue;
             const auto previous = current_[slot].exchange(
                 index, std::memory_order_acq_rel);
             if (previous >= 0 && previous != index)
                 banks_[static_cast<std::size_t>(previous)].state.store(
-                    BankState::idle, std::memory_order_release);
+                    BankState::retired, std::memory_order_release);
+            region_publication_sequence_[slot].fetch_add(1, std::memory_order_acq_rel);
+            published_identity_[slot].store(bank.identity, std::memory_order_relaxed);
+            published_frames_[slot].store(bank.end - bank.begin, std::memory_order_relaxed);
+            region_publication_sequence_[slot].fetch_add(1, std::memory_order_release);
+            bank.state.store(BankState::published, std::memory_order_release);
             pending_[slot].store(-1, std::memory_order_release);
             revision_.fetch_add(1, std::memory_order_relaxed);
         }
     }
+    fairness_cursor_ = (fairness_cursor_ + 1) % retained_slots;
 }
 
 std::optional<RetainedRegion> RollingCapture::retained(std::size_t slot) {
@@ -285,10 +395,8 @@ std::optional<RetainedRegion> RollingCapture::retained(std::size_t slot) {
     const auto index = current_[slot].load(std::memory_order_acquire);
     if (index < 0) return std::nullopt;
     auto &bank = banks_[static_cast<std::size_t>(index)];
-    if (bank.state.load(std::memory_order_acquire) != BankState::ready)
+    if (bank.state.load(std::memory_order_acquire) != BankState::published)
         return std::nullopt;
-    const auto frames = static_cast<std::size_t>(bank.end - bank.begin);
-    bank.sample->interleaved.resize(frames * 2);
     return RetainedRegion{bank.identity, bank.generation, bank.begin, bank.end,
                           bank.sample};
 }
@@ -296,11 +404,12 @@ std::optional<RetainedRegion> RollingCapture::retained(std::size_t slot) {
 RollingCaptureSnapshot RollingCapture::snapshot() const noexcept {
     RollingCaptureSnapshot result;
     result.revision = revision_.load(std::memory_order_acquire);
-    result.write_position = published_write_.load(std::memory_order_acquire);
-    result.capture_generation = published_generation_.load(std::memory_order_relaxed);
+    std::uint64_t valid{};
+    if (!read_history_publication(result.capture_generation,
+                                  result.write_position, valid)) return result;
     result.valid_end = result.write_position;
     result.valid_begin = result.valid_end -
-                         published_valid_.load(std::memory_order_relaxed);
+                         valid;
     result.rejected_requests = rejected_.load(std::memory_order_relaxed);
     result.expired_requests = expired_.load(std::memory_order_relaxed);
     result.canceled_requests = canceled_.load(std::memory_order_relaxed);
@@ -308,11 +417,24 @@ RollingCaptureSnapshot RollingCapture::snapshot() const noexcept {
     for (std::size_t slot = 0; slot < retained_slots; ++slot) {
         result.retention_pending[slot] =
             pending_[slot].load(std::memory_order_acquire) >= 0;
-        const auto index = current_[slot].load(std::memory_order_acquire);
-        if (index < 0) continue;
-        const auto &bank = banks_[static_cast<std::size_t>(index)];
-        result.retained[slot] = bank.identity;
-        result.retained_frames[slot] = bank.end - bank.begin;
+        result.retention_request[slot] = published_request_[slot].load(std::memory_order_acquire);
+        result.retention_copied_frames[slot] = published_copied_[slot].load(std::memory_order_acquire);
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            const auto before = region_publication_sequence_[slot].load(
+                std::memory_order_acquire);
+            if (before & 1U) continue;
+            const auto identity = published_identity_[slot].load(
+                std::memory_order_relaxed);
+            const auto frames = published_frames_[slot].load(
+                std::memory_order_relaxed);
+            const auto after = region_publication_sequence_[slot].load(
+                std::memory_order_acquire);
+            if (before == after) {
+                result.retained[slot] = identity;
+                result.retained_frames[slot] = frames;
+                break;
+            }
+        }
     }
     return result;
 }

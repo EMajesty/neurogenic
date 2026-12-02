@@ -384,6 +384,12 @@ if(NEUROGENIC_BUILD_TESTS)
   target_link_libraries(neurogenic_granular_tests PRIVATE
     neurogenic_sdk_examples neurogenic_engine)
   add_test(NAME neurogenic_granular_tests COMMAND neurogenic_granular_tests)
+  add_executable(neurogenic_rolling_capture_concurrency_tests
+                 tests/rolling_capture_concurrency_tests.cpp)
+  target_link_libraries(neurogenic_rolling_capture_concurrency_tests PRIVATE
+                        neurogenic_granular Threads::Threads)
+  add_test(NAME neurogenic_rolling_capture_concurrency_tests
+           COMMAND neurogenic_rolling_capture_concurrency_tests)
   add_executable(neurogenic_gui_smoke tests/gui_smoke.cpp)
   target_link_libraries(neurogenic_gui_smoke PRIVATE neurogenic_engine neurogenic_gui)
   add_test(NAME neurogenic_gui_smoke COMMAND neurogenic_gui_smoke)

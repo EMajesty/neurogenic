@@ -3512,6 +3512,10 @@ void AudioEngine::process(std::span<float> left,
                                    callback_frame);
     }
     if (auto *capture = rolling_capture_.load(std::memory_order_acquire)) {
+        // Activation, cancellation acknowledgement, and incremental retained
+        // region materialization advance once per callback even when the
+        // selected routing source is temporarily unavailable.
+        capture->begin_callback();
         for (std::size_t i = 0; i < mixer_.active_track_count(); ++i)
             capture->capture(granular::RollingCaptureSource::track_post_fader,
                              mixer_.active_track_id(i), mixer_.track_left(i),
