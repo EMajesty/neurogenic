@@ -119,6 +119,7 @@ bool RollingCapture::prepare(std::uint32_t sample_rate, float history_seconds,
     expired_.store(0, std::memory_order_relaxed);
     canceled_.store(0, std::memory_order_relaxed);
     enabled_.store(true, std::memory_order_relaxed);
+    source_available_.store(false, std::memory_order_relaxed);
     reset_requested_.store(false, std::memory_order_relaxed);
     published_generation_.store(history_.capture_generation(),
                                 std::memory_order_relaxed);
@@ -153,6 +154,7 @@ void RollingCapture::capture(RollingCaptureSource source,
                              std::span<const float> right) noexcept {
     if (active_source_ != source || active_source_identity_ != identity)
         return;
+    source_available_.store(true, std::memory_order_relaxed);
     if (!enabled_.load(std::memory_order_acquire)) return;
     const auto frames = std::min(left.size(), right.size());
     for (std::size_t frame = 0; frame < frames; ++frame)
@@ -179,6 +181,8 @@ void RollingCapture::activate_source_selection() noexcept {
 }
 
 void RollingCapture::begin_callback(std::size_t copy_budget_frames) noexcept {
+    if (source_available_.exchange(false, std::memory_order_relaxed))
+        revision_.fetch_add(1, std::memory_order_relaxed);
     if (reset_requested_.exchange(false, std::memory_order_acq_rel)) {
         history_.clear();
         for (std::size_t slot = 0; slot < retained_slots; ++slot) {
@@ -205,6 +209,7 @@ void RollingCapture::process(std::span<const float> left,
                              std::size_t copy_budget_frames) noexcept {
     begin_callback(copy_budget_frames);
     if (!enabled_.load(std::memory_order_acquire)) return;
+    source_available_.store(true, std::memory_order_relaxed);
     const auto frames = std::min(left.size(), right.size());
     for (std::size_t frame = 0; frame < frames; ++frame)
         history_.write(left[frame], right[frame]);
@@ -320,7 +325,37 @@ bool RollingCapture::cancel(std::size_t slot) noexcept {
     return false;
 }
 
+bool RollingCapture::clear_retained(std::size_t slot) noexcept {
+    if (slot >= retained_slots ||
+        pending_[slot].load(std::memory_order_acquire) >= 0)
+        return false;
+    const auto index = current_[slot].exchange(-1, std::memory_order_acq_rel);
+    if (index < 0) return false;
+    banks_[static_cast<std::size_t>(index)].state.store(
+        BankState::retired, std::memory_order_release);
+    region_publication_sequence_[slot].fetch_add(1, std::memory_order_acq_rel);
+    published_identity_[slot].store(0, std::memory_order_relaxed);
+    published_frames_[slot].store(0, std::memory_order_relaxed);
+    region_publication_sequence_[slot].fetch_add(1, std::memory_order_release);
+    revision_.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 void RollingCapture::materialize(std::size_t budget) noexcept {
+    std::size_t active{};
+    for (std::size_t slot = 0; slot < retained_slots; ++slot) {
+        const auto index = pending_[slot].load(std::memory_order_acquire);
+        if (index < 0) continue;
+        const auto state = banks_[static_cast<std::size_t>(index)].state.load(
+            std::memory_order_acquire);
+        if (state == BankState::queued || state == BankState::audio_copying)
+            ++active;
+    }
+    // Every live request receives service during this callback. Rotating the
+    // first slot determines who receives the odd remainder without permitting
+    // a full-budget request to let another request's oldest frames expire.
+    const auto fair_share = active == 0 ? std::size_t{} : budget / active;
+    auto remainder = active == 0 ? std::size_t{} : budget % active;
     for (std::size_t offset = 0; offset < retained_slots && budget; ++offset) {
         const auto slot = (fairness_cursor_ + offset) % retained_slots;
         const auto index = pending_[slot].load(std::memory_order_acquire);
@@ -341,7 +376,10 @@ void RollingCapture::materialize(std::size_t budget) noexcept {
                 continue;
         } else if (state != BankState::audio_copying) continue;
         const auto remaining = bank.end - bank.begin - bank.copied;
-        const auto count = std::min<std::uint64_t>(remaining, budget);
+        const auto allowance = std::min(
+            budget, fair_share + (remainder != 0 ? std::size_t{1} : std::size_t{}));
+        if (remainder) --remainder;
+        const auto count = std::min<std::uint64_t>(remaining, allowance);
         bool valid = true;
         for (std::uint64_t frame = 0; frame < count; ++frame) {
             const auto absolute = bank.begin + bank.copied + frame;
@@ -414,6 +452,15 @@ RollingCaptureSnapshot RollingCapture::snapshot() const noexcept {
     result.expired_requests = expired_.load(std::memory_order_relaxed);
     result.canceled_requests = canceled_.load(std::memory_order_relaxed);
     result.enabled = enabled_.load(std::memory_order_relaxed);
+    result.source_available = source_available_.load(std::memory_order_relaxed);
+    for (;;) {
+        const auto before = source_publication_sequence_.load(std::memory_order_acquire);
+        if (before & 1U) continue;
+        result.source = requested_source_.load(std::memory_order_relaxed);
+        result.source_identity = requested_source_identity_.load(std::memory_order_relaxed);
+        const auto after = source_publication_sequence_.load(std::memory_order_acquire);
+        if (before == after) break;
+    }
     for (std::size_t slot = 0; slot < retained_slots; ++slot) {
         result.retention_pending[slot] =
             pending_[slot].load(std::memory_order_acquire) >= 0;

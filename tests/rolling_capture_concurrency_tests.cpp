@@ -59,6 +59,9 @@ int main() {
                     old->sample->frames() == 8 &&
                     old->sample->interleaved.front() == old_first,
                 "old immutable consumer survives replacement");
+        for (int observation = 0; observation < 1000; ++observation)
+            require(capture.retained(0)->sample->frames() == 7,
+                    "repeated retained observation is read-only");
 
         require(capture.request_retain(0, 101, 4, error) &&
                     capture.request_retain(1, 101, 5, error),
@@ -78,6 +81,25 @@ int main() {
         require(!exact.request_retain(0, 11, 7, error) &&
                     error == "requested exact range is not available",
                 "exact request is never silently shortened");
+
+        RollingCapture advancing;
+        require(advancing.prepare(1000, 1.0F, 1.0F),
+                "prepare advancing capture fairness fixture");
+        fill(advancing, 1000);
+        require(advancing.request_retain(0, 1000, 70, error) &&
+                    advancing.request_retain(1, 1000, 71, error),
+                "queue two full-history requests");
+        std::array<float, 8> advancing_audio{};
+        for (int callback = 0; callback < 64; ++callback) {
+            advancing.begin_callback(32);
+            advancing.capture(RollingCaptureSource::master_post_effects, 0,
+                              advancing_audio, advancing_audio);
+        }
+        const auto advancing_state = advancing.snapshot();
+        require(advancing.retained(0)->identity == 70 &&
+                    advancing.retained(1)->identity == 71 &&
+                    advancing_state.expired_requests == 0,
+                "shared callback budget keeps both requests ahead of overwrite");
 
         // Exercise real concurrent control observation/cancellation against an
         // audio-owned copier. Synchronization only starts the two workers; all
@@ -113,7 +135,11 @@ int main() {
                     (void)concurrent.cancel(identity & 1U);
                 (void)concurrent.retained(0);
                 (void)concurrent.retained(1);
-                observations.fetch_add(1, std::memory_order_relaxed);
+                const auto count = observations.fetch_add(1, std::memory_order_relaxed);
+                if (count && count % 257 == 0) concurrent.reset();
+                if (count && count % 509 == 0)
+                    concurrent.select_source(
+                        RollingCaptureSource::master_post_effects, 0);
             }
         });
         audio.join();
@@ -134,6 +160,19 @@ int main() {
         require(switched.capture_generation != generation &&
                     switched.valid_begin == switched.valid_end,
                 "source selection atomically invalidates history generation");
+
+        RollingCapture unavailable;
+        require(unavailable.prepare(1000, 1.0F, 1.0F),
+                "prepare unavailable-source capture");
+        fill(unavailable, 1000);
+        require(unavailable.request_retain(0, 128, 900, error),
+                "queue retention before source removal");
+        unavailable.set_enabled(false);
+        for (int callback = 0; callback < 4; ++callback)
+            unavailable.begin_callback(32);
+        require(unavailable.retained(0) &&
+                    unavailable.retained(0)->identity == 900,
+                "retention progresses while capture is disabled or source absent");
 
         std::cout << "rolling capture concurrency tests passed\n";
         return 0;
