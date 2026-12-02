@@ -1209,6 +1209,34 @@ int main() {
                 "controller mappings are removed through coordinator services");
         require(adapter.request_application_exit() && exit_requested,
                 "Setup exit uses the appliance dirty-session lifecycle callback");
+        require(adapter.select_page(3) &&
+                    adapter.set_track_instrument("synth.granular.v1"),
+                "generic Sound picker assigns the granular instrument");
+        engine.process(ack_left, ack_right);
+        require(adapter.refresh() && adapter.state().sound.generic &&
+                    adapter.state().sound.assets.size() == 2 &&
+                    adapter.select_sound_subview("assets"),
+                "descriptor-defined asset slots are musician-facing");
+        const auto sound_sample = std::find_if(adapter.state().sound.samples.begin(),
+            adapter.state().sound.samples.end(), [](const auto &entry) {
+                return entry.slot == 2 && entry.available;
+            });
+        require(sound_sample != adapter.state().sound.samples.end(),
+                "loaded project sample is available to the generic picker");
+        const auto sound_sample_index = static_cast<std::size_t>(
+            sound_sample - adapter.state().sound.samples.begin());
+        require(adapter.select_sound_asset(1) &&
+                    adapter.select_sound_asset_sample(sound_sample_index) &&
+                    adapter.assign_sound_asset(),
+                "Cloud B assignment uses the generic transactional action");
+        engine.process(ack_left, ack_right);
+        require(adapter.refresh() && adapter.state().sound.assets[1].assigned &&
+                    adapter.state().sound.assets[1].binding == "Sample slot 2" &&
+                    adapter.clear_sound_asset(),
+                "asset picker publishes stable binding and clear controls");
+        engine.process(ack_left, ack_right);
+        require(adapter.refresh() && !adapter.state().sound.assets[1].assigned,
+                "generic asset clear is acknowledged before presentation");
         std::filesystem::remove_all(browser_root);
         const auto revision = adapter.state().shell.revision;
         require(!adapter.refresh() || adapter.state().shell.revision >= revision,

@@ -1214,3 +1214,15 @@ leak, adds source-aware native/generic note identities, transactional generic
 asset-slot authoring and audible dual-cloud save/reopen acceptance. Richer
 recording/automation workflows, generated Slint steps and physical transport
 remain explicitly blocked rather than inferred from focused tests.
+
+## Task 104A4 granular usability (2026-12-02)
+
+The production dual-cloud instrument now has independent source width and grain
+pan, a prewarped TPT resonant low-pass, level-correct release timing,
+major/minor/pentatonic selection and host-tick phase re-lock after transport
+discontinuities. Generated Sound exposes descriptor-owned asset slots and the
+project sample inventory through ordinary acknowledged assign/clear actions.
+Production PCM and eight reproducible listening renders use TEST-004 paths. A
+bounded custom waveform/activity snapshot, reviewed asset-bearing presets,
+physical controller focus and G10 listening remain open; full presentation and
+physical acceptance is not claimed.

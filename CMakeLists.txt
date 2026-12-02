@@ -786,7 +786,7 @@ if(NEUROGENIC_BUILD_TESTS)
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios --group audio-regression
       --output ${CMAKE_CURRENT_BINARY_DIR}/audio-regression-artifacts)
   set_tests_properties(neurogenic_workflows_audio_regression PROPERTIES
-    PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=2 selected=2"
+    PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=3 selected=3"
     TIMEOUT 30 LABELS "audio-regression")
   add_executable(neurogenic_integration_validation
     tests/integration_validation.cpp)

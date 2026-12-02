@@ -77,3 +77,7 @@ Exact comparisons are exact numerical evidence. Tolerance-qualified metrics
 are evidence only within declared bounds. Scheduler traces are event-timing
 evidence, not automatically audible-onset evidence. None replaces subjective
 listening or physical audio-interface acceptance.
+Successful listening workflows may use the bounded `audio.export` operation.
+It preserves capture sample rate and channel count and writes only beneath the
+runner output directory. Regression references remain deliberate, reviewed
+artifacts; an export never overwrites repository reference expectations.

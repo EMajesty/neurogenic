@@ -35,3 +35,8 @@ service order alternates per sample. It does not yet
 provide weighted fairness among every voice or an engine-wide multi-instance
 grain reservation. These are desktop-validated engineering limits, not G10
 performance guarantees.
+
+The Sound source picker copies only bounded descriptor metadata and the
+project's bounded sample-slot inventory. It never publishes PCM or grain-pool
+state. Listening-workflow PCM remains test-process data subject to declarative
+harness aggregate budgets.

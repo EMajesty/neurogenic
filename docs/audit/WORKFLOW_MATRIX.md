@@ -1,5 +1,11 @@
 # End-to-end workflow matrix
 
+`audio.granular-musical` provides production-path PCM evidence for independent
+granular source binding, stereo width, resonant-filter response, release
+retirement, and irregular callback partitioning. Controller-specific asset
+browsing and a bounded dual-waveform visualization remain presentation gaps
+and are not counted as accepted.
+
 Status uses the classifications defined in `IMPLEMENTATION_AUDIT.md`. “Test”
 means the cited test executed a meaningful result; none of these workflows was
 performed on physical hardware during Task 080.

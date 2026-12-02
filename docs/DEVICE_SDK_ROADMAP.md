@@ -5,15 +5,17 @@ validation and offline rendering as a provisional source boundary. Task 103
 now supplies its first substantial consumer: deterministic granular scheduling,
 interpolation, windows, bounded grains and voices, immutable sources and offline
 fixtures. Task 104A now has a bounded dual-cloud production milestone; its
-tempo/pitch-mode and richer visualization gates remain open. Tasks 104B–104C
+custom activity visualization and physical listening gates remain open. Tasks 104B–104C
 build the granular effect and rolling buffer; Task 104D drone and Task 104E
 drum synthesis remain independent.
 
 Task 104A2 establishes strict shared admission and generation-aware ownership.
 Task 104A3 uses the TEST-001–004 harness foundation for full ADSR, deterministic
 authored variation, pitch modes, host-tempo scheduling and resonant tone
-shaping. Generated asset-slot UI, transport seek re-phasing, reviewed portable
-presets and physical listening remain explicit acceptance work before 104B.
+shaping. Task 104A4 corrects width/pan, filter and envelope semantics, adds
+major/minor/pentatonic scales, transport seek re-phasing and a reusable
+generated asset-slot picker. Reviewed portable presets, bounded custom
+visualization and physical listening remain explicit acceptance work.
 
 Task 101C3 establishes the mixed legacy/generic processing bridge, unified
 graph history and stable ordinary automation/modulation destinations needed by

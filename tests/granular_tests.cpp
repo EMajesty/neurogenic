@@ -77,7 +77,7 @@ int main() {
             kernel.set_parameters(p); require(kernel.trigger(0), "interpolation trigger");
             std::array<float, 1> l{}, r{}; kernel.process(l, r); return l[0];
         };
-        const auto pan_gain = std::sqrt(0.5F);
+        const auto pan_gain = 1.0F;
         require(std::abs(interpolate(Interpolation::linear) - 2.5F * pan_gain) < 1e-5F,
                 "linear fractional interpolation");
         require(std::abs(interpolate(Interpolation::cubic) - 2.25F * pan_gain) < 1e-5F,
@@ -207,6 +207,42 @@ int main() {
         require(generation_ref_left == generation_reuse_left,
                 "surviving grain does not inherit reused-slot envelope");
 
+        // Stereo source width and grain pan are independent. Neutral width
+        // preserves an anti-phase stereo fixture; zero width produces its
+        // intentional mono-compatible cancellation without pan changing it.
+        std::array<float, 128> width_source{};
+        for (std::size_t frame = 0; frame < width_source.size() / 2; ++frame) {
+            width_source[frame * 2] = 1.0F;
+            width_source[frame * 2 + 1] = -1.0F;
+        }
+        SourceView stereo_view{{44}, 1, width_source.data(), 64, 2, 48000, 0, 64};
+        auto render_width = [&](float width, float pan) {
+            Kernel spatial{48000, 12};
+            spatial.set_source(stereo_view);
+            Parameters spatial_parameters;
+            spatial_parameters.duration_ms = 5.0F;
+            spatial_parameters.density = 0.0F;
+            spatial_parameters.amplitude = 1.0F;
+            spatial_parameters.window = Window::rectangular;
+            spatial_parameters.source_width = width;
+            spatial_parameters.stereo_spread = pan;
+            spatial.set_parameters(spatial_parameters);
+            require(spatial.note_on(0) && spatial.trigger(0), "spatial grain");
+            std::array<float, 8> left{}, right{};
+            spatial.process(left, right);
+            return std::pair{left, right};
+        };
+        const auto neutral = render_width(0.5F, 0.0F);
+        require(neutral.first[1] > 0.9F && neutral.second[1] < -0.9F,
+                "neutral width preserves stereo source channels");
+        const auto mono = render_width(0.0F, 0.0F);
+        require(std::abs(mono.first[1]) < 1e-6F &&
+                    std::abs(mono.second[1]) < 1e-6F,
+                "zero width is mono compatible");
+        const auto varied_pan = render_width(0.5F, 1.0F);
+        require(varied_pan.first[1] * varied_pan.second[1] < 0.0F,
+                "pan variation retains stereo source polarity");
+
         DeviceRegistry registry; std::string error;
         require(register_neurogenic_granular_reference(registry, error), "register wrapper");
         const auto *descriptor = registry.resolve(neurogenic_granular_reference_type);
@@ -258,7 +294,7 @@ int main() {
                 "register production granular instrument");
         const auto *production = production_registry.resolve("synth.granular.v1");
         require(production && production->source_factory &&
-                    production->parameters.size() == 67 &&
+                    production->parameters.size() == 69 &&
                     production->asset_requirements.size() == 2,
                 "dual-cloud production descriptor");
         const auto production_parameter = [&](std::string_view id) -> const DeviceParameterDescriptor * {
@@ -270,6 +306,7 @@ int main() {
         };
         require(production_parameter("decay") && production_parameter("sustain") &&
                     production_parameter("cloud-a-pitch-mode") &&
+                    production_parameter("cloud-a-scale") &&
                     production_parameter("cloud-a-density-sync") &&
                     production_parameter("resonance") &&
                     production_parameter("resonance")->available,
@@ -400,7 +437,7 @@ int main() {
                     [](float value) { return value == 0.0F; }),
                 "tempo-synchronized cloud must pause while transport is stopped");
         DeviceProcessContext playing_context{silence, silence, playing_left,
-            playing_right, {}, {1024, 41, 120.0, true}, {106}, 48000};
+            playing_right, {}, {1024, 0, 120.0, true}, {106}, 48000};
         synchronized_processor->process(playing_context);
         require(std::any_of(playing_left.begin(), playing_left.end(),
                     [](float value) { return std::abs(value) > 1e-7F; }),

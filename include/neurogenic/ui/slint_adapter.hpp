@@ -249,6 +249,15 @@ struct SlintSoundModulationItem {
     std::string source, destination, amount;
     bool enabled{};
 };
+struct SlintSoundAssetItem {
+    std::string id, name, binding, status;
+    bool assigned{};
+};
+struct SlintSoundSampleItem {
+    std::uint32_t slot{};
+    std::string name, detail;
+    bool available{};
+};
 
 struct SlintSoundPageState {
     std::uint64_t track_id{};
@@ -258,11 +267,14 @@ struct SlintSoundPageState {
         preset_status{"Idle"}, error;
     bool synth{}, sample{}, generic{}, instrument_available{};
     std::uint64_t generic_instance{};
-    std::size_t selected_parameter{}, selected_modulation{};
+    std::size_t selected_parameter{}, selected_modulation{}, selected_asset{},
+        selected_sample{};
     std::vector<std::string> groups;
     std::vector<SlintDeviceTypeItem> device_types;
     std::vector<SlintSoundParameterItem> parameters;
     std::vector<SlintSoundModulationItem> modulation;
+    std::vector<SlintSoundAssetItem> assets;
+    std::vector<SlintSoundSampleItem> samples;
     SamplePlaybackSettings sample_settings;
 };
 
@@ -670,6 +682,10 @@ class SlintFrontendAdapter {
     [[nodiscard]] bool set_track_instrument(std::string instrument_id);
     [[nodiscard]] bool adjust_sound_parameter(std::size_t index, double steps);
     [[nodiscard]] bool select_sound_parameter(std::size_t index);
+    [[nodiscard]] bool select_sound_asset(std::size_t index);
+    [[nodiscard]] bool select_sound_asset_sample(std::size_t index);
+    [[nodiscard]] bool assign_sound_asset();
+    [[nodiscard]] bool clear_sound_asset();
     [[nodiscard]] bool cycle_sample_playback_mode();
     [[nodiscard]] bool adjust_sample_instrument(std::string property,
                                                 double steps);

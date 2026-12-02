@@ -128,3 +128,10 @@ routing but not ALSA or physical DIN/USB transport. Controller operations
 exercise production framing, negotiation, inventory, session and action
 dispatch but not physical firmware/electrical behavior. Slint and touch steps
 remain TEST-005. Physical acceptance remains TEST-008.
+### Successful capture export
+
+`audio.export` writes a named capture as a WAV beneath the selected runner
+output directory. `capture` names an earlier `audio.capture`; `path` must be one
+relative filename. This is intended for reviewed listening fixtures. It cannot
+write an absolute path or traverse directories, and references are never
+updated automatically.

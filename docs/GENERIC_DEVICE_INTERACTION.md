@@ -60,3 +60,12 @@ the same prepared, acknowledged activation path and stores value-owned graph
 configuration rather than runtime pointers. Current structural edits rebuild
 generic processors and therefore reset generic voices and tails; this is an
 explicit limitation while native migration is staged.
+## Descriptor-owned asset sources
+
+Generic instruments with `asset_requirements` expose a Sound `Sources` view.
+It copies the bounded project sample-slot inventory, shows each stable
+requirement identity and current binding, and dispatches
+`device.asset-assign.v1` or `device.asset-clear.v1`. Assignment remains a
+prepared structural transaction with ordinary history and persistence; it is
+not represented as a scalar parameter. Canceling navigation performs no
+mutation. Missing or empty slots remain visible and recoverable.

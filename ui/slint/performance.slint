@@ -3,7 +3,7 @@ import { Theme } from "theme.slint";
 import { PerformancePage, PadItem, SceneItem, PerformanceBankItem, PerformanceAssignmentTargetItem, PerformancePositionItem } from "performance_page.slint";
 import { SequencerPage, StepItem, PatternItem, ArrangementItem, TrackItem } from "sequencer_page.slint";
 import { SamplePage, SliceItem, RegionItem } from "sample_page.slint";
-import { SoundPage, SoundParameterItem, SoundModulationItem, SoundDeviceTypeItem } from "sound_page.slint";
+import { SoundPage, SoundParameterItem, SoundModulationItem, SoundDeviceTypeItem, SoundAssetItem, SoundSampleItem } from "sound_page.slint";
 import { MixerPage, MixerChannelItem, MixerFxItem } from "mixer_page.slint";
 import { FxPage, FxOwnerItem, FxInstanceItem, FxParameterItem, FxModulatorItem, FxModulatorParameterItem, FxModulatorTypeItem, FxDestinationItem, FxRouteItem, FxMacroItem, FxMacroAssignmentItem, FxSceneItem } from "fx_page.slint";
 import { BrowserPage, BrowserEntryItem } from "browser_page.slint";
@@ -154,6 +154,10 @@ export component PerformanceWindow inherits Window {
     in property <[SoundParameterItem]> sound-parameters;
     in property <[SoundDeviceTypeItem]> sound-device-types;
     in property <[SoundModulationItem]> sound-modulation;
+    in property <[SoundAssetItem]> sound-assets;
+    in property <[SoundSampleItem]> sound-samples;
+    in property <int> sound-selected-asset: 0;
+    in property <int> sound-selected-sample: 0;
     in property <int> sound-selected-parameter: 0;
     in property <int> sound-selected-modulation: 0;
     in property <string> sound-sample-mode: "Unavailable";
@@ -289,6 +293,7 @@ export component PerformanceWindow inherits Window {
     callback sound-parameter-selected(int); callback sound-parameter-adjusted(int, int);
     callback sound-sample-action(string); callback sound-modulation-selected(int);
     callback sound-modulation-action(string); callback sound-preset-action(string, string, string);
+    callback sound-asset-selected(int); callback sound-asset-sample-selected(int); callback sound-asset-action(string);
     callback mixer-channel-selected(int); callback mixer-bank-changed(int);
     callback mixer-adjust(string, int); callback mixer-toggle(string); callback mixer-route-cycle(); callback mixer-group-cycle();
     callback mixer-fx-selected(int); callback mixer-fx-adjust(string, int); callback mixer-fx-toggle(string);
@@ -445,7 +450,7 @@ export component PerformanceWindow inherits Window {
         if root.page-id == "sound": SoundPage {
             vertical-stretch: 1; track: root.sound-track; instrument: root.sound-instrument; instrument-id: root.sound-instrument-id;
             instrument-available: root.sound-instrument-available; is-synth: root.sound-is-synth; is-sample: root.sound-is-sample;
-            subview: root.sound-subview; parameters: root.sound-parameters; device-types: root.sound-device-types; modulation: root.sound-modulation;
+            subview: root.sound-subview; parameters: root.sound-parameters; device-types: root.sound-device-types; modulation: root.sound-modulation; assets: root.sound-assets; samples: root.sound-samples; selected-asset: root.sound-selected-asset; selected-sample: root.sound-selected-sample;
             selected-parameter: root.sound-selected-parameter; selected-modulation: root.sound-selected-modulation;
             sample-mode: root.sound-sample-mode; sample-envelope: root.sound-sample-envelope; sample-tuning: root.sound-sample-tuning;
             preset-status: root.sound-preset-status; error: root.sound-error; preset-library <=> root.sound-preset-library; preset-id <=> root.sound-preset-id;
@@ -453,6 +458,7 @@ export component PerformanceWindow inherits Window {
             parameter-selected(index) => { root.sound-parameter-selected(index); } parameter-adjusted(index, steps) => { root.sound-parameter-adjusted(index, steps); }
             sample-action(action) => { root.sound-sample-action(action); } modulation-selected(index) => { root.sound-modulation-selected(index); }
             modulation-action(action) => { root.sound-modulation-action(action); } preset-action(action, library, id) => { root.sound-preset-action(action, library, id); }
+            asset-selected(index) => { root.sound-asset-selected(index); } sample-selected(index) => { root.sound-asset-sample-selected(index); } asset-action(action) => { root.sound-asset-action(action); }
         }
         if root.page-id == "mixer": MixerPage {
             vertical-stretch: 1; channels: root.mixer-channels; external-fx: root.mixer-external-fx;

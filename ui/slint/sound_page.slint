@@ -5,6 +5,8 @@ import { Theme } from "theme.slint";
 export struct SoundParameterItem { id: string, name: string, value: string, unit: string, group: string, normalized: float, available: bool, automatable: bool, modulatable: bool }
 export struct SoundDeviceTypeItem { id: string, name: string, vendor: string, selected: bool, available: bool }
 export struct SoundModulationItem { id: int, source: string, destination: string, amount: string, enabled: bool }
+export struct SoundAssetItem { id: string, name: string, binding: string, status: string, assigned: bool }
+export struct SoundSampleItem { slot: int, name: string, detail: string, available: bool }
 
 export component SoundPage inherits VerticalLayout {
     in property <string> track; in property <string> instrument;
@@ -12,6 +14,8 @@ export component SoundPage inherits VerticalLayout {
     in property <bool> is-synth; in property <bool> is-sample;
     in property <string> subview; in property <[SoundParameterItem]> parameters;
     in property <[SoundDeviceTypeItem]> device-types;
+    in property <[SoundAssetItem]> assets; in property <[SoundSampleItem]> samples;
+    in property <int> selected-asset; in property <int> selected-sample;
     in property <[SoundModulationItem]> modulation; in property <int> selected-parameter;
     in property <int> selected-modulation; in property <string> sample-mode;
     in property <string> sample-envelope; in property <string> sample-tuning;
@@ -21,6 +25,7 @@ export component SoundPage inherits VerticalLayout {
     callback parameter-selected(int); callback parameter-adjusted(int, int);
     callback sample-action(string); callback modulation-selected(int);
     callback modulation-action(string); callback preset-action(string, string, string);
+    callback asset-selected(int); callback sample-selected(int); callback asset-action(string);
     spacing: 6px;
     HorizontalLayout { height: 42px; spacing: 5px;
         PageButton { text: root.track; implemented: true; clicked => { } }
@@ -29,7 +34,17 @@ export component SoundPage inherits VerticalLayout {
         for device[i] in root.device-types: PageButton { text: device.name; selected: device.selected; implemented: device.available; clicked => { root.instrument-selected(device.id); } }
         PageButton { text: "Instrument"; selected: root.subview == "instrument"; implemented: true; clicked => { root.subview-selected("instrument"); } }
         PageButton { text: "Modulation"; selected: root.subview == "modulation"; implemented: true; clicked => { root.subview-selected("modulation"); } }
+        PageButton { text: "Sources"; selected: root.subview == "assets"; implemented: root.assets.length > 0; clicked => { root.subview-selected("assets"); } }
         PageButton { text: "Presets"; selected: root.subview == "presets"; implemented: true; clicked => { root.subview-selected("presets"); } }
+    }
+    if root.subview == "assets": HorizontalLayout { spacing: 6px; vertical-stretch: 1;
+        VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: "Device source"; color: Theme.accent; }
+            for asset[i] in root.assets: PageButton { text: asset.name + "  " + asset.binding; selected: i == root.selected-asset; implemented: true; clicked => { root.asset-selected(i); } }
+            HorizontalLayout { PageButton { text: "Assign"; implemented: root.samples.length > 0; clicked => { root.asset-action("assign"); } } PageButton { text: "Clear"; implemented: root.assets.length > 0; clicked => { root.asset-action("clear"); } } PageButton { text: "Cancel"; implemented: true; clicked => { root.asset-action("cancel"); } } }
+        }
+        ScrollView { horizontal-stretch: 2; VerticalLayout { spacing: 4px; Text { text: "Project samples"; color: Theme.accent; }
+            for sample[i] in root.samples: PageButton { text: sample.name + "  " + sample.detail; selected: i == root.selected-sample; implemented: sample.available; clicked => { root.sample-selected(i); } }
+        } }
     }
     if !root.instrument-available: EmptyState { title: "No supported instrument"; message: "Select a registered instrument for this track. Missing-device state remains preserved."; }
     if root.subview == "instrument" && root.instrument-available: HorizontalLayout { spacing: 6px; vertical-stretch: 1;

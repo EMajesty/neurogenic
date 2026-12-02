@@ -1571,6 +1571,8 @@ bool SlintFrontendAdapter::refresh() {
     next.sound.preset_id = state_.sound.preset_id;
     next.sound.selected_parameter = state_.sound.selected_parameter;
     next.sound.selected_modulation = state_.sound.selected_modulation;
+    next.sound.selected_asset = state_.sound.selected_asset;
+    next.sound.selected_sample = state_.sound.selected_sample;
     if (const auto track = std::find_if(
             snapshot.tracks.begin(), snapshot.tracks.end(), [&](const auto &value) {
                 return value.id == snapshot.selected_track;
@@ -1626,8 +1628,35 @@ bool SlintFrontendAdapter::refresh() {
                      parameter.available && !parameter.read_only,
                      parameter.automatable, parameter.modulatable});
             }
+            for (std::size_t index = 0;
+                 index < descriptor->asset_requirements.size(); ++index) {
+                const auto asset = index < generic->assets.size()
+                    ? generic->assets[index].value : 0;
+                next.sound.assets.push_back({descriptor->asset_requirements[index],
+                    descriptor->asset_requirements[index],
+                    asset ? "Sample slot " + std::to_string(asset - 1)
+                          : "Unassigned",
+                    asset ? "Ready" : "Select a project sample", asset != 0});
+            }
         }
     }
+    for (const auto &slot : snapshot.sample_slots) {
+        const auto label = slot.source_path.empty()
+            ? "Sample slot " + std::to_string(slot.id.value)
+            : slot.source_path.filename().string();
+        next.sound.samples.push_back({slot.id.value, label,
+            std::to_string(slot.channels) + "ch / " +
+                std::to_string(slot.frames) + " frames",
+            slot.has_sample && slot.state == SampleSlotLoadState::loaded});
+    }
+    if (!next.sound.assets.empty())
+        next.sound.selected_asset = std::min(next.sound.selected_asset,
+                                              next.sound.assets.size() - 1);
+    else next.sound.selected_asset = 0;
+    if (!next.sound.samples.empty())
+        next.sound.selected_sample = std::min(next.sound.selected_sample,
+                                               next.sound.samples.size() - 1);
+    else next.sound.selected_sample = 0;
     for (const auto &device : snapshot.generic_devices.devices)
         if (device.category == DeviceCategory::instrument)
             next.sound.device_types.push_back(
@@ -4300,13 +4329,61 @@ bool SlintFrontendAdapter::set_waveform_view(float zoom, float offset) {
 
 bool SlintFrontendAdapter::select_sound_subview(std::string subview) {
     if (subview != "instrument" && subview != "modulation" &&
-        subview != "presets") {
+        subview != "presets" && subview != "assets") {
         last_error_ = "Sound subview is unavailable";
         return false;
     }
     state_.sound.subview = std::move(subview);
     ++local_revision_;
     return refresh();
+}
+
+bool SlintFrontendAdapter::select_sound_asset(std::size_t index) {
+    if (index >= state_.sound.assets.size()) {
+        last_error_ = "Device asset slot is unavailable";
+        return false;
+    }
+    state_.sound.selected_asset = index;
+    ++local_revision_;
+    return refresh();
+}
+
+bool SlintFrontendAdapter::select_sound_asset_sample(std::size_t index) {
+    if (index >= state_.sound.samples.size() ||
+        !state_.sound.samples[index].available) {
+        last_error_ = "Project sample is unavailable";
+        return false;
+    }
+    state_.sound.selected_sample = index;
+    ++local_revision_;
+    return refresh();
+}
+
+bool SlintFrontendAdapter::assign_sound_asset() {
+    if (!state_.sound.generic ||
+        state_.sound.selected_asset >= state_.sound.assets.size() ||
+        state_.sound.selected_sample >= state_.sound.samples.size()) {
+        last_error_ = "Device asset assignment is unavailable";
+        return false;
+    }
+    const auto &asset = state_.sound.assets[state_.sound.selected_asset];
+    const auto &sample = state_.sound.samples[state_.sound.selected_sample];
+    if (!sample.available) return false;
+    return execute({"device.asset-assign.v1",
+        {{"instance_id", static_cast<std::int64_t>(state_.sound.generic_instance)},
+         {"slot_id", asset.id},
+         {"sample_slot", static_cast<std::int64_t>(sample.slot)}}, {}, 0});
+}
+
+bool SlintFrontendAdapter::clear_sound_asset() {
+    if (!state_.sound.generic ||
+        state_.sound.selected_asset >= state_.sound.assets.size()) {
+        last_error_ = "Device asset slot is unavailable";
+        return false;
+    }
+    return execute({"device.asset-clear.v1",
+        {{"instance_id", static_cast<std::int64_t>(state_.sound.generic_instance)},
+         {"slot_id", state_.sound.assets[state_.sound.selected_asset].id}}, {}, 0});
 }
 
 bool SlintFrontendAdapter::set_track_instrument(std::string instrument_id) {

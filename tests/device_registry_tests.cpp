@@ -50,7 +50,7 @@ int main() {
             "built-in inventory or revision mismatch");
     const auto *granular = registry.resolve("synth.granular.v1");
     require(granular && granular->category == DeviceCategory::instrument &&
-                granular->source_factory && granular->parameters.size() == 67 &&
+                granular->source_factory && granular->parameters.size() == 69 &&
                 granular->asset_requirements.size() == 2,
             "production granular inventory is inaccurate");
     const auto granular_parameter = [&](std::string_view id) {
@@ -61,6 +61,7 @@ int main() {
                 granular_parameter("sustain") != granular->parameters.end() &&
                 granular_parameter("cloud-a-seed") != granular->parameters.end() &&
                 granular_parameter("cloud-b-density-sync") != granular->parameters.end() &&
+                granular_parameter("cloud-a-scale") != granular->parameters.end() &&
                 granular_parameter("resonance") != granular->parameters.end() &&
                 granular_parameter("resonance")->available &&
                 granular_parameter("resonance")->modulatable,

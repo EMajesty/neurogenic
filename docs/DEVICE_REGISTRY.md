@@ -1,5 +1,11 @@
 # Device registry foundations
 
+The production `synth.granular.v1` descriptor exposes two stable prepared-asset
+requirements (`cloud-a-source` and `cloud-b-source`) and 69 identity-owned
+parameters. The original stereo-width identities remain source-image controls;
+the appended pan-variation and scale selectors are independent controls, so old
+projects retain their meaning and positional compatibility.
+
 Task 101C extends entries with the descriptors in
 [`DEVICE_PARAMETERS.md`](DEVICE_PARAMETERS.md). Parameter identity is stable;
 vector order is only the prepared runtime-index mapping.

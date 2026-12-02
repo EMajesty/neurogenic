@@ -386,6 +386,15 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
             DeviceParameterMapping::linear,
             {"Free", "1 bar", "2 bars", "4 bars", "1/2", "1/4", "1/8"});
     }
+    for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+        const auto prefix = cloud == 0 ? "cloud-a-" : "cloud-b-";
+        const auto group = cloud == 0 ? "cloud-a-texture" : "cloud-b-texture";
+        const auto page = static_cast<std::uint16_t>(6 + cloud);
+        add(prefix + std::string("scale"), "Scale", "", 0, 2, 0,
+            group, page, DeviceParameterKind::enumeration,
+            DeviceParameterMapping::linear,
+            {"Major", "Natural Minor", "Pentatonic"});
+    }
     if (!registry.register_device(std::move(granular), {}, error)) return false;
     for (const auto [type, name] : {
              std::pair{EffectProcessorType::gain, "Gain"},

@@ -31,6 +31,8 @@ struct PublicationModels {
     std::shared_ptr<slint::VectorModel<SoundParameterItem>> sound_parameters;
     std::shared_ptr<slint::VectorModel<SoundDeviceTypeItem>> sound_device_types;
     std::shared_ptr<slint::VectorModel<SoundModulationItem>> sound_modulation;
+    std::shared_ptr<slint::VectorModel<SoundAssetItem>> sound_assets;
+    std::shared_ptr<slint::VectorModel<SoundSampleItem>> sound_samples;
     std::shared_ptr<slint::VectorModel<MixerChannelItem>> mixer_channels;
     std::shared_ptr<slint::VectorModel<MixerFxItem>> mixer_fx;
     std::shared_ptr<slint::VectorModel<FxOwnerItem>> fx_owners;
@@ -231,6 +233,18 @@ void publish(const SlintUiState &state,
                     static_cast<float>(parameter.normalized), parameter.available,
                     parameter.automatable, parameter.modulatable});
             publish_model(models.sound_parameters, std::move(parameters), [&](auto value) { window->set_sound_parameters(value); });
+            std::vector<SoundAssetItem> assets;
+            for (const auto &asset : state.sound.assets)
+                assets.push_back({text(asset.id), text(asset.name), text(asset.binding),
+                                  text(asset.status), asset.assigned});
+            publish_model(models.sound_assets, std::move(assets),
+                          [&](auto value) { window->set_sound_assets(value); });
+            std::vector<SoundSampleItem> samples;
+            for (const auto &sample : state.sound.samples)
+                samples.push_back({static_cast<int>(sample.slot), text(sample.name),
+                                   text(sample.detail), sample.available});
+            publish_model(models.sound_samples, std::move(samples),
+                          [&](auto value) { window->set_sound_samples(value); });
         } else if (state.shell.page_id == "mixer") {
             std::vector<MixerChannelItem> channels;
             for (const auto &channel : state.mixer.channels)
@@ -534,6 +548,8 @@ void publish(const SlintUiState &state,
         static_cast<int>(state.sound.selected_parameter));
     window->set_sound_selected_modulation(
         static_cast<int>(state.sound.selected_modulation));
+    window->set_sound_selected_asset(static_cast<int>(state.sound.selected_asset));
+    window->set_sound_selected_sample(static_cast<int>(state.sound.selected_sample));
     window->set_sound_sample_mode(text(sample_playback_mode_name(
         state.sound.sample_settings.mode)));
     window->set_sound_sample_tuning(text(
@@ -567,6 +583,18 @@ void publish(const SlintUiState &state,
             {static_cast<int>(route.id), text(route.source),
              text(route.destination), text(route.amount), route.enabled});
     publish_model(models.sound_modulation, std::move(sound_modulation), [&](auto value) { window->set_sound_modulation(value); });
+    std::vector<SoundAssetItem> sound_assets;
+    for (const auto &asset : state.sound.assets)
+        sound_assets.push_back({text(asset.id), text(asset.name), text(asset.binding),
+                                text(asset.status), asset.assigned});
+    publish_model(models.sound_assets, std::move(sound_assets),
+                  [&](auto value) { window->set_sound_assets(value); });
+    std::vector<SoundSampleItem> sound_samples;
+    for (const auto &sample : state.sound.samples)
+        sound_samples.push_back({static_cast<int>(sample.slot), text(sample.name),
+                                 text(sample.detail), sample.available});
+    publish_model(models.sound_samples, std::move(sound_samples),
+                  [&](auto value) { window->set_sound_samples(value); });
     window->set_mixer_bank(static_cast<int>(state.mixer.bank));
     window->set_mixer_bank_label(text(state.mixer.bank_label));
     window->set_mixer_selected_channel(
@@ -1257,6 +1285,20 @@ int run_slint_frontend(ApplicationService &application,
                                             preset_id.data());
                 publish(adapter.state(), window);
             });
+        window->on_sound_asset_selected([&](int index) {
+            if (index >= 0) (void)adapter.select_sound_asset(static_cast<std::size_t>(index));
+            publish(adapter.state(), window);
+        });
+        window->on_sound_asset_sample_selected([&](int index) {
+            if (index >= 0) (void)adapter.select_sound_asset_sample(static_cast<std::size_t>(index));
+            publish(adapter.state(), window);
+        });
+        window->on_sound_asset_action([&](slint::SharedString action) {
+            if (action == "assign") (void)adapter.assign_sound_asset();
+            else if (action == "clear") (void)adapter.clear_sound_asset();
+            else if (action == "cancel") (void)adapter.select_sound_subview("instrument");
+            publish(adapter.state(), window);
+        });
         window->on_mixer_channel_selected([&](int index) {
             (void)adapter.select_mixer_channel(static_cast<std::size_t>(index));
             publish(adapter.state(), window);

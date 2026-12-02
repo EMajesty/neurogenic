@@ -404,12 +404,12 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
     static const std::set<std::string> operations{
         "application.command", "control.cycle", "control.cycles", "publication.cycle", "publication.cycles", "wait.idle",
         "audio.advance_frames", "audio.advance_ms", "audio.advance_ticks", "audio.advance_beats", "audio.advance_bars",
-        "audio.capture", "asset.generate", "asset.import",
+        "audio.capture", "audio.export", "asset.generate", "asset.import",
         "project.save", "project.open", "project.reopen_fresh", "controller.connect", "controller.disconnect", "controller.reconnect",
         "controller.reset", "controller.press", "controller.release", "controller.tap", "controller.hold",
         "controller.rotate", "controller.push", "controller.sync", "controller.fault",
         "midi.connect", "midi.disconnect", "midi.note_on", "midi.note_off", "midi.cc", "midi.pitch_bend",
-        "midi.clock", "midi.start", "midi.continue", "midi.stop", "assert.state", "assert.audio", "assert.audio_equal",
+        "midi.clock", "midi.start", "midi.continue", "midi.stop", "assert.state", "assert.audio", "assert.audio_equal", "assert.audio_ratio",
         "assert.midi_output", "unsupported"};
     std::set<std::string> ids;
     std::uint64_t aggregate_frames{}, generated_bytes{}, retained_pcm_bytes{};
@@ -429,6 +429,7 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             {"audio.advance_ticks", {"ticks"}}, {"audio.advance_beats", {"beats"}},
             {"audio.advance_bars", {"bars"}},
             {"audio.capture", {"name", "frames"}},
+            {"audio.export", {"capture", "path"}},
             {"asset.generate", {"name", "frames", "channels", "frequency"}},
             {"asset.import", {"asset", "slot"}}, {"project.save", {"path", "name"}},
             {"project.open", {"path"}}, {"project.reopen_fresh", {"path"}}, {"controller.connect", {}},
@@ -449,6 +450,7 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
             {"assert.state", {"field", "equals", "tolerance", "minimum", "maximum", "instance_id", "slot_index"}},
             {"assert.audio", {"capture", "predicate", "equals", "threshold", "release_threshold", "minimum", "maximum", "tolerance", "start_frame", "frame_count", "minimum_separation", "fft_size", "channel", "minimum_hz", "maximum_hz"}},
             {"assert.audio_equal", {"left", "right", "tolerance", "relative_tolerance"}},
+            {"assert.audio_ratio", {"numerator", "denominator", "metric", "minimum", "maximum", "fft_size", "channel", "minimum_hz", "maximum_hz"}},
             {"assert.midi_output", {"endpoint", "minimum"}},
             {"unsupported", {"capability"}}
         };
@@ -472,13 +474,16 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
         if ((parsed.operation == "application.command" && !require_argument("action")) ||
             (parsed.operation.starts_with("controller.") && parsed.operation != "controller.connect" && parsed.operation != "controller.disconnect" && parsed.operation != "controller.reconnect" && parsed.operation != "controller.reset" && parsed.operation != "controller.sync" && parsed.operation != "controller.push" && parsed.operation != "controller.fault" && !require_argument("control")) ||
             (parsed.operation.starts_with("midi.") && !require_argument("endpoint")) ||
-            (parsed.operation.starts_with("assert.") && parsed.operation != "assert.midi_output" && parsed.operation != "assert.audio_equal" && !require_argument(parsed.operation == "assert.state" ? "field" : "capture"))) return false;
+            (parsed.operation.starts_with("assert.") && parsed.operation != "assert.midi_output" &&
+             parsed.operation != "assert.audio_equal" && parsed.operation != "assert.audio_ratio" &&
+             !require_argument(parsed.operation == "assert.state" ? "field" : "capture"))) return false;
         if ((parsed.operation == "audio.advance_frames" && !require_argument("frames")) ||
             (parsed.operation == "audio.advance_ms" && !require_argument("milliseconds")) ||
             (parsed.operation == "audio.advance_ticks" && !require_argument("ticks")) ||
             (parsed.operation == "audio.advance_beats" && !require_argument("beats")) ||
             (parsed.operation == "audio.advance_bars" && !require_argument("bars")) ||
             (parsed.operation == "audio.capture" && (!require_argument("name") || !require_argument("frames"))) ||
+            (parsed.operation == "audio.export" && (!require_argument("capture") || !require_argument("path"))) ||
             (parsed.operation == "asset.generate" && (!require_argument("name") || !require_argument("frames") || !require_argument("channels"))) ||
             (parsed.operation == "asset.import" && (!require_argument("asset") || !require_argument("slot"))) ||
             ((parsed.operation == "project.save" || parsed.operation == "project.open" || parsed.operation == "project.reopen_fresh") && !require_argument("path")) ||
@@ -488,6 +493,15 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
         }
         if (parsed.operation == "audio.capture" && string_arg(parsed, "name").empty()) {
             diagnostic.path = base + ".name"; diagnostic.reason = "capture identity must be a non-empty string"; return false;
+        }
+        if (parsed.operation == "audio.export") {
+            const std::filesystem::path path{string_arg(parsed, "path")};
+            if (string_arg(parsed, "capture").empty() || path.empty() ||
+                path.is_absolute() || path.has_parent_path()) {
+                diagnostic.path = base + ".path";
+                diagnostic.reason = "audio export requires a capture and one safe filename";
+                return false;
+            }
         }
         if (parsed.operation.starts_with("controller.") && !workflow.controller_personality) {
             diagnostic.path = base; diagnostic.reason = "controller operation requires a declared personality"; return false;
@@ -548,6 +562,27 @@ bool load_workflow(const std::filesystem::path &path, DeclarativeWorkflow &workf
              !std::isfinite(numeric_arg(parsed, "tolerance", 0)) || numeric_arg(parsed, "tolerance", 0) < 0 ||
              !std::isfinite(numeric_arg(parsed, "relative_tolerance", 0)) || numeric_arg(parsed, "relative_tolerance", 0) < 0)) {
             diagnostic.path = base; diagnostic.reason = "audio equality requires captures and a finite non-negative tolerance"; return false;
+        }
+        if (parsed.operation == "assert.audio_ratio") {
+            if (!require_argument("numerator") || !require_argument("denominator") ||
+                !require_argument("metric") || !require_argument("minimum") ||
+                !require_argument("maximum") ||
+                (string_arg(parsed, "metric") != "rms" &&
+                 string_arg(parsed, "metric") != "band_energy") ||
+                !std::isfinite(numeric_arg(parsed, "minimum")) ||
+                !std::isfinite(numeric_arg(parsed, "maximum")) ||
+                numeric_arg(parsed, "minimum") < 0 ||
+                numeric_arg(parsed, "maximum") < numeric_arg(parsed, "minimum")) {
+                diagnostic.path = base;
+                diagnostic.reason = "audio ratio assertion is invalid";
+                return false;
+            }
+            if (string_arg(parsed, "metric") == "band_energy" &&
+                (!require_argument("fft_size") || integer_arg(parsed, "fft_size") < 2 ||
+                 !require_argument("minimum_hz") || !require_argument("maximum_hz") ||
+                 numeric_arg(parsed, "minimum_hz") < 0 ||
+                 numeric_arg(parsed, "maximum_hz") <= numeric_arg(parsed, "minimum_hz")))
+                return false;
         }
         if (parsed.operation.starts_with("controller.") && parsed.arguments.contains("control") &&
             !valid_control(string_arg(parsed, "control"), parsed.operation == "controller.rotate")) {
@@ -742,6 +777,17 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
                 capture.musical_position = current->application().snapshot().transport_tick;
                 captures[string_arg(step, "name")] = std::move(capture);
             }
+            else if (step.operation == "audio.export") {
+                const auto found = captures.find(string_arg(step, "capture"));
+                const std::filesystem::path relative{string_arg(step, "path")};
+                if (found == captures.end()) throw std::runtime_error("unknown PCM capture");
+                if (relative.empty() || relative.is_absolute() || relative.has_parent_path())
+                    throw std::runtime_error("audio export path must be one filename");
+                std::filesystem::create_directories(output);
+                accepted = found->second.write_wav(output / relative,
+                                                    configuration.sample_rate,
+                                                    observed);
+            }
             else if (step.operation == "asset.generate") {
                 std::filesystem::path path;
                 accepted = current->generate_sample(string_arg(step, "name"),
@@ -870,6 +916,33 @@ WorkflowRunResult run_workflow(const DeclarativeWorkflow &workflow,
                 if (left == captures.end() || right == captures.end()) throw std::runtime_error("unknown PCM comparison capture");
                 const auto comparison = audio::compare(left->second, right->second, numeric_arg(step, "tolerance", 0), numeric_arg(step, "relative_tolerance", 0));
                 accepted = comparison.equal; observed = comparison.diagnostic + " max_error=" + std::to_string(comparison.maximum_error) + " rms_error=" + std::to_string(comparison.rms_error);
+            } else if (step.operation == "assert.audio_ratio") {
+                ++result.assertions;
+                const auto numerator = captures.find(string_arg(step, "numerator"));
+                const auto denominator = captures.find(string_arg(step, "denominator"));
+                if (numerator == captures.end() || denominator == captures.end())
+                    throw std::runtime_error("unknown PCM ratio capture");
+                const auto metric = string_arg(step, "metric");
+                double first{}, second{};
+                if (metric == "rms") {
+                    first = audio::metrics(numerator->second).rms;
+                    second = audio::metrics(denominator->second).rms;
+                } else if (metric == "band_energy") {
+                    const auto fft = std::size_t(integer_arg(step, "fft_size"));
+                    const auto channel = std::uint16_t(integer_arg(step, "channel", 0));
+                    const auto low = numeric_arg(step, "minimum_hz");
+                    const auto high = numeric_arg(step, "maximum_hz");
+                    first = audio::spectrum(numerator->second, fft, channel)
+                        .band_energy(low, high);
+                    second = audio::spectrum(denominator->second, fft, channel)
+                        .band_energy(low, high);
+                } else throw std::runtime_error("unsupported PCM ratio metric");
+                const auto ratio = second > 0.0 ? first / second
+                                                 : (first == 0.0 ? 1.0 : std::numeric_limits<double>::infinity());
+                accepted = std::isfinite(ratio) && ratio >= numeric_arg(step, "minimum") &&
+                           ratio <= numeric_arg(step, "maximum");
+                observed = "ratio=" + std::to_string(ratio) + " numerator=" +
+                           std::to_string(first) + " denominator=" + std::to_string(second);
             } else if (step.operation == "assert.midi_output") {
                 ++result.assertions; const auto packets = endpoint(step).drain_output(); accepted = packets.size() >= std::size_t(integer_arg(step, "minimum", 1));
             } else if (step.operation == "unsupported") {

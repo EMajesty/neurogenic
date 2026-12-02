@@ -44,6 +44,7 @@ int main() try {
     suite.require(invalid("duplicate.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.duplicate","name":"Bad","steps":[{"id":"same","op":"control.cycle"},{"id":"same","op":"control.cycle"}]})"), "duplicate step rejected");
     suite.require(invalid("field.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.field","name":"Bad","steps":[{"id":"advance","op":"audio.advance_frames","frames":1,"framse":1}]})"), "unknown operation field rejected");
     suite.require(invalid("path.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.path","name":"Bad","steps":[{"id":"save","op":"project.save","path":"../outside.ngp"}]})"), "unsafe output path rejected");
+    suite.require(invalid("audio-export-path.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.audio-export","name":"Bad","steps":[{"id":"export","op":"audio.export","capture":"capture","path":"../outside.wav"}]})"), "unsafe audio export path rejected before execution");
     suite.require(invalid("duplicate-key.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.key","id":"bad.key2","name":"Bad","steps":[]})"), "duplicate object key rejected");
     suite.require(invalid("escape.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.escape","name":"Bad\q","steps":[]})"), "invalid escape rejected");
     suite.require(invalid("surrogate.json", R"({"schema":"neurogenic.workflow.v1","id":"bad.unicode","name":"Bad\uD800","steps":[]})"), "unpaired unicode surrogate rejected");
@@ -86,7 +87,7 @@ int main() try {
         "failure artifact retains partitions and escaped diagnostics");
     std::error_code ignored; std::filesystem::remove_all(root, ignored);
     std::cout << "neurogenic.declarative-workflow-tests.v1 passed=" << suite.passed << '\n';
-    return suite.passed == 24 ? 0 : 1;
+    return suite.passed == 25 ? 0 : 1;
 } catch (const std::exception &error) {
     std::cerr << error.what() << '\n'; return 1;
 }

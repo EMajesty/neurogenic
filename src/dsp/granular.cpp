@@ -59,6 +59,12 @@ void Kernel::set_voice_gain(std::uint32_t index, float gain) noexcept {
         voices_[index].gain = finite_clamp(gain, 0.0F, 1.0F, 0.0F);
 }
 
+void Kernel::set_spawn_delay(double frames) noexcept {
+    if (!std::isfinite(frames) || frames < 0.0) return;
+    for (auto &voice : voices_)
+        if (voice.active) voice.frames_until_spawn = frames;
+}
+
 std::uint64_t Kernel::voice_generation(std::uint32_t index) const noexcept {
     return index < voices_.size() ? voices_[index].generation : 0;
 }
@@ -74,9 +80,12 @@ void Kernel::set_parameters(Parameters value) noexcept {
     value.pitch_variation = finite_clamp(value.pitch_variation, 0.0F, 24.0F, 0.0F);
     if (value.pitch_variation_mode > PitchVariationMode::octave)
         value.pitch_variation_mode = PitchVariationMode::continuous;
+    if (value.pitch_scale > PitchScale::pentatonic)
+        value.pitch_scale = PitchScale::major;
     value.reverse_probability = finite_clamp(value.reverse_probability, 0.0F, 1.0F, 0.0F);
     value.amplitude = finite_clamp(value.amplitude, 0.0F, 1.0F, 0.25F);
     value.amplitude_variation = finite_clamp(value.amplitude_variation, 0.0F, 1.0F, 0.0F);
+    value.source_width = finite_clamp(value.source_width, 0.0F, 1.0F, 0.5F);
     value.stereo_spread = finite_clamp(value.stereo_spread, 0.0F, 1.0F, 0.0F);
     value.output_gain = finite_clamp(value.output_gain, 0.0F, 4.0F, 1.0F);
     value.tukey_alpha = finite_clamp(value.tukey_alpha, 0.0F, 1.0F, 0.5F);
@@ -163,11 +172,19 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     case PitchVariationMode::chromatic:
         variation = std::round(variation); break;
     case PitchVariationMode::major_scale: {
-        constexpr std::array<int, 7> scale{0, 2, 4, 5, 7, 9, 11};
-        const auto degree = static_cast<int>(std::llround(variation * 7.0F / 12.0F));
-        const auto octave = degree >= 0 ? degree / 7 : -((-degree + 6) / 7);
-        const auto index = degree - octave * 7;
-        variation = static_cast<float>(octave * 12 + scale[static_cast<std::size_t>(index)]);
+        constexpr std::array<std::array<int, 7>, 3> scales{{
+            {{0, 2, 4, 5, 7, 9, 11}}, {{0, 2, 3, 5, 7, 8, 10}},
+            {{0, 2, 4, 7, 9, 12, 14}}
+        }};
+        constexpr std::array<int, 3> lengths{7, 7, 5};
+        const auto scale_index = static_cast<std::size_t>(parameters_.pitch_scale);
+        const auto length = lengths[scale_index];
+        const auto degree = static_cast<int>(std::llround(variation * length / 12.0F));
+        const auto octave = degree >= 0 ? degree / length
+                                        : -((-degree + length - 1) / length);
+        const auto index = degree - octave * length;
+        variation = static_cast<float>(octave * 12 +
+            scales[scale_index][static_cast<std::size_t>(index)]);
         break;
     }
     case PitchVariationMode::octave:
@@ -182,8 +199,8 @@ bool Kernel::spawn(std::uint32_t voice_index) noexcept {
     const auto amplitude = parameters_.amplitude *
         std::max(0.0F, 1.0F + bipolar(parameters_.amplitude_variation));
     const auto pan = std::clamp(bipolar(parameters_.stereo_spread), -1.0F, 1.0F);
-    const auto left_gain = std::sqrt(0.5F * (1.0F - pan));
-    const auto right_gain = std::sqrt(0.5F * (1.0F + pan));
+    const auto left_gain = pan > 0.0F ? 1.0F - pan : 1.0F;
+    const auto right_gain = pan < 0.0F ? 1.0F + pan : 1.0F;
     *slot = {true, static_cast<std::uint16_t>(voice_index), voice.generation, source_,
              start, increment, duration, 0, parameters_.window,
              parameters_.boundary, parameters_.interpolation, amplitude,
@@ -309,8 +326,13 @@ void Kernel::process(std::span<float> left, std::span<float> right,
                                       ? owner.gain : grain.detached_gain;
             const auto envelope = grain_window(grain) * grain.amplitude *
                                   voice_gain;
-            sum_left += read(grain, 0) * envelope * grain.left_gain;
-            sum_right += read(grain, grain.source.channels == 1 ? 0 : 1) * envelope * grain.right_gain;
+            const auto source_left = read(grain, 0);
+            const auto source_right = read(grain, grain.source.channels == 1 ? 0 : 1);
+            const auto mid = 0.5F * (source_left + source_right);
+            const auto side = 0.5F * (source_left - source_right) *
+                              (2.0F * parameters_.source_width);
+            sum_left += (mid + side) * envelope * grain.left_gain;
+            sum_right += (mid - side) * envelope * grain.right_gain;
             grain.position += grain.increment;
             ++grain.age;
             if (grain.age >= grain.duration) {

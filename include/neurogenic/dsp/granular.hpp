@@ -17,6 +17,7 @@ enum class PitchVariationMode : std::uint8_t {
     major_scale,
     octave
 };
+enum class PitchScale : std::uint8_t { major, natural_minor, pentatonic };
 
 struct SourceView {
     using Reader = float (*)(const void *, std::size_t, std::uint16_t) noexcept;
@@ -45,10 +46,13 @@ struct Parameters {
     float pitch_semitones{};           // [-48, 48]
     float pitch_variation{};           // semitones [0, 24]
     PitchVariationMode pitch_variation_mode{PitchVariationMode::continuous};
+    PitchScale pitch_scale{PitchScale::major};
     float reverse_probability{};       // [0, 1]
     float amplitude{0.25F};             // [0, 1]
     float amplitude_variation{};        // [0, 1]
-    float stereo_spread{};              // [0, 1]
+    // 0 is mono, 0.5 preserves a stereo source, and 1 doubles its width.
+    float source_width{0.5F};            // [0, 1]
+    float stereo_spread{};              // grain pan variation [0, 1]
     float output_gain{1.0F};            // [0, 4]
     float tukey_alpha{0.5F};            // [0, 1]
     Window window{Window::hann};
@@ -99,6 +103,7 @@ class Kernel {
     void set_shared_requesting(bool requesting) noexcept;
     void set_seed(std::uint64_t seed) noexcept;
     void set_voice_gain(std::uint32_t voice, float gain) noexcept;
+    void set_spawn_delay(double frames) noexcept;
     [[nodiscard]] std::uint64_t voice_generation(std::uint32_t voice) const noexcept;
     [[nodiscard]] const Parameters &parameters() const noexcept { return parameters_; }
     [[nodiscard]] bool note_on(std::uint32_t voice, float pitch_semitones = 0.0F) noexcept;
