@@ -66,6 +66,15 @@ std::size_t crossings(std::span<const float> pcm) {
         result += (pcm[index - 1] < 0.0F) != (pcm[index] < 0.0F);
     return result;
 }
+float maximum_discontinuity(std::span<const float> pcm, std::size_t begin,
+                            std::size_t end) {
+    begin = std::max<std::size_t>(begin, 1);
+    end = std::min(end, pcm.size());
+    float result{};
+    for (auto index = begin; index < end; ++index)
+        result = std::max(result, std::fabs(pcm[index] - pcm[index - 1]));
+    return result;
+}
 DeviceEvent note(DeviceEventType type, std::uint8_t pitch, std::uint32_t frame,
                  NoteIdentity owner, float velocity = 1.0F) {
     DeviceEvent event; event.type = type; event.pitch = pitch;
@@ -201,6 +210,50 @@ int main() {
     const auto gated_pcm = process(*gated, 4096, gate_events, 31);
     require(rms(std::span<const float>(gated_pcm.left).subspan(1500)) > .0001F,
             "one owner's note-off retired another equal-pitch voice");
+
+    // Ownership fades attenuate every engine's complete signal. A repeated
+    // note-off is idempotent and cannot extend the documented 10 ms release.
+    for (std::size_t engine = 0; engine < 8; ++engine) {
+        auto released = native_drum_synth_device_factory();
+        require(released->prepare(specification,
+            state({{{id(1, "engine")}, static_cast<float>(engine)},
+                   {{id(1, "gate")}, 1}, {{id(1, "decay")}, 8},
+                   {{id(1, "body")}, 1}, {{id(1, "transient")}, 1}}), error),
+            "all-engine gate fixture failed");
+        released->activate();
+        const NoteIdentity owner{10, engine + 1, 1};
+        const std::array release_events{
+            note(DeviceEventType::note_on, 36, 0, owner),
+            note(DeviceEventType::note_off, 36, 32, owner),
+            note(DeviceEventType::note_off, 36, 160, owner)};
+        const auto pcm = process(*released, 900, release_events, 73);
+        require(rms(std::span<const float>(pcm.left).subspan(560)) == 0.0F,
+                "an engine escaped or restarted the common gate release");
+        require(maximum_discontinuity(pcm.left, 504, 520) < 0.03F,
+                "gate release introduced an excessive PCM discontinuity");
+    }
+
+    // Cross-engine choke always fades the complete old voice over 5 ms.
+    for (std::size_t engine = 0; engine < 8; ++engine) {
+        auto cross_engine = native_drum_synth_device_factory();
+        require(cross_engine->prepare(specification,
+            state({{{id(1, "engine")}, static_cast<float>(engine)},
+                   {{id(1, "decay")}, 8}, {{id(1, "body")}, 1},
+                   {{id(1, "choke")}, 2}, {{id(1, "pan")}, -1},
+                   {{id(2, "engine")}, static_cast<float>((engine + 1) % 8)},
+                   {{id(2, "note")}, 37}, {{id(2, "choke")}, 2},
+                   {{id(2, "pan")}, 1}}), error),
+            "cross-engine choke fixture failed");
+        cross_engine->activate();
+        const std::array events{
+            note(DeviceEventType::note_on, 36, 0, {11, engine + 1, 1}),
+            note(DeviceEventType::note_on, 37, 64, {11, engine + 1, 2})};
+        const auto pcm = process(*cross_engine, 800, events, 61);
+        require(rms(std::span<const float>(pcm.left).subspan(330)) == 0.0F,
+                "an engine escaped the common choke fade");
+        require(maximum_discontinuity(pcm.left, 296, 312) < 0.03F,
+                "choke introduced an excessive PCM discontinuity");
+    }
 
     // Extreme simultaneous hits stay finite and bounded by fixed admission.
     auto pressure = native_drum_synth_device_factory();

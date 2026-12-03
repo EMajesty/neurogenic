@@ -36,8 +36,11 @@ replaced. Gate-enabled voices release only for their exact `NoteIdentity`.
 One-shot voices intentionally ignore note-off.
 
 Choke groups 1–8 are independent of note ownership. A new hit fades voices in
-the same group but another slot over 5 ms. PANIC and reset retire every voice
-immediately. Muting a slot prevents new hits and does not cut an existing tail.
+the same group but another slot over 5 ms. Gate note-off applies one idempotent
+10 ms fade to its exact owner. These ownership fades multiply the complete
+engine output after its engine-specific natural tail, including clicks, noise
+bursts and impulses. PANIC and reset retire every voice immediately. Muting a
+slot prevents new hits and does not cut an existing tail.
 
 Per-slot output uses equal-power pan. A slot has level and velocity-depth
 controls; the initial production device emits one stereo kit output. Individual

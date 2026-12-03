@@ -1042,7 +1042,7 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
     void release(const DeviceEvent &event) noexcept {
         for (auto &voice : voices_)
             if (voice.active && voice.owner == event.note &&
-                voice.parameters[13] >= 0.5F) {
+                voice.parameters[13] >= 0.5F && !voice.gated_release) {
                 voice.gated_release = true;
                 voice.release_frame = voice.frame;
             }
@@ -1071,16 +1071,17 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
         const auto seconds = static_cast<float>(voice.frame) /
                              static_cast<float>(sample_rate_);
         const auto decay = std::clamp(voice.parameters[3], 0.01F, 8.0F);
-        auto envelope = std::exp(-6.0F * seconds / decay);
-        if (voice.gated_release) envelope *= std::max(0.0F,
+        const auto natural_envelope = std::exp(-6.0F * seconds / decay);
+        auto ownership_gain = 1.0F;
+        if (voice.gated_release) ownership_gain *= std::max(0.0F,
             1.0F - static_cast<float>(voice.frame - voice.release_frame) /
                        (0.01F * static_cast<float>(sample_rate_)));
         if (voice.choking) {
             voice.choke_gain -= 1.0F /
                 (0.005F * static_cast<float>(sample_rate_));
-            envelope *= std::max(0.0F, voice.choke_gain);
+            ownership_gain *= std::max(0.0F, voice.choke_gain);
         }
-        if (envelope < 0.00005F || voice.choke_gain <= 0.0F) {
+        if (natural_envelope < 0.00005F || ownership_gain <= 0.0F) {
             voice.active = false;
             return;
         }
@@ -1096,8 +1097,7 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             const auto frequency = 45.0F * tune *
                 (1.0F + transient * 5.0F * std::exp(-seconds * 45.0F));
             advance(voice.phase[0], frequency);
-            signal = phase_sine(voice.phase[0]) * envelope *
-                     (0.7F + body * 0.3F);
+            signal = phase_sine(voice.phase[0]) * (0.7F + body * 0.3F);
             signal += random * transient * std::exp(-seconds * 220.0F) * 0.4F;
             signal = std::tanh(signal * (1.0F + texture * 5.0F));
             break;
@@ -1110,7 +1110,7 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
                                   std::exp(-seconds * (12.0F - body * 7.0F));
             const auto noisy = filter(voice, random, 900.0F + tone * 7000.0F,
                                       texture * 0.8F);
-            signal = resonant * body + noisy * (1.0F - body) * envelope;
+            signal = resonant * body + noisy * (1.0F - body);
             signal += random * transient * std::exp(-seconds * 180.0F) * 0.3F;
             break;
         }
@@ -1123,7 +1123,7 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
                 (phase_sine(voice.phase[1]) > 0 ? 1.0F : -1.0F) *
                 (phase_sine(voice.phase[2]) > 0 ? 1.0F : -1.0F);
             signal = filter(voice, metallic * body + random * (1.0F - body),
-                            3500.0F + tone * 7000.0F, .2F, true) * envelope;
+                            3500.0F + tone * 7000.0F, .2F, true);
             break;
         }
         case clap: {
@@ -1143,7 +1143,7 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             const auto frequency = 130.0F * tune *
                 (1.0F + transient * 1.8F * std::exp(-seconds * 25.0F));
             advance(voice.phase[0], frequency);
-            signal = phase_sine(voice.phase[0]) * envelope;
+            signal = phase_sine(voice.phase[0]);
             signal += random * (1.0F - body) * std::exp(-seconds * 90.0F) * .25F;
             break;
         }
@@ -1154,13 +1154,13 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
                                     (1.0F + body * 8.0F);
             advance(voice.phase[0], base);
             signal = std::sin(6.2831853071795864769F *
-                static_cast<float>(voice.phase[0]) + modulation) * envelope;
+                static_cast<float>(voice.phase[0]) + modulation);
             signal = std::tanh(signal * (1.0F + transient * 4.0F));
             break;
         }
         case noise:
             signal = filter(voice, random, 100.0F + tone * 12000.0F,
-                            body * .9F, texture > .5F) * envelope;
+                            body * .9F, texture > .5F);
             signal = std::tanh(signal * (1.0F + transient * 6.0F));
             break;
         case impulse: {
@@ -1179,6 +1179,7 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             break;
         }
         }
+        signal *= natural_envelope * ownership_gain;
         const auto gain = std::clamp(voice.parameters[9], 0.0F, 1.0F) *
                           std::clamp(voice.parameters[12], 0.0F, 1.0F) * 0.35F;
         const auto pan = std::clamp(voice.parameters[8], -1.0F, 1.0F);
