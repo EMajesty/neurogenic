@@ -109,7 +109,8 @@ bool DeviceRegistry::register_device(DeviceDescriptor descriptor,
         descriptor.ports.minimum_audio_inputs > descriptor.ports.maximum_audio_inputs ||
         descriptor.ports.minimum_audio_outputs > descriptor.ports.maximum_audio_outputs ||
         descriptor.parameters.size() > maximum_parameters_per_device ||
-        descriptor.asset_requirements.size() > maximum_asset_requirements) {
+        descriptor.asset_requirements.size() > maximum_asset_requirements ||
+        descriptor.performance_slots.size() > maximum_performance_slots) {
         error = "invalid device descriptor";
         return false;
     }
@@ -148,6 +149,24 @@ bool DeviceRegistry::register_device(DeviceDescriptor descriptor,
             !parameter_ids.insert(parameter.id.value).second ||
             !validate_device_parameter_descriptor(parameter, error)) {
             error = "invalid or duplicate device parameter identity";
+            return false;
+        }
+    std::set<std::string> performance_slot_ids;
+    std::set<std::uint16_t> performance_slot_indices;
+    for (const auto &slot : descriptor.performance_slots)
+        if (!valid_identity(slot.id) || slot.label.empty() ||
+            !valid_identity(slot.parameter_context) ||
+            slot.parameter_prefix.empty() || slot.parameter_prefix.size() > 127 ||
+            slot.index >= maximum_performance_slots ||
+            std::none_of(descriptor.parameters.begin(),
+                         descriptor.parameters.end(), [&](const auto &parameter) {
+                             return parameter.page_id == slot.parameter_context &&
+                                    parameter.id.value.starts_with(
+                                        slot.parameter_prefix);
+                         }) ||
+            !performance_slot_ids.insert(slot.id).second ||
+            !performance_slot_indices.insert(slot.index).second) {
+            error = "invalid or duplicate device performance slot";
             return false;
         }
     if (aliases_.size() + aliases.size() > maximum_aliases) {
@@ -655,7 +674,14 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
         if (slot + 1 < 10) prefix += '0';
         prefix += std::to_string(slot + 1);
         prefix += '-';
-        const auto group = std::string("slot-") + std::to_string(slot + 1);
+        const auto slot_identity = std::string("slot-") +
+            std::to_string(slot + 1);
+        const auto overview_context = slot_identity + "-overview";
+        drums.performance_slots.push_back({slot_identity,
+            "Drum " + std::to_string(slot + 1), overview_context, prefix,
+            static_cast<std::uint16_t>(slot)});
+        constexpr std::array<std::uint16_t, 14> contextual_order{
+            8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13};
         for (std::size_t parameter_index = 0; parameter_index < slot_ids.size();
              ++parameter_index) {
             float minimum{}, maximum{1}, initial{};
@@ -706,11 +732,15 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
             parameter.step = kind == DeviceParameterKind::continuous
                 ? (maximum - minimum) / 200.0F : 1.0F;
             parameter.enumeration_labels = std::move(labels);
-            parameter.group = group;
-            parameter.group_id = group;
-            parameter.page_id = group;
-            parameter.preferred_page = static_cast<std::uint16_t>(slot);
-            parameter.preferred_order = static_cast<std::uint16_t>(parameter_index);
+            const auto overview = parameter_index >= 2 && parameter_index <= 9;
+            parameter.group = "Drum " + std::to_string(slot + 1) +
+                (overview ? " Overview" : " Setup");
+            parameter.group_id = overview ? overview_context
+                                          : slot_identity + "-setup";
+            parameter.page_id = parameter.group_id;
+            parameter.preferred_page = static_cast<std::uint16_t>(slot * 2 +
+                                                                  !overview);
+            parameter.preferred_order = contextual_order[parameter_index];
             drums.parameters.push_back(std::move(parameter));
         }
     }

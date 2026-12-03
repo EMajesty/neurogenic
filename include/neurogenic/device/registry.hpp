@@ -49,8 +49,12 @@ struct DeviceParameterDescriptor {
     std::uint16_t preferred_page{}, preferred_order{};
 };
 struct DeviceParameterPage {
-    std::string id, label;
+    std::string id, label, context_id;
     std::vector<DeviceParameterId> parameters;
+};
+struct DevicePerformanceSlotDescriptor {
+    std::string id, label, parameter_context, parameter_prefix;
+    std::uint16_t index{};
 };
 struct DeviceAssetId {
     std::uint64_t value{};
@@ -127,6 +131,9 @@ struct DeviceDescriptor {
     DevicePortCapabilities ports;
     std::vector<DeviceParameterDescriptor> parameters;
     std::vector<std::string> asset_requirements;
+    // Optional semantic performance slots. They describe device-owned trigger
+    // positions and editing contexts without encoding a physical controller.
+    std::vector<DevicePerformanceSlotDescriptor> performance_slots;
     std::uint32_t declared_latency_frames{};
     bool variable_latency{}, finite_tail{}, state_supported{};
     DeviceFactory source_factory{};
@@ -157,6 +164,7 @@ class DeviceRegistry {
     static constexpr std::size_t maximum_aliases = 256;
     static constexpr std::size_t maximum_parameters_per_device = 512;
     static constexpr std::size_t maximum_asset_requirements = 32;
+    static constexpr std::size_t maximum_performance_slots = 32;
 
     bool register_device(DeviceDescriptor, std::vector<DeviceTypeId> aliases,
                          std::string &error);

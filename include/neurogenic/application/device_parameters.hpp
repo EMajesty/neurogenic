@@ -19,12 +19,18 @@ struct GenericDeviceInstanceSnapshot {
 };
 
 struct GenericDeviceInteractionSnapshot {
+    struct ActivePerformanceSlot {
+        DeviceInstanceId instance;
+        std::uint16_t slot{};
+    };
     std::uint64_t revision{}, inventory_revision{};
     std::vector<DeviceDescriptor> devices;
     std::vector<GenericDeviceInstanceSnapshot> instances;
     DeviceInstanceId selected_instance;
     std::size_t selected_page{};
+    std::string selected_context;
     std::vector<DeviceParameterPage> pages;
+    std::vector<ActivePerformanceSlot> active_performance_slots;
     std::string status{"empty"}, error;
 };
 
@@ -37,6 +43,7 @@ class DeviceParameterService {
                              std::string &error);
     bool select_instance(DeviceInstanceId, std::string &error);
     bool select_page(std::size_t, std::string &error);
+    bool select_context(std::string_view, std::string &error);
     bool set(DeviceInstanceId, const DeviceParameterId &, float,
              std::uint32_t frame_offset, std::string &error);
     bool set_normalized(DeviceInstanceId, const DeviceParameterId &, float,

@@ -30,6 +30,17 @@ instrument exercises ten parameters across linear, log, bipolar, integer,
 Boolean, enumeration and non-automatable cases without a custom processor
 dispatch branch or parameter page.
 
+## Semantic performance slots
+
+Multi-slot devices may describe bounded semantic performance slots with a
+stable slot identity, parameter-context identity and parameter prefix. The host
+uses these declarations for selected-slot pages, semantic triggering and
+controller feedback without encoding a physical layout in the processor.
+Selection changes presentation only: automation, locks, macros and modulation
+continue to address full stable parameter identities. Semantic slot triggers
+are distinct from externally mapped MIDI notes, so a drum pad continues to
+address its intended slot after MIDI remapping.
+
 ## Migration boundary
 
 The production sampler retains legacy persistence until Task 101F. Task 101D

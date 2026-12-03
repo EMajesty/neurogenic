@@ -316,6 +316,38 @@ ActionRegistry::ActionRegistry() {
                {{"instance_id", ValueType::integer}}));
     add(action("device.parameter-page-select.v1", "Select device parameter page",
                "Devices", {{"page", ValueType::integer}}));
+    add(action("device.performance-slot-select.v1",
+               "Select device performance slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer}}));
+    add(action("device.performance-slot-on.v1",
+               "Trigger device performance slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer},
+                {"velocity", ValueType::real}}));
+    add(action("device.performance-slot-off.v1",
+               "Release device performance slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer}}));
+    add(action("device.performance-slot-parameter-set.v1",
+               "Set selected device slot parameter", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer},
+                {"parameter", ValueType::text},
+                {"value", ValueType::real}}));
+    add(action("device.performance-slot-initialize.v1",
+               "Initialize device performance slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer}}));
+    add(action("device.performance-slot-copy.v1",
+               "Copy device performance slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer}}));
+    add(action("device.performance-slot-paste.v1",
+               "Paste device performance slot", "Devices",
+               {{"instance_id", ValueType::integer},
+                {"slot", ValueType::integer},
+                {"include_mapping", ValueType::boolean, false}}));
     add(action("device.parameter-set.v1", "Set device parameter", "Devices",
                {{"instance_id", ValueType::integer},
                 {"parameter_id", ValueType::text},
@@ -3236,6 +3268,157 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 static_cast<std::size_t>(*argument<std::int64_t>(command,
                                                                   "page")),
                 error);
+        else if (command.action_id.starts_with("device.performance-slot-")) {
+            const auto instance = DeviceInstanceId{static_cast<std::uint64_t>(
+                *argument<std::int64_t>(command, "instance_id"))};
+            const auto raw_slot = *argument<std::int64_t>(command, "slot");
+            const auto configured = std::find_if(
+                device_parameters_.configuration().instances.begin(),
+                device_parameters_.configuration().instances.end(),
+                [&](const auto &candidate) {
+                    return candidate.state.instance == instance &&
+                        candidate.category == DeviceCategory::instrument;
+                });
+            const auto *descriptor = configured ==
+                device_parameters_.configuration().instances.end()
+                ? nullptr : device_registry_.resolve(configured->state.type.value);
+            const auto performance_slot = descriptor == nullptr || raw_slot < 0 ||
+                    raw_slot >= static_cast<std::int64_t>(
+                        DeviceRegistry::maximum_performance_slots)
+                ? std::vector<DevicePerformanceSlotDescriptor>::const_iterator{}
+                : std::find_if(descriptor->performance_slots.begin(),
+                      descriptor->performance_slots.end(), [&](const auto &slot) {
+                          return slot.index == static_cast<std::uint16_t>(raw_slot);
+                      });
+            if (!descriptor || performance_slot == descriptor->performance_slots.end())
+                error = "device performance slot is unavailable";
+            else if (command.action_id == "device.performance-slot-select.v1") {
+                accepted = device_parameters_.select_instance(instance, error) &&
+                    device_parameters_.select_context(
+                        performance_slot->parameter_context, error);
+            } else if (command.action_id ==
+                       "device.performance-slot-parameter-set.v1") {
+                const auto suffix = *argument<std::string>(command, "parameter");
+                const auto parameter_id = performance_slot->parameter_prefix + suffix;
+                if (suffix.empty() || suffix.find_first_not_of(
+                        "abcdefghijklmnopqrstuvwxyz0123456789-_") !=
+                        std::string::npos)
+                    error = "device slot parameter suffix is invalid";
+                else
+                    accepted = device_parameters_.set(instance,
+                        DeviceParameterId{parameter_id},
+                        static_cast<float>(*argument<double>(command, "value")),
+                        0, error);
+            } else if (command.action_id ==
+                       "device.performance-slot-copy.v1") {
+                DeviceSlotClipboard clipboard;
+                clipboard.type = configured->state.type;
+                for (const auto &parameter : configured->state.parameter_values)
+                    if (parameter.id.value.starts_with(
+                            performance_slot->parameter_prefix))
+                        clipboard.values.emplace_back(
+                            parameter.id.value.substr(
+                                performance_slot->parameter_prefix.size()),
+                            parameter.value);
+                if (clipboard.values.empty())
+                    error = "device performance slot has no authored parameters";
+                else {
+                    device_slot_clipboard_ = std::move(clipboard);
+                    accepted = true;
+                }
+            } else if (command.action_id ==
+                           "device.performance-slot-initialize.v1" ||
+                       command.action_id ==
+                           "device.performance-slot-paste.v1") {
+                const auto paste = command.action_id ==
+                    "device.performance-slot-paste.v1";
+                const auto mapping = argument<bool>(command, "include_mapping");
+                const auto include_mapping = mapping ? *mapping : false;
+                if (pending_device_graph_)
+                    error = "a device graph edit is awaiting activation";
+                else if (paste && (!device_slot_clipboard_ ||
+                         device_slot_clipboard_->type != configured->state.type))
+                    error = "device slot clipboard is empty or incompatible";
+                else {
+                    auto candidate = device_parameters_.configuration();
+                    const auto destination = std::find_if(
+                        candidate.instances.begin(), candidate.instances.end(),
+                        [&](const auto &entry) {
+                            return entry.state.instance == instance;
+                        });
+                    const auto apply = [&](std::string_view suffix, float value) {
+                        if (suffix == "note" && !include_mapping) return;
+                        const auto identity = performance_slot->parameter_prefix +
+                                              std::string(suffix);
+                        const auto authored = std::find_if(
+                            destination->state.parameter_values.begin(),
+                            destination->state.parameter_values.end(),
+                            [&](const auto &parameter) {
+                                return parameter.id.value == identity;
+                            });
+                        if (authored != destination->state.parameter_values.end())
+                            authored->value = value;
+                    };
+                    if (paste) {
+                        for (const auto &[suffix, value] :
+                             device_slot_clipboard_->values)
+                            apply(suffix, value);
+                    } else {
+                        for (const auto &parameter : descriptor->parameters)
+                            if (parameter.id.value.starts_with(
+                                    performance_slot->parameter_prefix))
+                                apply(parameter.id.value.substr(
+                                    performance_slot->parameter_prefix.size()),
+                                    parameter.default_value);
+                    }
+                    accepted = publish_device_graph_locked(std::move(candidate),
+                                                           error);
+                }
+            } else {
+                const auto key = LiveNoteKey{command.source_id, instance.value,
+                    static_cast<std::uint8_t>(raw_slot), 1};
+                if (command.action_id == "device.performance-slot-on.v1") {
+                    const auto velocity = *argument<double>(command, "velocity");
+                    if (!std::isfinite(velocity) || velocity < 0 || velocity > 1)
+                        error = "device slot velocity is outside its range";
+                    else if (live_notes_.contains(key))
+                        error = "device performance slot is already held";
+                    else if (live_notes_.size() >= 128)
+                        error = "live-note ownership capacity exceeded";
+                    else {
+                        const NoteIdentity owner{configured->track,
+                            next_generic_note_owner_++, project_generation_};
+                        DeviceEvent event;
+                        event.type = DeviceEventType::performance_slot_on;
+                        event.runtime_parameter = static_cast<std::uint32_t>(raw_slot);
+                        event.target = instance;
+                        event.note = owner;
+                        event.value = static_cast<float>(velocity);
+                        if (!engine_.queue_device_event(event))
+                            error = "device slot event queue is full";
+                        else {
+                            live_notes_[key] = {owner, configured->track, true};
+                            accepted = true;
+                        }
+                    }
+                } else if (const auto held = live_notes_.find(key);
+                           held == live_notes_.end())
+                    error = "device performance slot ownership is unavailable";
+                else {
+                    DeviceEvent event;
+                    event.type = DeviceEventType::performance_slot_off;
+                    event.runtime_parameter = static_cast<std::uint32_t>(raw_slot);
+                    event.target = instance;
+                    event.note = held->second.identity;
+                    if (!engine_.queue_device_event(event))
+                        error = "device slot release queue is full";
+                    else {
+                        live_notes_.erase(held);
+                        accepted = true;
+                    }
+                }
+            }
+        }
         else if (command.action_id == "device.parameter-set.v1") {
             if (pending_device_graph_)
                 error = "a device graph edit is awaiting activation";
@@ -3355,7 +3538,9 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
             const auto persistent =
                 command.action_id == "device.parameter-set.v1" ||
                 command.action_id == "device.parameter-adjust.v1" ||
-                command.action_id == "device.parameter-reset.v1";
+                command.action_id == "device.parameter-reset.v1" ||
+                command.action_id ==
+                    "device.performance-slot-parameter-set.v1";
             if (persistent) {
                 project_.devices = device_parameters_.configuration();
                 state_.project_dirty = true;
@@ -6260,6 +6445,7 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                 engine_.cancel_note_repeats();
                 live_erase_.reset();
                 musical_clipboard_.reset();
+                device_slot_clipboard_.reset();
                 state_.clipboard = {};
                 clear_performance_checkpoint("invalidated");
                 ++project_generation_;
@@ -14150,6 +14336,12 @@ void ApplicationService::synchronize_locked() const {
     state_.modulation_graph = std::move(graph);
     state_.performance_macros = performance_macros_.snapshot();
     state_.generic_devices = device_parameters_.snapshot();
+    for (const auto &[key, ownership] : live_notes_) {
+        (void)ownership;
+        if (key.kind == 1)
+            state_.generic_devices.active_performance_slots.push_back(
+                {DeviceInstanceId{key.instance}, key.note});
+    }
     const auto runtime_morphs = engine_.macro_morphs();
     for (const auto &macro : state_.performance_macros.macros) {
         auto effective = macro.value;

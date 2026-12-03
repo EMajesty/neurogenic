@@ -74,6 +74,11 @@ is removed from the compatibility rack and is not processed through both paths.
 Task 101C completes common parameter descriptors and the
 generic UI/controller interface. The legacy enum/four-value decoder remains for
 ambiguous shared chains, routing Scenes and old presets.
+
+Descriptors may additionally expose up to 32 semantic performance slots. Each
+slot carries stable slot, parameter-context and parameter-prefix metadata. This
+is presentation and input-routing metadata, not a physical controller layout or
+a new scheduling authority.
 `fx.granular.v1` is the production stereo live-history granular effect. Its
 source factory exposes 54 common descriptors, two shared-budget clouds, zero
 fixed latency and a nonzero tail. It uses no legacy effect enum or dispatch.
@@ -86,3 +91,5 @@ plus an independent continuous voice, and no assets or legacy dispatch branch.
 Its source factory exposes 224 identity-owned descriptors across 16 stable
 slots, a fixed 32-voice pool and eight synthesis engines. It has no asset
 requirements, legacy instrument enum or device-specific scheduling branch.
+Its sixteen semantic performance slots provide identity-stable Overview/Setup
+contexts while preserving all 224 original parameter IDs.

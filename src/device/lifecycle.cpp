@@ -375,6 +375,9 @@ class NativeSubtractiveSynthDevice final : public DeviceProcessor {
             case DeviceEventType::note_on:
                 synth_->note_on(event.pitch, event.value, event.note);
                 break;
+            case DeviceEventType::performance_slot_off:
+            case DeviceEventType::performance_slot_on:
+                break;
             case DeviceEventType::parameter:
             case DeviceEventType::modulation:
                 (void)synth_->set_parameter(event.runtime_parameter + 1,
@@ -1048,7 +1051,12 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             }
     }
     void handle_event(const DeviceEvent &event) noexcept {
-        if (event.type == DeviceEventType::note_on) {
+        if (event.type == DeviceEventType::performance_slot_on) {
+            if (event.runtime_parameter < slot_count)
+                trigger(event, event.runtime_parameter);
+        } else if (event.type == DeviceEventType::performance_slot_off) {
+            release(event);
+        } else if (event.type == DeviceEventType::note_on) {
             for (std::size_t slot = 0; slot < slot_count; ++slot)
                 if (static_cast<std::uint8_t>(std::clamp(
                         slot_value(slot, 1), 0.0F, 127.0F)) == event.pitch) {
@@ -1097,7 +1105,10 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             const auto frequency = 45.0F * tune *
                 (1.0F + transient * 5.0F * std::exp(-seconds * 45.0F));
             advance(voice.phase[0], frequency);
-            signal = phase_sine(voice.phase[0]) * (0.7F + body * 0.3F);
+            const auto sine = phase_sine(voice.phase[0]);
+            const auto triangle = 0.6366197723675814F * std::asin(sine);
+            signal = std::lerp(sine, triangle, tone) *
+                     (0.7F + body * 0.3F);
             signal += random * transient * std::exp(-seconds * 220.0F) * 0.4F;
             signal = std::tanh(signal * (1.0F + texture * 5.0F));
             break;
@@ -1124,10 +1135,12 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
                 (phase_sine(voice.phase[2]) > 0 ? 1.0F : -1.0F);
             signal = filter(voice, metallic * body + random * (1.0F - body),
                             3500.0F + tone * 7000.0F, .2F, true);
+            signal *= 1.0F + transient * std::exp(-seconds * 180.0F);
             break;
         }
         case clap: {
-            const auto spacing = 0.008F + texture * 0.024F;
+            const auto spacing = (0.008F + texture * 0.024F) /
+                                 std::clamp(tune, 0.25F, 4.0F);
             const auto bursts = 2U + static_cast<unsigned>(transient * 4.0F);
             float burst{};
             for (unsigned index = 0; index < bursts; ++index) {
@@ -1135,7 +1148,8 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
                 if (local >= 0.0F) burst += std::exp(-local * 180.0F);
             }
             const auto tail = std::exp(-seconds * (10.0F - body * 7.0F));
-            signal = filter(voice, random, 700.0F + tone * 6500.0F, .35F) *
+            signal = filter(voice, random,
+                            (700.0F + tone * 6500.0F) * tune, .35F) *
                      (burst * 0.45F + tail * 0.35F);
             break;
         }
@@ -1143,8 +1157,13 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             const auto frequency = 130.0F * tune *
                 (1.0F + transient * 1.8F * std::exp(-seconds * 25.0F));
             advance(voice.phase[0], frequency);
-            signal = phase_sine(voice.phase[0]);
+            const auto fundamental = phase_sine(voice.phase[0]);
+            const auto harmonic = std::sin(
+                static_cast<float>(voice.phase[0]) * 12.566370614359172F);
+            signal = std::lerp(fundamental,
+                               fundamental * .7F + harmonic * .3F, tone);
             signal += random * (1.0F - body) * std::exp(-seconds * 90.0F) * .25F;
+            signal = std::tanh(signal * (1.0F + texture * 3.0F));
             break;
         }
         case metal: {
@@ -1153,13 +1172,16 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
             const auto modulation = phase_sine(voice.phase[1]) *
                                     (1.0F + body * 8.0F);
             advance(voice.phase[0], base);
-            signal = std::sin(6.2831853071795864769F *
+            const auto carrier = std::sin(6.2831853071795864769F *
                 static_cast<float>(voice.phase[0]) + modulation);
+            signal = std::lerp(carrier,
+                               carrier * phase_sine(voice.phase[1]), tone);
             signal = std::tanh(signal * (1.0F + transient * 4.0F));
             break;
         }
         case noise:
-            signal = filter(voice, random, 100.0F + tone * 12000.0F,
+            signal = filter(voice, random,
+                            (100.0F + tone * 12000.0F) * tune,
                             body * .9F, texture > .5F);
             signal = std::tanh(signal * (1.0F + transient * 6.0F));
             break;
@@ -1169,11 +1191,12 @@ class NativeDrumSynthDevice final : public DeviceProcessor {
                 voice.active = false;
                 return;
             }
-            const auto shape = 1.0F - seconds / duration;
+            const auto shape = std::pow(1.0F - seconds / duration,
+                                        0.25F + transient * 3.0F);
             signal = texture < .5F ? shape
                                     : shape * (random >= 0 ? 1.0F : -1.0F);
             if (tone > 0.05F) {
-                advance(voice.phase[0], 200.0F + tone * 8000.0F);
+                advance(voice.phase[0], (200.0F + tone * 8000.0F) * tune);
                 signal *= phase_sine(voice.phase[0]);
             }
             break;

@@ -138,6 +138,11 @@ int main() {
     auto invalid = synthetic("invalid identity");
     require(!registry.register_device(std::move(invalid), {}, error),
             "invalid descriptor was accepted");
+    auto invalid_slot = synthetic("example.invalid-slot");
+    invalid_slot.performance_slots.push_back(
+        {"slot-1", "Slot 1", "missing-context", "slot-01-", 0});
+    require(!registry.register_device(std::move(invalid_slot), {}, error),
+            "performance slot without a parameter context was accepted");
 
     DeviceInstanceId instance{7};
     DeviceRoutingId route{7};

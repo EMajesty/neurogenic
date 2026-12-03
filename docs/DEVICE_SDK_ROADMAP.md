@@ -7,8 +7,10 @@ interpolation, windows, bounded grains and voices, immutable sources and offline
 fixtures. Task 104A now has a bounded dual-cloud production milestone; its
 custom activity visualization and physical listening gates remain open. Task 104B
 now supplies the production live-history granular insert; Task 104C extends its
-absolute-addressed ring contract into the rolling buffer. Task 104D drone and Task 104E
-drum synthesis remain independent.
+absolute-addressed ring contract into the rolling buffer. Task 104D drone and
+Task 104E drum synthesis remain independent. Task 104E2 adds an optional
+source-level semantic performance-slot descriptor contract; it remains
+provisional and does not freeze a binary ABI or physical controller layout.
 
 Task 104A2 establishes strict shared admission and generation-aware ownership.
 Task 104A3 uses the TEST-001–004 harness foundation for full ADSR, deterministic

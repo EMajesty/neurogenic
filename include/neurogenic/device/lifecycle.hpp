@@ -17,6 +17,8 @@ class PreparedDeviceAssets;
 enum class DeviceEventType : std::uint8_t {
     note_off,
     note_on,
+    performance_slot_off,
+    performance_slot_on,
     parameter,
     modulation,
     transport

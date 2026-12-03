@@ -22,6 +22,19 @@ occurs while processing.
 - Impulse emits a bounded 0.2–8.2 ms tonal or noise-polarity excitation and
   retires immediately afterward.
 
+## Contextual control meanings
+
+Tune transposes tonal components for every engine; for clap it changes burst
+spacing and filter frequency, and for noise it tunes the filter. Decay is the
+common complete-tail envelope. Body selects fundamental/noise balance,
+resonance, tail weight or impulse duration according to the engine. Tone
+controls kick waveform shape, snare/hat/clap/noise filtering, tom harmonics,
+metal ring contribution and impulse frequency. Transient controls pitch sweep,
+snap, initial hat energy, clap burst count, nonlinear metal/noise excitation or
+impulse contour. Texture controls drive, resonance, metallic ratios, burst
+spacing, filter mode or deterministic noise polarity. Pan and Level always act
+after the complete engine signal.
+
 All pitch increments clamp below Nyquist. This is a conservative anti-overrun
 measure, not oversampling or alias-free synthesis. Filter coefficients depend
 on the prepared sample rate.
@@ -41,6 +54,10 @@ the same group but another slot over 5 ms. Gate note-off applies one idempotent
 engine output after its engine-specific natural tail, including clicks, noise
 bursts and impulses. PANIC and reset retire every voice immediately. Muting a
 slot prevents new hits and does not cut an existing tail.
+
+Automation, modulation and parameter-lock events update effective slot state
+at their sample offset. Note-on snapshots that state; later changes affect
+subsequent hits rather than rewriting an existing tail.
 
 Per-slot output uses equal-power pan. A slot has level and velocity-depth
 controls; the initial production device emits one stereo kit output. Individual

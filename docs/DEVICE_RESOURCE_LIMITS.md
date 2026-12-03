@@ -7,6 +7,7 @@ SDK 0.1 admission is bounded:
 - four prepared graph slots;
 - 256 events per callback block;
 - 512 parameters, 32 assets and 64 KiB opaque state per instance;
+- 32 semantic performance slots per descriptor;
 - 128 device types and 256 aliases;
 - 32 retained immutable assets per prepared asset table.
 

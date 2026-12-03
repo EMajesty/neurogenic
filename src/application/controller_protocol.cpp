@@ -704,11 +704,44 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
         lower[6] = {"PATTERN-", "pattern.previous.v1"};
         lower[7] = {"PATTERN+", "pattern.next.v1"};
     } else if (page == "sound") {
-        lower = {{{"INSTRUMENT", ""}, {"VOICE", ""},
-                  {"MOD", "navigation.confirm.v1"}, {"PRESET", "preset.query.v1"},
-                  {"RESET", "parameter.reset.v1"}, {"SAVE", "preset.capture.v1"},
-                  {"BANK-", "navigation.page-previous.v1"},
-                  {"BANK+", "navigation.page-next.v1"}}};
+        const auto selected_device = std::find_if(
+            state.generic_devices.instances.begin(),
+            state.generic_devices.instances.end(), [&](const auto &instance) {
+                return instance.instance == state.generic_devices.selected_instance;
+            });
+        const auto selected_descriptor = selected_device ==
+                state.generic_devices.instances.end()
+            ? state.generic_devices.devices.end()
+            : std::find_if(state.generic_devices.devices.begin(),
+                  state.generic_devices.devices.end(), [&](const auto &device) {
+                      return device.type == selected_device->type;
+                  });
+        const auto selected_slot = selected_descriptor ==
+                state.generic_devices.devices.end()
+            ? std::vector<DevicePerformanceSlotDescriptor>::const_iterator{}
+            : std::find_if(selected_descriptor->performance_slots.begin(),
+                  selected_descriptor->performance_slots.end(), [&](const auto &slot) {
+                      return slot.parameter_context ==
+                             state.generic_devices.selected_context;
+                  });
+        if (selected_descriptor != state.generic_devices.devices.end() &&
+            selected_slot != selected_descriptor->performance_slots.end())
+            lower = {{{"INITIALIZE", "device.performance-slot-initialize.v1"},
+                      {"COPY", "device.performance-slot-copy.v1"},
+                      {"PASTE", "device.performance-slot-paste.v1"},
+                      {"SETUP", "navigation.page-next.v1"},
+                      {"MOD", "navigation.confirm.v1"},
+                      {"PRESET", "preset.query.v1"},
+                      {"BANK-", "navigation.page-previous.v1"},
+                      {"BANK+", "navigation.page-next.v1"}}};
+        else
+            lower = {{{"INSTRUMENT", ""}, {"VOICE", ""},
+                      {"MOD", "navigation.confirm.v1"},
+                      {"PRESET", "preset.query.v1"},
+                      {"RESET", "parameter.reset.v1"},
+                      {"SAVE", "preset.capture.v1"},
+                      {"BANK-", "navigation.page-previous.v1"},
+                      {"BANK+", "navigation.page-next.v1"}}};
     } else if (page == "presets") {
         lower = {{{"BROWSE", "preset.query.v1"}, {"CAPTURE", "preset.capture.v1"},
                   {"ACTIVATE", "preset.apply.v1"}, {"INSPECT", "preset.query.v1"},
@@ -848,6 +881,37 @@ resolve_controller_context(const ApplicationState &state, std::string_view conte
         result[9].active = state.selected_sample_slot != invalid_sample_slot;
         // Processing starts only after the shared processing proposal exists.
         result[10].active = !state.sample_processing_jobs.empty();
+    } else if (page == "sound") {
+        const auto selected_device = std::find_if(
+            state.generic_devices.instances.begin(),
+            state.generic_devices.instances.end(), [&](const auto &instance) {
+                return instance.instance == state.generic_devices.selected_instance;
+            });
+        const auto selected_descriptor = selected_device ==
+                state.generic_devices.instances.end()
+            ? state.generic_devices.devices.end()
+            : std::find_if(state.generic_devices.devices.begin(),
+                  state.generic_devices.devices.end(), [&](const auto &device) {
+                      return device.type == selected_device->type;
+                  });
+        if (selected_descriptor != state.generic_devices.devices.end()) {
+            const auto selected_slot = std::find_if(
+                selected_descriptor->performance_slots.begin(),
+                selected_descriptor->performance_slots.end(),
+                [&](const auto &slot) {
+                    return slot.parameter_context ==
+                           state.generic_devices.selected_context;
+                });
+            if (selected_slot != selected_descriptor->performance_slots.end()) {
+                const auto instance = static_cast<std::int64_t>(
+                    selected_device->instance.value);
+                const auto slot = static_cast<std::int64_t>(selected_slot->index);
+                for (std::size_t index = 8; index <= 10; ++index)
+                    result[index].arguments = {{"instance_id", instance},
+                                               {"slot", slot}};
+                result[10].arguments.emplace("include_mapping", false);
+            }
+        }
     } else if (page == "mixer") {
         result[8].arguments = {{"index", static_cast<std::int64_t>(
             state.selected_mixer_channel)}};
@@ -1095,6 +1159,64 @@ resolve_controller_pads(const ApplicationState &state, std::string_view context,
             pads[i].selected = selected;
         }
     } else if (page == "sound") {
+        const auto generic = std::find_if(state.generic_devices.instances.begin(),
+            state.generic_devices.instances.end(), [&](const auto &candidate) {
+                return candidate.track == state.selected_track &&
+                    candidate.category == DeviceCategory::instrument;
+            });
+        const auto descriptor = generic == state.generic_devices.instances.end()
+            ? state.generic_devices.devices.end()
+            : std::find_if(state.generic_devices.devices.begin(),
+                  state.generic_devices.devices.end(), [&](const auto &candidate) {
+                      return candidate.type == generic->type;
+                  });
+        if (descriptor != state.generic_devices.devices.end() &&
+            !descriptor->performance_slots.empty()) {
+            for (const auto &slot : descriptor->performance_slots) {
+                if (slot.index >= pads.size()) continue;
+                assign(slot.index, slot.label,
+                    shifted ? "device-slot-select" : "device-slot-trigger",
+                    shifted ? "device.performance-slot-select.v1"
+                            : "device.performance-slot-on.v1",
+                    shifted ? std::map<std::string, ApplicationValue>{
+                        {"instance_id", static_cast<std::int64_t>(
+                            generic->instance.value)},
+                        {"slot", static_cast<std::int64_t>(slot.index)}}
+                    : std::map<std::string, ApplicationValue>{
+                        {"instance_id", static_cast<std::int64_t>(
+                            generic->instance.value)},
+                        {"slot", static_cast<std::int64_t>(slot.index)},
+                        {"velocity", 1.0}},
+                    "device:" + std::to_string(generic->instance.value) +
+                        ":slot:" + std::to_string(slot.index),
+                    shifted ? "" : "device.performance-slot-off.v1",
+                    shifted ? std::map<std::string, ApplicationValue>{}
+                    : std::map<std::string, ApplicationValue>{
+                        {"instance_id", static_cast<std::int64_t>(
+                            generic->instance.value)},
+                        {"slot", static_cast<std::int64_t>(slot.index)}});
+                pads[slot.index].selected =
+                    state.generic_devices.selected_instance == generic->instance &&
+                    state.generic_devices.selected_context == slot.parameter_context;
+                pads[slot.index].active = std::any_of(
+                    state.generic_devices.active_performance_slots.begin(),
+                    state.generic_devices.active_performance_slots.end(),
+                    [&](const auto &active) {
+                        return active.instance == generic->instance &&
+                               active.slot == slot.index;
+                    });
+                auto prefix = std::string("slot-");
+                if (slot.index + 1 < 10) prefix += '0';
+                prefix += std::to_string(slot.index + 1);
+                const auto muted = std::find_if(generic->parameters.begin(),
+                    generic->parameters.end(), [&](const auto &parameter) {
+                        return parameter.id.value == prefix + "-mute";
+                    });
+                if (muted != generic->parameters.end() && muted->value >= .5F)
+                    pads[slot.index].queued = true;
+            }
+            return pads;
+        }
         const auto track = std::find_if(state.tracks.begin(), state.tracks.end(),
             [&](const auto &candidate) {
                 return candidate.id == state.selected_track &&

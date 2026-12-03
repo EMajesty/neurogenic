@@ -139,6 +139,7 @@ resolve_device_parameter_pages(const DeviceDescriptor &device) {
         for (std::size_t begin = 0; begin < values.size(); begin += 8) {
             DeviceParameterPage page;
             page.label = key.label;
+            page.context_id = key.identity;
             page.id = device.type.value + "." + std::to_string(key.preferred) +
                       "." + key.identity + "." +
                       std::to_string(begin / 8);

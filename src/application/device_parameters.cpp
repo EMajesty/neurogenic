@@ -246,6 +246,20 @@ bool DeviceParameterService::select_page(std::size_t page, std::string &error) {
     error.clear();
     return true;
 }
+bool DeviceParameterService::select_context(std::string_view context,
+                                            std::string &error) {
+    const auto state = snapshot();
+    const auto found = std::find_if(state.pages.begin(), state.pages.end(),
+        [&](const auto &page) { return page.context_id == context; });
+    if (found == state.pages.end()) {
+        error = "device parameter context is unavailable";
+        return false;
+    }
+    page_ = static_cast<std::size_t>(found - state.pages.begin());
+    changed("context-selected");
+    error.clear();
+    return true;
+}
 bool DeviceParameterService::set_bypass(DeviceInstanceId instance, bool bypass,
                                         std::string &error) {
     const auto found = std::find_if(
@@ -286,6 +300,8 @@ GenericDeviceInteractionSnapshot DeviceParameterService::snapshot() const {
                 result.pages = resolve_device_parameter_pages(*device);
         }
     }
+    if (result.selected_page < result.pages.size())
+        result.selected_context = result.pages[result.selected_page].context_id;
     return result;
 }
 } // namespace neurogenic

@@ -645,6 +645,7 @@ class ApplicationService {
         std::string source;
         std::uint64_t instance{};
         std::uint8_t note{};
+        std::uint8_t kind{}; // 0: pitched note/pad, 1: semantic device slot
         auto operator<=>(const LiveNoteKey &) const = default;
     };
     struct LiveNoteOwnership {
@@ -653,6 +654,11 @@ class ApplicationService {
         bool generic{};
     };
     mutable std::map<LiveNoteKey, LiveNoteOwnership> live_notes_;
+    struct DeviceSlotClipboard {
+        DeviceTypeId type;
+        std::vector<std::pair<std::string, float>> values;
+    };
+    mutable std::optional<DeviceSlotClipboard> device_slot_clipboard_;
     mutable std::map<InstrumentInstanceId, std::map<std::string, double>>
         synth_instance_parameters_;
     ActionRegistry actions_;

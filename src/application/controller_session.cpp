@@ -94,6 +94,7 @@ const ControlBinding *ControllerSession::binding(std::string_view control) const
 bool ControllerSession::submit(ApplicationCommand command, std::string &error) {
     command.source_id = state_.session_id;
     const bool release = command.action_id == "instrument.note-off.v1" ||
+        command.action_id == "device.performance-slot-off.v1" ||
         command.action_id == "pad.release.v1" ||
         command.action_id == "performance.note-repeat-cancel.v1" ||
         command.action_id == "sequencer.live-erase-end.v1" ||

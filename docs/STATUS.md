@@ -1,5 +1,16 @@
 # Implementation status
 
+## Task 104E2 drum kit interaction (2026-12-03)
+
+The drum device now exposes reusable semantic performance slots, sixteen
+selected-slot Overview/Setup contexts, direct pad triggering independent of
+external MIDI mapping, bounded selected/active/muted feedback, and production
+initialize/copy/paste/parameter actions. All engine output passes through the
+documented gate and choke fades, and formerly inert controls now have audible
+semantics. `audio.drum-kit-interaction` proves protocol SHIFT selection without
+sound, contextual encoder editing, audition, copy/paste, persistence and PCM.
+Full beat recording/overdub and exhaustive spectral acceptance remain open.
+
 ## Task 104E native drum synthesizer (2026-12-03)
 
 `synth.drums.v1` adds a 16-slot, eight-engine synthesized percussion kit using
@@ -8,8 +19,7 @@ destinations support ordinary automation, modulation and locks; 32 fixed voices
 provide deterministic overlapping tails, exact-owner gated release and choke
 groups. Focused PCM tests and `audio.drum-musical` cover engine output,
 partition invariance, velocity, pan, choke, application insertion, MIDI,
-save/reopen and PANIC. A dedicated selected-slot UI/controller workflow,
-multi-output routing, installed preset packages and exhaustive musical
+save/reopen and PANIC. Multi-output routing, installed preset packages and exhaustive musical
 acceptance remain open. See `DRUM_INSTRUMENT.md` and the Task 104E validation
 record.
 

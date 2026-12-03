@@ -102,5 +102,7 @@ invariance and sustained extreme-setting bounds.
 MIDI triggering, independently authored slot pan, finite/audible stereo PCM,
 multiple simultaneous engines, fresh-engine save/reopen and PANIC. Focused C++
 evidence covers all eight engines, exact partition invariance, velocity, hard
-pan and choke. Dedicated controller slot selection, sequencer/live recording
-and exhaustive spectral engine assertions are not yet covered.
+pan and choke. `audio.drum-kit-interaction` adds protocol-level SHIFT+pad slot
+selection without a note, contextual P1–P8 editing, semantic audition,
+identity-preserving copy/paste, persistence and actual PCM. Sequencer live
+recording/overdub and exhaustive spectral engine assertions are not yet covered.

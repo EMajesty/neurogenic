@@ -88,8 +88,16 @@ int main() {
     require(register_builtin_devices(registry, error), "builtin registration failed");
     const auto *descriptor = registry.resolve("synth.drums.v1");
     require(descriptor && descriptor->parameters.size() == 224 &&
-                descriptor->source_factory,
+                descriptor->source_factory &&
+                descriptor->performance_slots.size() == 16,
             "drum descriptor/factory missing");
+    const auto pages = resolve_device_parameter_pages(*descriptor);
+    require(pages.size() == 32 &&
+                pages.front().context_id == "slot-1-overview" &&
+                pages.front().parameters.size() == 8 &&
+                pages.front().parameters.front().value == "slot-01-tune" &&
+                pages.front().parameters.back().value == "slot-01-level",
+            "drum selected-slot overview is not stable or contextual");
     DevicePrepareSpecification specification;
     specification.audio_outputs = 2; specification.maximum_block_size = 256;
 
@@ -154,6 +162,56 @@ int main() {
     require(high_crossings > low_crossings * 17 / 10 &&
                 high_crossings < low_crossings * 23 / 10,
             "octave tuning did not approximately double tom frequency");
+
+    // Controls that were previously inert now have audible engine semantics.
+    auto parameter_difference = [&](std::size_t engine,
+                                    std::string_view parameter,
+                                    float low, float high) {
+        auto a = native_drum_synth_device_factory();
+        auto b = native_drum_synth_device_factory();
+        require(a->prepare(specification,
+                    state({{{id(1, "engine")}, static_cast<float>(engine)},
+                           {{id(1, parameter)}, low}}), error) &&
+                b->prepare(specification,
+                    state({{{id(1, "engine")}, static_cast<float>(engine)},
+                           {{id(1, parameter)}, high}}), error),
+                "parameter semantics fixture failed");
+        a->activate(); b->activate();
+        const std::array event{note(DeviceEventType::note_on, 36, 0,
+                                    {12, engine + 1, 1})};
+        const auto first = process(*a, 4096, event, 43);
+        const auto second = process(*b, 4096, event, 43);
+        double error_energy{};
+        for (std::size_t frame = 0; frame < first.left.size(); ++frame) {
+            const auto difference = first.left[frame] - second.left[frame];
+            error_energy += static_cast<double>(difference) * difference;
+        }
+        require(error_energy > 1.0e-6,
+                "advertised drum control had no audible consequence");
+    };
+    parameter_difference(0, "tone", 0, 1); // kick waveform shape
+    parameter_difference(3, "tune", -12, 12); // clap spacing and spectrum
+    parameter_difference(4, "tone", 0, 1); // tom harmonic content
+    parameter_difference(5, "tone", 0, 1); // metal ring contribution
+    parameter_difference(6, "tune", -12, 12); // noise filter tuning
+    parameter_difference(7, "transient", 0, 1); // impulse contour
+
+    // Semantic pad slots bypass authored external MIDI mapping while retaining
+    // ordinary source-aware NoteIdentity ownership.
+    auto semantic_slot = native_drum_synth_device_factory();
+    require(semantic_slot->prepare(specification,
+        state({{{id(1, "note")}, 99}, {{id(1, "gate")}, 1}}), error),
+        "semantic slot fixture failed");
+    semantic_slot->activate();
+    DeviceEvent slot_on;
+    slot_on.type = DeviceEventType::performance_slot_on;
+    slot_on.runtime_parameter = 0;
+    slot_on.note = {13, 1, 1};
+    slot_on.value = 1;
+    const std::array semantic_events{slot_on};
+    const auto semantic_pcm = process(*semantic_slot, 2048, semantic_events);
+    require(rms(semantic_pcm.left) > .00001F,
+            "semantic drum slot followed the external MIDI map");
 
     // Impulse duration is bounded by the authored body control.
     auto click = native_drum_synth_device_factory();
