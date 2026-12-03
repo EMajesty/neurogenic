@@ -632,6 +632,89 @@ bool register_builtin_devices(DeviceRegistry &registry, std::string &error) {
     add_drone("output", "Output", "x", 0, 1.5F, 0.5F,
               "stereo-output", 7);
     if (!registry.register_device(std::move(drone), {}, error)) return false;
+    DeviceDescriptor drums = instrument(
+        "synth.drums.v1", "Multi-engine Drum Synthesizer",
+        DeviceCapability::parameters);
+    drums.description =
+        "Sixteen-slot synthesized percussion kit with eight engine types";
+    drums.factory = DeviceFactoryBoundary::source_factory_reserved;
+    drums.source_factory = &native_drum_synth_device_factory;
+    drums.implementation_version = {1, 0, 0};
+    drums.state_format = {1};
+    constexpr std::array<float, 16> default_engines{
+        0, 1, 2, 2, 3, 4, 4, 4, 5, 6, 7, 5, 6, 4, 2, 3};
+    constexpr std::array<std::string_view, 14> slot_ids{
+        "engine", "note", "tune", "decay", "body", "tone", "transient",
+        "texture", "pan", "level", "mute", "choke", "velocity", "gate"};
+    constexpr std::array<std::string_view, 14> slot_names{
+        "Engine", "MIDI Note", "Tune", "Decay", "Body", "Tone",
+        "Transient", "Texture", "Pan", "Level", "Mute", "Choke Group",
+        "Velocity", "Gate"};
+    for (std::size_t slot = 0; slot < 16; ++slot) {
+        auto prefix = std::string("slot-");
+        if (slot + 1 < 10) prefix += '0';
+        prefix += std::to_string(slot + 1);
+        prefix += '-';
+        const auto group = std::string("slot-") + std::to_string(slot + 1);
+        for (std::size_t parameter_index = 0; parameter_index < slot_ids.size();
+             ++parameter_index) {
+            float minimum{}, maximum{1}, initial{};
+            std::string unit;
+            auto kind = DeviceParameterKind::continuous;
+            std::vector<std::string> labels;
+            switch (parameter_index) {
+            case 0:
+                maximum = 7; initial = default_engines[slot];
+                kind = DeviceParameterKind::enumeration;
+                labels = {"Kick", "Snare", "Hi-hat", "Clap", "Tom",
+                          "Metal/FM", "Noise", "Impulse"};
+                break;
+            case 1:
+                maximum = 127; initial = 36.0F + static_cast<float>(slot);
+                unit = "MIDI"; kind = DeviceParameterKind::integer; break;
+            case 2:
+                minimum = -36; maximum = 36; unit = "st"; break;
+            case 3:
+                minimum = .01F; maximum = 8; initial = slot == 3 ? .8F : .35F;
+                unit = "s"; break;
+            case 4: initial = .6F; break;
+            case 5: initial = .5F; break;
+            case 6: initial = .45F; break;
+            case 7: initial = .35F; break;
+            case 8:
+                minimum = -1; maximum = 1;
+                initial = (static_cast<float>(slot % 4) - 1.5F) * .12F;
+                unit = "pan"; break;
+            case 9: initial = .8F; unit = "x"; break;
+            case 10:
+                kind = DeviceParameterKind::boolean; break;
+            case 11:
+                maximum = 8; initial = (slot == 2 || slot == 3 || slot == 14)
+                    ? 1.0F : 0.0F;
+                kind = DeviceParameterKind::integer; break;
+            case 12: initial = 1.0F; break;
+            case 13:
+                kind = DeviceParameterKind::boolean; break;
+            }
+            auto parameter = make_parameter(
+                prefix + std::string(slot_ids[parameter_index]),
+                std::string(slot_names[parameter_index]), std::move(unit),
+                minimum, maximum, initial,
+                parameter_index == 3 ? DeviceParameterMapping::logarithmic
+                                     : DeviceParameterMapping::linear);
+            parameter.kind = kind;
+            parameter.step = kind == DeviceParameterKind::continuous
+                ? (maximum - minimum) / 200.0F : 1.0F;
+            parameter.enumeration_labels = std::move(labels);
+            parameter.group = group;
+            parameter.group_id = group;
+            parameter.page_id = group;
+            parameter.preferred_page = static_cast<std::uint16_t>(slot);
+            parameter.preferred_order = static_cast<std::uint16_t>(parameter_index);
+            drums.parameters.push_back(std::move(parameter));
+        }
+    }
+    if (!registry.register_device(std::move(drums), {}, error)) return false;
     for (const auto [type, name] : {
              std::pair{EffectProcessorType::gain, "Gain"},
              std::pair{EffectProcessorType::stereo_delay, "Stereo Delay"},

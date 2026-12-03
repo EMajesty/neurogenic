@@ -1,5 +1,18 @@
 # Implementation status
 
+## Task 104E native drum synthesizer (2026-12-03)
+
+`synth.drums.v1` adds a 16-slot, eight-engine synthesized percussion kit using
+the common lifecycle and generic parameter/state authorities. Its 224 stable
+destinations support ordinary automation, modulation and locks; 32 fixed voices
+provide deterministic overlapping tails, exact-owner gated release and choke
+groups. Focused PCM tests and `audio.drum-musical` cover engine output,
+partition invariance, velocity, pan, choke, application insertion, MIDI,
+save/reopen and PANIC. A dedicated selected-slot UI/controller workflow,
+multi-output routing, installed preset packages and exhaustive musical
+acceptance remain open. See `DRUM_INSTRUMENT.md` and the Task 104E validation
+record.
+
 TEST-001 adds a test-only deterministic application fixture, virtual time,
 actual engine PCM capture, bounded synchronization and the
 `neurogenic-scenario-runner`. Short production-path workflows run in CTest;

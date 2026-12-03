@@ -97,3 +97,10 @@ continuous activation, finite stereo PCM, overlapping MIDI notes, nonlinear
 parameter changes, fresh-application state restoration and PANIC silence. The
 focused drone test separately establishes pitch energy, release, partition
 invariance and sustained extreme-setting bounds.
+
+`audio.drum-musical` covers ordinary `synth.drums.v1` insertion, production
+MIDI triggering, independently authored slot pan, finite/audible stereo PCM,
+multiple simultaneous engines, fresh-engine save/reopen and PANIC. Focused C++
+evidence covers all eight engines, exact partition invariance, velocity, hard
+pan and choke. Dedicated controller slot selection, sequencer/live recording
+and exhaustive spectral engine assertions are not yet covered.

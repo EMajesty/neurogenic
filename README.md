@@ -26,7 +26,10 @@ and experimental prepared-asset reference device; see
 The production catalogue also contains the bounded dual-cloud milestone
 `synth.granular.v1`; see
 [`docs/GRANULAR_INSTRUMENT.md`](docs/GRANULAR_INSTRUMENT.md).
-The original continuous-generation `synth.drone.v1` combines interacting
+The native `synth.drums.v1` adds a 16-slot, eight-engine synthesized percussion
+kit with stable per-slot automation destinations; see
+[`docs/DRUM_INSTRUMENT.md`](docs/DRUM_INSTRUMENT.md). The original
+continuous-generation `synth.drone.v1` combines interacting
 oscillators, nonlinear shaping, stereo resonators and deterministic internal
 motion; see [`docs/DRONE_INSTRUMENT.md`](docs/DRONE_INSTRUMENT.md).
 

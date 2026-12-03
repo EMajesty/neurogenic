@@ -184,6 +184,9 @@ native_granular_effect_device_factory();
 native_drone_synth_device_factory();
 [[nodiscard]] std::size_t native_drone_processor_bytes() noexcept;
 [[nodiscard]] std::unique_ptr<DeviceProcessor>
+native_drum_synth_device_factory();
+[[nodiscard]] std::size_t native_drum_processor_bytes() noexcept;
+[[nodiscard]] std::unique_ptr<DeviceProcessor>
 native_sampler_adapter_factory();
 
 inline constexpr std::string_view proof_instrument_type =

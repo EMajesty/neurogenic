@@ -1,0 +1,53 @@
+{
+  "schema":"neurogenic.workflow.v1",
+  "id":"listening.drum-kits",
+  "name":"Drum synthesizer starting points",
+  "group":"listening",
+  "fixture":{"engine_block_size":128},
+  "peripherals":{"midi":[{"id":"pads","port":4}]},
+  "steps":[
+    {"id":"new","op":"application.command","action":"project.new.v1","name":"Drum Listening"},
+    {"id":"track","op":"application.command","action":"track.create.v1","track_id":16,"name":"Drums","length":3840,"instrument_id":"synth.subtractive.v1","instance_id":16},
+    {"id":"sync","op":"audio.advance_frames","frames":128},
+    {"id":"device","op":"application.command","action":"device.instrument-set.v1","track_id":16,"type_id":"synth.drums.v1","instance_id":1600},
+    {"id":"activate","op":"audio.advance_frames","frames":128},
+    {"id":"select","op":"application.command","action":"track.select.v1","track_id":16},
+    {"id":"connect","op":"midi.connect","endpoint":"pads"},
+
+    {"id":"analog-kick","op":"midi.note_on","endpoint":"pads","channel":9,"note":36,"velocity":127},
+    {"id":"analog-snare","op":"midi.note_on","endpoint":"pads","channel":9,"note":37,"velocity":108},
+    {"id":"analog-hat","op":"midi.note_on","endpoint":"pads","channel":9,"note":38,"velocity":96},
+    {"id":"analog","op":"audio.capture","name":"analog","frames":48000},
+    {"id":"analog-wav","op":"audio.export","capture":"analog","path":"01-analog.wav"},
+
+    {"id":"trip-decay","op":"application.command","action":"device.parameter-set.v1","instance_id":1600,"parameter_id":"slot-01-decay","value":1.2},
+    {"id":"trip-tone","op":"application.command","action":"device.parameter-set.v1","instance_id":1600,"parameter_id":"slot-02-tone","value":0.25},
+    {"id":"trip-kick","op":"midi.note_on","endpoint":"pads","channel":9,"note":36,"velocity":110},
+    {"id":"trip-snare","op":"midi.note_on","endpoint":"pads","channel":9,"note":37,"velocity":90},
+    {"id":"trip","op":"audio.capture","name":"trip-hop","frames":48000},
+    {"id":"trip-wav","op":"audio.export","capture":"trip-hop","path":"02-trip-hop.wav"},
+
+    {"id":"industrial-metal","op":"midi.note_on","endpoint":"pads","channel":9,"note":44,"velocity":127},
+    {"id":"industrial-noise","op":"midi.note_on","endpoint":"pads","channel":9,"note":45,"velocity":118},
+    {"id":"industrial","op":"audio.capture","name":"industrial","frames":48000},
+    {"id":"industrial-wav","op":"audio.export","capture":"industrial","path":"03-industrial.wav"},
+
+    {"id":"minimal-impulse","op":"midi.note_on","endpoint":"pads","channel":9,"note":46,"velocity":100},
+    {"id":"minimal-hat","op":"midi.note_on","endpoint":"pads","channel":9,"note":38,"velocity":70},
+    {"id":"minimal","op":"audio.capture","name":"minimal","frames":48000},
+    {"id":"minimal-wav","op":"audio.export","capture":"minimal","path":"04-minimal.wav"},
+
+    {"id":"broken-a","op":"midi.note_on","endpoint":"pads","channel":9,"note":44,"velocity":127},
+    {"id":"broken-b","op":"midi.note_on","endpoint":"pads","channel":9,"note":47,"velocity":100},
+    {"id":"broken","op":"audio.capture","name":"broken-machine","frames":48000},
+    {"id":"broken-wav","op":"audio.export","capture":"broken-machine","path":"05-broken-machine.wav"},
+
+    {"id":"dub-decay","op":"application.command","action":"device.parameter-set.v1","instance_id":1600,"parameter_id":"slot-06-decay","value":3.0},
+    {"id":"dub-tone","op":"application.command","action":"device.parameter-set.v1","instance_id":1600,"parameter_id":"slot-06-tone","value":0.15},
+    {"id":"dub-kick","op":"midi.note_on","endpoint":"pads","channel":9,"note":36,"velocity":120},
+    {"id":"dub-tom","op":"midi.note_on","endpoint":"pads","channel":9,"note":41,"velocity":110},
+    {"id":"dub","op":"audio.capture","name":"dub","frames":96000},
+    {"id":"dub-wav","op":"audio.export","capture":"dub","path":"06-dub.wav"},
+    {"id":"panic","op":"application.command","action":"transport.panic.v1"}
+  ]
+}

@@ -66,3 +66,11 @@ voice evaluates three oscillators, nonlinear shaping and three resonators per
 stereo channel. Storage cannot grow in the callback. Multiple instances remain
 subject to graph admission and measured callback budgets; desktop results do
 not establish a G10/N150 maximum-density guarantee.
+
+`synth.drums.v1` embeds 32 fixed voices (6,584 processor bytes in the measured
+build) and 16 slots. A hit snapshots 14 effective values into its voice; all
+224 authored destinations remain ordinary common-device parameters. Pool
+exhaustion deterministically replaces the oldest voice. The device performs no
+callback allocation, and its initial desktop benchmark reported no deadline
+overruns for 64/128/256-frame blocks through 32 admitted hits. This is not a
+physical G10/N150 capacity guarantee.

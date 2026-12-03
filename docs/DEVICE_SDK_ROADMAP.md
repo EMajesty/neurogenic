@@ -125,5 +125,9 @@ consumers.
   topology, deterministic internal motion, continuous/PANIC latching and
   ordinary pitched ownership. It is a native reference design, not another SDK
   processing boundary.
+- 104E: `synth.drums.v1` implements a bounded 16-slot, eight-engine percussion
+  kit with 224 stable destinations, 32 fixed voices, deterministic noise,
+  choke groups and ordinary note ownership. Dedicated kit presentation and a
+  future general multi-output contract remain separate work.
 - 105: CLAP adapter and scanning/isolation policy.
 - 106: VST3 adapter after CLAP evidence.
