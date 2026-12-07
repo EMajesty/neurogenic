@@ -131,5 +131,14 @@ consumers.
   kit with 224 stable destinations, 32 fixed voices, deterministic noise,
   choke groups and ordinary note ownership. Dedicated kit presentation and a
   future general multi-output contract remain separate work.
-- 105: CLAP adapter and scanning/isolation policy.
+- 105A: bounded Linux `.clap` discovery, scanner isolation policy, pinned
+  official headers, and a prepared explicitly-trusted stereo adapter. The
+  review correction adds deadline-safe EOF/reap handling, deterministic
+  traversal/metadata limits, explicit identity ambiguity and architecture
+  diagnostics, transactional lifecycle rollback, and CLAP-enabled development
+  verification while preserving an explicit CLAP-off preset. The adapter is
+  isolated from ordinary graph admission pending descriptor, parameter/state/
+  note mapping and missing-plugin persistence design.
+- 105B: map CLAP parameters, state and notes into the common revisioned
+  authorities; add generic UI/project persistence and a tested graph gate.
 - 106: VST3 adapter after CLAP evidence.
