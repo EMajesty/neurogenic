@@ -1,6 +1,9 @@
 #include "neurogenic/device/clap.hpp"
 
 #include <clap/clap.h>
+#include <clap/ext/params.h>
+#include <clap/ext/state.h>
+#include <clap/plugin-features.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -93,7 +96,7 @@ bool parse_line(std::string line, const std::filesystem::path &path,
         if (end == std::string::npos) { if (i != 2) { error = "invalid CLAP version"; return false; } break; }
         pos = end + 1;
     }
-    if (fields[5].find('.', pos) != std::string::npos) { error = "invalid CLAP version"; return false; }
+    if (pos == fields[5].size() || fields[5].back() == '.' || fields[5].find('.', pos) != std::string::npos) { error = "invalid CLAP version"; return false; }
     if (version[0] != 1 || version[1] > supported_minor) { error = "incompatible CLAP version"; return false; }
     result = {std::string(format_id), fields[1], path, fields[4],
                static_cast<std::uint32_t>(version[0]), static_cast<std::uint32_t>(version[1]),
@@ -211,6 +214,7 @@ DiscoveryResult discover(const std::vector<std::filesystem::path> &roots,
 
 struct PreparedPlugin::Impl {
     static constexpr std::uint32_t request_capacity = 32;
+    struct RequestSlot { std::atomic<std::uint32_t> sequence{0}; HostRequest value{}; };
     void *module{};
     const clap_plugin_entry_t *entry{};
     const clap_plugin_t *plugin{};
@@ -219,17 +223,27 @@ struct PreparedPlugin::Impl {
     DeviceInstanceState state;
     DevicePrepareSpecification spec;
     bool active{}, processing{};
-    std::array<HostRequest, request_capacity> requests{};
+    std::array<RequestSlot, request_capacity> requests{};
     std::atomic<std::uint32_t> request_write{};
     std::atomic<std::uint32_t> request_read{};
     std::atomic<std::uint32_t> rejected_events{};
     std::thread::id audio_thread{};
     static void enqueue(Impl *self, HostRequestType type) noexcept {
-        const auto write = self->request_write.load(std::memory_order_relaxed);
-        const auto read = self->request_read.load(std::memory_order_acquire);
-        if (write - read >= request_capacity) return;
-        self->requests[write % request_capacity] = {type};
-        self->request_write.store(write + 1, std::memory_order_release);
+        auto position = self->request_write.load(std::memory_order_relaxed);
+        for (;;) {
+            auto &slot = self->requests[position % request_capacity];
+            const auto sequence = slot.sequence.load(std::memory_order_acquire);
+            const auto difference = static_cast<std::int32_t>(sequence - position);
+            if (difference == 0) {
+                if (self->request_write.compare_exchange_weak(position, position + 1,
+                        std::memory_order_relaxed, std::memory_order_relaxed)) {
+                    slot.value = {type, false};
+                    slot.sequence.store(position + 1, std::memory_order_release);
+                    return;
+                }
+            } else if (difference < 0) return;
+            else position = self->request_write.load(std::memory_order_relaxed);
+        }
     }
     static void restart(const clap_host_t *host) noexcept {
         enqueue(static_cast<Impl *>(host->host_data), HostRequestType::restart);
@@ -249,6 +263,22 @@ struct PreparedPlugin::Impl {
         return false;
     }
     clap_output_events_t output_events{this, &Impl::reject_output_event};
+    InstrumentTopology topology_{};
+    std::vector<ParameterInfo> parameters_;
+    union EventStorage { clap_event_note_t note; clap_event_param_value_t parameter; EventStorage() {} };
+    std::array<EventStorage, 256> events{};
+    std::uint32_t event_count{};
+    static std::uint32_t event_size(const clap_input_events_t *list) noexcept {
+        return static_cast<Impl *>(list->ctx)->event_count;
+    }
+    static const clap_event_header_t *event_get(const clap_input_events_t *list, std::uint32_t i) noexcept {
+        auto *self = static_cast<Impl *>(list->ctx);
+        return i < self->event_count ? &self->events[i].note.header : nullptr;
+    }
+    clap_input_events_t input_events{this, &Impl::event_size, &Impl::event_get};
+    Impl() {
+        for (std::uint32_t i = 0; i != request_capacity; ++i) requests[i].sequence.store(i, std::memory_order_relaxed);
+    }
 };
 
 PreparedPlugin::PreparedPlugin() : impl_(std::make_unique<Impl>()) {}
@@ -272,7 +302,7 @@ bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPol
     if (!trust.explicitly_trusted || !trust.allow_in_process_dsp) { error = "CLAP in-process DSP requires explicit trust"; return false; }
     if (identity.clap_major != supported_major || identity.clap_minor > supported_minor ||
         spec.sample_rate == 0 || !std::isfinite(static_cast<double>(spec.sample_rate)) ||
-        spec.audio_inputs != 1 || spec.audio_outputs != 2 || spec.maximum_block_size == 0 ||
+        (spec.audio_inputs > 1) || spec.audio_outputs != 2 || spec.maximum_block_size == 0 ||
         spec.maximum_events == 0 || spec.maximum_events > 256) { error = "CLAP adapter requires bounded stereo configuration"; return false; }
     impl_->module = dlopen(identity.binary.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!impl_->module) { error = "unable to load trusted CLAP module"; return false; }
@@ -298,16 +328,25 @@ bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPol
     const auto *ports = static_cast<const clap_plugin_audio_ports_t *>(
         impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_AUDIO_PORTS));
     clap_audio_port_info_t input_info{}, output_info{};
-    const bool stereo = ports && ports->count(impl_->plugin, true) == 1 &&
+    const auto *features = impl_->plugin->desc ? impl_->plugin->desc->features : nullptr;
+    bool instrument = false;
+    if (features) for (auto f = features; *f; ++f) instrument = instrument || std::strcmp(*f, CLAP_PLUGIN_FEATURE_INSTRUMENT) == 0;
+    const auto input_count = ports ? ports->count(impl_->plugin, true) : 0U;
+    const bool stereo = ports && input_count <= 1 &&
                         ports->count(impl_->plugin, false) == 1 &&
-                        ports->get(impl_->plugin, 0, true, &input_info) &&
                         ports->get(impl_->plugin, 0, false, &output_info) &&
-                        input_info.channel_count == 2 && output_info.channel_count == 2;
+                        output_info.channel_count == 2 &&
+                        (input_count == 0 || (ports->get(impl_->plugin, 0, true, &input_info) && input_info.channel_count == 2)) &&
+                        (instrument ? (spec.audio_inputs == 0 || spec.audio_inputs == 1) : spec.audio_inputs == 1);
     if (!stereo) {
         error = "CLAP lifecycle preparation rejected unsupported audio ports";
         rollback(); return false;
     }
-    impl_->state = state; impl_->spec = spec; error.clear(); return true;
+    impl_->topology_ = {instrument, static_cast<std::uint8_t>(input_count), 2};
+    impl_->state = state; impl_->spec = spec;
+    if (!discover_parameters(error)) { rollback(); return false; }
+    if (!state.opaque.empty() && !restore_state(state, error)) { rollback(); return false; }
+    error.clear(); return true;
 }
 
 void PreparedPlugin::activate() noexcept {
@@ -331,6 +370,76 @@ bool PreparedPlugin::start_processing(std::string &error) noexcept {
     impl_->audio_thread = std::this_thread::get_id();
     impl_->processing = true; error.clear(); return true;
 }
+
+bool PreparedPlugin::discover_parameters(std::string &error) {
+    impl_->parameters_.clear();
+    const auto *params = static_cast<const clap_plugin_params_t *>(
+        impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_PARAMS));
+    if (!params) { error.clear(); return true; }
+    const auto count = params->count(impl_->plugin);
+    if (count > DeviceInstanceState::maximum_parameters) { error = "CLAP parameter count exceeds bounded limit"; return false; }
+    impl_->parameters_.reserve(count);
+    for (std::uint32_t i = 0; i != count; ++i) {
+        clap_param_info_t info{};
+        if (!params->get_info(impl_->plugin, i, &info) || !std::isfinite(info.min_value) ||
+            !std::isfinite(info.max_value) || !std::isfinite(info.default_value) ||
+            info.min_value > info.max_value || info.default_value < info.min_value || info.default_value > info.max_value) {
+            error = "CLAP parameter metadata is malformed"; return false;
+        }
+        const auto bounded = [](const char *value, std::size_t limit) {
+            if (!value) return false;
+            for (std::size_t i = 0; i <= limit; ++i) if (value[i] == '\0') return true;
+            return false;
+        };
+        if (!bounded(info.name, 255) || !bounded(info.module, 255)) { error = "CLAP parameter metadata is unbounded"; return false; }
+        double value = info.default_value;
+        if (params->get_value) (void)params->get_value(impl_->plugin, info.id, &value);
+        if (!std::isfinite(value) || value < info.min_value || value > info.max_value) value = info.default_value;
+        impl_->parameters_.push_back({info.id, info.flags, info.name, info.module,
+                                      info.min_value, info.max_value, info.default_value, value});
+    }
+    error.clear(); return true;
+}
+
+InstrumentTopology PreparedPlugin::topology() const noexcept { return impl_->topology_; }
+std::span<const ParameterInfo> PreparedPlugin::parameters() const noexcept { return impl_->parameters_; }
+double PreparedPlugin::normalized_to_plain(std::uint32_t index, double normalized) const noexcept {
+    if (index >= impl_->parameters_.size()) return 0.0;
+    const auto &p = impl_->parameters_[index];
+    return p.min_value + std::clamp(normalized, 0.0, 1.0) * (p.max_value - p.min_value);
+}
+double PreparedPlugin::plain_to_normalized(std::uint32_t index, double plain) const noexcept {
+    if (index >= impl_->parameters_.size()) return 0.0;
+    const auto &p = impl_->parameters_[index];
+    if (p.max_value == p.min_value) return 0.0;
+    return std::clamp((plain - p.min_value) / (p.max_value - p.min_value), 0.0, 1.0);
+}
+
+namespace {
+struct StateWrite { std::array<std::uint8_t, DeviceInstanceState::maximum_opaque_bytes> bytes{}; std::size_t size{}; };
+std::int64_t write_state(const clap_ostream_t *stream, const void *data, std::uint64_t size) {
+    auto &out = *static_cast<StateWrite *>(stream->ctx);
+    if (size > out.bytes.size() - out.size) return -1;
+    std::memcpy(out.bytes.data() + out.size, data, static_cast<std::size_t>(size)); out.size += size; return static_cast<std::int64_t>(size);
+}
+struct StateRead { std::span<const std::uint8_t> bytes; std::size_t offset{}; };
+std::int64_t read_state(const clap_istream_t *stream, void *data, std::uint64_t size) {
+    auto &in = *static_cast<StateRead *>(stream->ctx);
+    const auto amount = std::min<std::size_t>(static_cast<std::size_t>(size), in.bytes.size() - in.offset);
+    if (!amount) return 0;
+    std::memcpy(data, in.bytes.data() + in.offset, amount); in.offset += amount; return static_cast<std::int64_t>(amount);
+}
+}
+
+bool PreparedPlugin::restore_state(const DeviceInstanceState &state, std::string &error) {
+    if (state.opaque.size() > DeviceInstanceState::maximum_opaque_bytes) { error = "CLAP state exceeds bounded limit"; return false; }
+    const auto *extension = static_cast<const clap_plugin_state_t *>(impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_STATE));
+    if (!extension || !extension->load) { error = state.opaque.empty() ? "" : "CLAP plugin does not support state"; return state.opaque.empty(); }
+    StateRead input{state.opaque};
+    const clap_istream_t stream{&input, &read_state};
+    if (!extension->load(impl_->plugin, &stream) || input.offset != state.opaque.size()) { error = "CLAP state restore failed"; return false; }
+    error.clear(); return true;
+}
 void PreparedPlugin::stop_processing() noexcept {
     if (impl_->plugin && impl_->processing && std::this_thread::get_id() == impl_->audio_thread) {
         impl_->plugin->stop_processing(impl_->plugin); impl_->processing = false;
@@ -341,7 +450,10 @@ std::size_t PreparedPlugin::drain_host_requests(std::span<HostRequest> destinati
     auto read = impl_->request_read.load(std::memory_order_relaxed);
     const auto write = impl_->request_write.load(std::memory_order_acquire);
     while (read != write && count < destination.size()) {
-        destination[count++] = impl_->requests[read % Impl::request_capacity];
+        auto &slot = impl_->requests[read % Impl::request_capacity];
+        if (slot.sequence.load(std::memory_order_acquire) != read + 1) break;
+        destination[count++] = slot.value;
+        slot.sequence.store(read + Impl::request_capacity, std::memory_order_release);
         ++read;
     }
     impl_->request_read.store(read, std::memory_order_release);
@@ -356,8 +468,9 @@ void PreparedPlugin::process(DeviceProcessContext &context) noexcept {
     if (!impl_->plugin || !impl_->processing || context.sample_rate != impl_->spec.sample_rate ||
         context.output_left.size() == 0 || context.output_left.size() > impl_->spec.maximum_block_size ||
         context.output_right.size() != context.output_left.size() ||
-        context.input_left.size() != context.output_left.size() ||
-        context.input_right.size() != context.output_left.size() ||
+        (impl_->topology_.audio_inputs == 1 && context.input_left.size() != context.output_left.size()) ||
+        (impl_->topology_.audio_inputs == 1 && (context.input_left.size() != context.output_left.size() ||
+                                                context.input_right.size() != context.output_left.size())) ||
         context.events.size() > impl_->spec.maximum_events || !events_valid) {
         std::fill(context.output_left.begin(), context.output_left.end(), 0.0F);
         std::fill(context.output_right.begin(), context.output_right.end(), 0.0F);
@@ -366,8 +479,26 @@ void PreparedPlugin::process(DeviceProcessContext &context) noexcept {
     float *out_channels[2] = {context.output_left.data(), context.output_right.data()};
     float *in_channels[2] = {const_cast<float *>(context.input_left.data()), const_cast<float *>(context.input_right.data())};
     clap_audio_buffer_t input{in_channels, nullptr, 2, 0, 0}, output{out_channels, nullptr, 2, 0, 0};
-    const clap_input_events_t events{nullptr, [](const clap_input_events_t *) -> std::uint32_t { return 0; }, [](const clap_input_events_t *, std::uint32_t) -> const clap_event_header_t * { return nullptr; }};
-    const clap_process_t process{-1, static_cast<std::uint32_t>(context.output_left.size()), nullptr, &input, &output, 1, 1, &events, &impl_->output_events};
+    impl_->event_count = 0;
+    for (const auto &event : context.events) {
+        if (impl_->event_count >= impl_->spec.maximum_events) break;
+        auto &storage = impl_->events[impl_->event_count];
+        if (event.type == DeviceEventType::note_on || event.type == DeviceEventType::note_off) {
+            storage.note = {{sizeof(clap_event_note_t), event.frame_offset, 0,
+                event.type == DeviceEventType::note_on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF,
+                0}, -1, 0, 0, event.pitch, std::clamp(static_cast<double>(event.value), 0.0, 1.0)};
+            ++impl_->event_count;
+        } else if (event.type == DeviceEventType::parameter && event.runtime_parameter < impl_->parameters_.size()) {
+            const auto &parameter = impl_->parameters_[event.runtime_parameter];
+            storage.parameter = {{sizeof(clap_event_param_value_t), event.frame_offset, 0, CLAP_EVENT_PARAM_VALUE, 0},
+                parameter.id, nullptr, -1, 0, -1, -1,
+                normalized_to_plain(event.runtime_parameter, std::clamp(static_cast<double>(event.value), 0.0, 1.0))};
+            ++impl_->event_count;
+        }
+    }
+    const auto *input_event_list = &impl_->input_events;
+    const clap_process_t process{-1, static_cast<std::uint32_t>(context.output_left.size()), nullptr, &input, &output,
+                                 impl_->topology_.audio_inputs, 1, input_event_list, &impl_->output_events};
     if (impl_->plugin->process(impl_->plugin, &process) == CLAP_PROCESS_ERROR) { std::fill(context.output_left.begin(), context.output_left.end(), 0.0F); std::fill(context.output_right.begin(), context.output_right.end(), 0.0F); }
 }
 void PreparedPlugin::reset() noexcept { if (impl_->plugin && impl_->active) impl_->plugin->reset(impl_->plugin); }
@@ -378,7 +509,17 @@ void PreparedPlugin::deactivate() noexcept {
     if (impl_->processing) return;
     if (impl_->active) { impl_->plugin->deactivate(impl_->plugin); impl_->active = false; }
 }
-bool PreparedPlugin::capture_state(DeviceInstanceState &state, std::string &error) const { state = impl_->state; error.clear(); return impl_->plugin != nullptr; }
+bool PreparedPlugin::capture_state(DeviceInstanceState &state, std::string &error) const {
+    if (!impl_->plugin) { error = "CLAP plugin is not prepared"; return false; }
+    const auto *extension = static_cast<const clap_plugin_state_t *>(impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_STATE));
+    if (!extension || !extension->save) { state = impl_->state; error.clear(); return true; }
+    StateWrite output;
+    const clap_ostream_t stream{&output, &write_state};
+    if (!extension->save(impl_->plugin, &stream)) { error = "CLAP state save failed"; return false; }
+    auto next = impl_->state;
+    next.opaque.assign(output.bytes.begin(), output.bytes.begin() + output.size);
+    state = std::move(next); error.clear(); return true;
+}
 bool PreparedPlugin::ready() const noexcept { return impl_->plugin != nullptr && impl_->active && impl_->processing; }
 std::unique_ptr<DeviceProcessor> PreparedPlugin::factory() { return std::make_unique<PreparedPlugin>(); }
 
