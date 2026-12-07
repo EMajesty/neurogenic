@@ -345,6 +345,13 @@ if(NEUROGENIC_BUILD_TESTS)
     set_target_properties(neurogenic_clap_fixture_callbacks PROPERTIES PREFIX "" SUFFIX ".clap"
       OUTPUT_NAME "fixture-callbacks"
       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/clap-callback")
+    add_library(neurogenic_clap_fixture_instrument MODULE tests/fixtures/clap_fixture.cpp)
+    target_include_directories(neurogenic_clap_fixture_instrument PRIVATE third_party/clap/include)
+    target_compile_definitions(neurogenic_clap_fixture_instrument PRIVATE FIXTURE_MODE=5
+      FIXTURE_ID="org.neurogenic.fixture.instrument" FIXTURE_NAME="Neurogenic Fixture Instrument")
+    set_target_properties(neurogenic_clap_fixture_instrument PROPERTIES PREFIX "" SUFFIX ".clap"
+      OUTPUT_NAME "fixture-instrument"
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/clap-instrument")
     add_executable(neurogenic_clap_tests tests/clap_tests.cpp)
     target_link_libraries(neurogenic_clap_tests PRIVATE neurogenic_engine)
     target_compile_definitions(neurogenic_clap_tests PRIVATE
@@ -355,12 +362,13 @@ if(NEUROGENIC_BUILD_TESTS)
       CLAP_EOF_HANG_PATH="$<TARGET_FILE:neurogenic_clap_fixture_eof_hang>"
       CLAP_BAD_PATH="$<TARGET_FILE:neurogenic_clap_fixture_bad>"
       CLAP_INCOMPATIBLE_PATH="$<TARGET_FILE:neurogenic_clap_fixture_incompatible>"
-      CLAP_CALLBACK_PATH="$<TARGET_FILE:neurogenic_clap_fixture_callbacks>")
+      CLAP_CALLBACK_PATH="$<TARGET_FILE:neurogenic_clap_fixture_callbacks>"
+      CLAP_INSTRUMENT_PATH="$<TARGET_FILE:neurogenic_clap_fixture_instrument>")
     add_dependencies(neurogenic_clap_tests neurogenic_clap_scanner
       neurogenic_clap_fixture
       neurogenic_clap_fixture_crash neurogenic_clap_fixture_hang neurogenic_clap_fixture_eof_hang
       neurogenic_clap_fixture_bad neurogenic_clap_fixture_incompatible
-      neurogenic_clap_fixture_callbacks)
+      neurogenic_clap_fixture_callbacks neurogenic_clap_fixture_instrument)
     add_test(NAME neurogenic_clap_tests COMMAND neurogenic_clap_tests)
     set_tests_properties(neurogenic_clap_tests PROPERTIES TIMEOUT 10
       PASS_REGULAR_EXPRESSION "neurogenic.clap-tests.v1 passed")
