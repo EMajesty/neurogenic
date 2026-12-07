@@ -25,7 +25,9 @@ aliases resolve earlier compatibility names.
 
 The initial categories are instrument, audio effect, audio source and note
 endpoint, with note processor reserved. Category and capabilities are separate.
-Backends are native, with CLAP and VST3 values reserved but not implemented.
+Backends are native, with VST3 reserved. Task 105A adds an opt-in CLAP scanner
+and isolated prepared adapter, but does not yet register external descriptors
+in the ordinary graph or freeze an ABI.
 
 ## Descriptors and bounds
 
