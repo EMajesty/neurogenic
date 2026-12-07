@@ -36,6 +36,9 @@ namespace fs = std::filesystem;
 #ifndef CLAP_CALLBACK_PATH
 #define CLAP_CALLBACK_PATH ""
 #endif
+#ifndef CLAP_INSTRUMENT_PATH
+#define CLAP_INSTRUMENT_PATH ""
+#endif
 
 int main() {
     std::error_code cleanup_error;
@@ -68,6 +71,7 @@ int main() {
     { std::ofstream script(malformed_scanner);
       script << "#!/bin/sh\nprintf 'CLAP1\\tbad\\tbad\\tbad\\t1.0.0\\t1.2.3\\n'; "
                 "printf 'CLAP1\\tbad\\tbad\\tbad\\t1.0.0\\t1.2.4294967296\\n'; "
+                "printf 'CLAP1\\tbad\\tbad\\tbad\\t1.0.0\\t1.2.3.\\n'; "
                 "printf 'CLAP1\\tbad\\tbad\\t'; printf '\\001'; printf 'bad\\t1.0.0\\t1.2.3\\n'\n"; }
     const auto malformed_values = clap::discover({malformed_root}, malformed_scanner, {true});
     assert(std::any_of(malformed_values.diagnostics.begin(), malformed_values.diagnostics.end(),
@@ -96,6 +100,10 @@ int main() {
     std::string error;
     assert(!adapter.prepare_clap({"clap", "org.neurogenic.fixture.gain", fixture, "1.0.0", 1, 2, 6, "Fixture", "NEUROGENIC", false}, {}, spec, state, error));
     assert(adapter.prepare_clap({"clap", "org.neurogenic.fixture.gain", CLAP_CALLBACK_PATH, "1.0.0", 1, 2, 6, "Fixture", "NEUROGENIC", true}, {true, true}, spec, state, error));
+    assert(adapter.parameters().size() == 1);
+    assert(adapter.parameters()[0].id == 42 && adapter.parameters()[0].name == "Gain");
+    assert(std::fabs(adapter.normalized_to_plain(0, 0.0) + 1.0) < 0.0001);
+    assert(std::fabs(adapter.normalized_to_plain(0, 1.0) - 1.0) < 0.0001);
     adapter.activate();
     error.reserve(64);
     assert(adapter.start_processing(error));
@@ -113,8 +121,12 @@ int main() {
     assert(adapter.rejected_output_events() == 1);
     std::array<clap::HostRequest, 4> requests{};
     assert(adapter.drain_host_requests(requests) == 3);
-    assert(requests[0].type == clap::HostRequestType::restart);
-    assert(!requests[0].supported);
+    std::array<bool, 3> saw_request{};
+    for (const auto &request : std::span<const clap::HostRequest>(requests).first(3)) {
+        saw_request[static_cast<std::size_t>(request.type)] = true;
+        assert(!request.supported);
+    }
+    assert(saw_request[0] && saw_request[1] && saw_request[2]);
     std::array<float, 64> partition_left{}, partition_right{};
     for (std::size_t offset = 0; offset < 64; offset += 32) {
         context.input_left = std::span<const float>(left).subspan(offset, 32);
@@ -124,7 +136,36 @@ int main() {
         adapter.process(context);
     }
     assert(partition_left == out_left && partition_right == out_right);
+    clap::PreparedPlugin instrument;
+    DevicePrepareSpecification instrument_spec = spec; instrument_spec.audio_inputs = 0;
+    DeviceInstanceState instrument_state; instrument_state.type.value = "clap.org.neurogenic.fixture.instrument";
+    assert(instrument.prepare_clap({"clap", "org.neurogenic.fixture.instrument", CLAP_INSTRUMENT_PATH, "1.0.0", 1, 2, 6, "Instrument", "NEUROGENIC", true}, {true, true}, instrument_spec, instrument_state, error));
+    assert(instrument.topology().instrument && instrument.topology().audio_inputs == 0);
+    instrument.activate(); assert(instrument.start_processing(error));
+    std::array<float, 8> instrument_out_left{}, instrument_out_right{};
+    DeviceEvent note{DeviceEventType::note_on, 3, 0, {}, {}, 1.0F, 60, 0};
+    DeviceProcessContext instrument_context{};
+    instrument_context.output_left = instrument_out_left; instrument_context.output_right = instrument_out_right;
+    instrument_context.events = std::span<const DeviceEvent>(&note, 1); instrument_context.sample_rate = 48000;
+    instrument.process(instrument_context);
+    assert(std::all_of(instrument_out_left.begin(), instrument_out_left.begin() + 3,
+                       [](float value) { return value == 0.0F; }));
+    assert(std::any_of(instrument_out_left.begin() + 3, instrument_out_left.end(),
+                       [](float value) { return std::fabs(value) > 0.0001F; }));
+    DeviceEvent note_off{DeviceEventType::note_off, 1, 0, {}, {}, 0.0F, 60, 0};
+    instrument_context.output_left = instrument_out_left;
+    instrument_context.output_right = instrument_out_right;
+    instrument_context.events = std::span<const DeviceEvent>(&note_off, 1);
+    instrument.process(instrument_context);
+    assert(std::all_of(instrument_out_left.begin() + 1, instrument_out_left.end(),
+                       [](float value) { return value == 0.0F; }));
+    instrument.stop_processing(); instrument.deactivate();
     adapter.stop_processing();
+    DeviceInstanceState captured;
+    assert(adapter.capture_state(captured, error) && captured.opaque.size() == sizeof(double));
+    DeviceInstanceState oversized = captured;
+    oversized.opaque.resize(DeviceInstanceState::maximum_opaque_bytes + 1);
+    assert(!adapter.restore_state(oversized, error) && error == "CLAP state exceeds bounded limit");
     adapter.deactivate();
     std::cout << "neurogenic.clap-tests.v1 passed\n";
 }
