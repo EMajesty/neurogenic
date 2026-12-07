@@ -1,0 +1,218 @@
+#include "neurogenic/device/clap.hpp"
+
+#include <clap/clap.h>
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace neurogenic::clap {
+namespace {
+
+bool compatible(clap_version_t v) { return v.major == 1 && v.minor <= supported_minor; }
+
+std::vector<std::filesystem::path> candidates(
+    const std::vector<std::filesystem::path> &roots, const Limits &limits,
+    bool &truncated) {
+    std::vector<std::filesystem::path> found;
+    for (const auto &root : roots) {
+        if (root.empty() || !std::filesystem::is_directory(root)) continue;
+        std::error_code ec;
+        std::filesystem::recursive_directory_iterator it(
+            root, std::filesystem::directory_options::skip_permission_denied, ec), end;
+        for (; it != end; it.increment(ec)) {
+            if (ec) { ec.clear(); continue; }
+            if (it.depth() > static_cast<int>(limits.maximum_depth)) { it.disable_recursion_pending(); continue; }
+            if (found.size() >= limits.maximum_files) { truncated = true; break; }
+            if (it->is_regular_file(ec) && it->path().extension() == ".clap") found.push_back(it->path());
+        }
+        if (found.size() >= limits.maximum_files) { truncated = true; break; }
+    }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    return found;
+}
+
+bool parse_line(std::string line, const std::filesystem::path &path,
+                PluginIdentity &result, std::string &error) {
+    std::array<std::string, 7> fields;
+    std::size_t start = 0;
+    for (auto &field : fields) {
+        const auto tab = line.find('\t', start);
+        field = line.substr(start, tab == std::string::npos ? std::string::npos : tab - start);
+        if (tab == std::string::npos) { start = line.size(); break; }
+        start = tab + 1;
+    }
+    if (fields[0] != "CLAP1" || fields[1].empty() || fields[2].empty() || fields[4].empty()) {
+        error = "malformed scanner metadata"; return false;
+    }
+    unsigned long version[3]{};
+    for (int i = 0; i != 3; ++i) {
+        const auto dot = fields[5].find('.', i ? fields[5].find('.', 0) + 1 : 0);
+        (void)dot;
+    }
+    std::size_t pos = 0;
+    for (int i = 0; i != 3; ++i) {
+        const auto end = fields[5].find('.', pos);
+        const auto token = fields[5].substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+        auto [ptr, ec] = std::from_chars(token.data(), token.data() + token.size(), version[i]);
+        if (ec != std::errc{} || ptr != token.data() + token.size()) { error = "invalid CLAP version"; return false; }
+        if (end == std::string::npos) { if (i != 2) { error = "invalid CLAP version"; return false; } break; }
+        pos = end + 1;
+    }
+    if (version[0] != 1 || version[1] > supported_minor) { error = "incompatible CLAP version"; return false; }
+    result = {std::string(format_id), fields[1], path, fields[4],
+               static_cast<std::uint32_t>(version[0]), static_cast<std::uint32_t>(version[1]),
+               static_cast<std::uint32_t>(version[2]), fields[2], fields[3], false};
+    return true;
+}
+
+std::string scan_one(const std::filesystem::path &scanner, const std::filesystem::path &plugin,
+                     const Limits &limits, std::string &error) {
+    int pipefd[2];
+    if (pipe(pipefd) != 0) { error = "scanner pipe failed"; return {}; }
+    const auto pid = fork();
+    if (pid == -1) { close(pipefd[0]); close(pipefd[1]); error = "scanner fork failed"; return {}; }
+    if (pid == 0) {
+        dup2(pipefd[1], STDOUT_FILENO); close(pipefd[0]); close(pipefd[1]);
+        execl(scanner.c_str(), scanner.c_str(), plugin.c_str(), static_cast<char *>(nullptr));
+        _exit(127);
+    }
+    close(pipefd[1]);
+    std::string output; output.reserve(limits.maximum_output_bytes);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(limits.timeout_ms);
+    std::array<char, 1024> buffer{};
+    bool done = false;
+    while (!done) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (remaining <= 0) { kill(pid, SIGKILL); error = "scanner timeout"; break; }
+        pollfd p{pipefd[0], POLLIN, 0};
+        if (poll(&p, 1, static_cast<int>(remaining)) <= 0) { kill(pid, SIGKILL); error = "scanner timeout"; break; }
+        const auto count = read(pipefd[0], buffer.data(), buffer.size());
+        if (count > 0) {
+            if (output.size() + static_cast<std::size_t>(count) > limits.maximum_output_bytes) { kill(pid, SIGKILL); error = "scanner output limit"; break; }
+            output.append(buffer.data(), static_cast<std::size_t>(count));
+        } else done = true;
+    }
+    close(pipefd[0]); int status = 0; waitpid(pid, &status, 0);
+    if (!error.empty() || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        if (error.empty()) error = WIFSIGNALED(status) ? "scanner crashed" : "scanner rejected plugin";
+        return {};
+    }
+    if (!output.empty() && output.back() == '\n') output.pop_back();
+    return output;
+}
+
+} // namespace
+
+DiscoveryResult discover(const std::vector<std::filesystem::path> &roots,
+                         const std::filesystem::path &scanner, const Limits &limits) {
+    DiscoveryResult result;
+    auto files = candidates(roots, limits, result.truncated);
+    for (const auto &path : files) {
+        std::string error; const auto output = scan_one(scanner, path, limits, error);
+        if (!error.empty()) { result.diagnostics.push_back({path, "scan-failed", error}); continue; }
+        std::size_t start = 0;
+        while (start < output.size()) {
+            const auto end = output.find('\n', start);
+            PluginIdentity identity; std::string parse_error;
+            if (!parse_line(output.substr(start, end == std::string::npos ? std::string::npos : end - start), path, identity, parse_error)) {
+                result.diagnostics.push_back({path, "invalid-metadata", parse_error});
+            } else if (std::none_of(result.plugins.begin(), result.plugins.end(), [&](const auto &p) { return p.descriptor_id == identity.descriptor_id; })) {
+                result.plugins.push_back(std::move(identity));
+            } else result.diagnostics.push_back({path, "duplicate-id", identity.descriptor_id});
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+    }
+    std::sort(result.plugins.begin(), result.plugins.end(), [](const auto &a, const auto &b) { return a.descriptor_id < b.descriptor_id; });
+    return result;
+}
+
+struct PreparedPlugin::Impl {
+    void *module{};
+    const clap_plugin_entry_t *entry{};
+    const clap_plugin_t *plugin{};
+    clap_host_t host{};
+    DeviceInstanceState state;
+    DevicePrepareSpecification spec;
+    bool active{}, processing{};
+    static void restart(const clap_host_t *) noexcept {}
+    static void process_request(const clap_host_t *) noexcept {}
+    static void callback_request(const clap_host *) noexcept {}
+    static const void *extension(const clap_host_t *, const char *) noexcept { return nullptr; }
+};
+
+PreparedPlugin::PreparedPlugin() : impl_(std::make_unique<Impl>()) {}
+PreparedPlugin::~PreparedPlugin() { deactivate(); if (impl_->plugin) { impl_->plugin->destroy(impl_->plugin); impl_->plugin = nullptr; } if (impl_->entry) impl_->entry->deinit(); if (impl_->module) dlclose(impl_->module); }
+
+bool PreparedPlugin::prepare(const DevicePrepareSpecification &, const DeviceInstanceState &, std::string &error) { error = "CLAP requires explicit identity and trust policy"; return false; }
+
+bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPolicy &trust,
+                                  const DevicePrepareSpecification &spec, const DeviceInstanceState &state,
+                                  std::string &error) {
+    if (!trust.explicitly_trusted || !trust.allow_in_process_dsp) { error = "CLAP in-process DSP requires explicit trust"; return false; }
+    if (spec.audio_inputs > 1 || spec.audio_outputs != 2 || spec.maximum_block_size == 0 || spec.maximum_events == 0 || spec.maximum_events > 256) { error = "CLAP adapter requires bounded stereo configuration"; return false; }
+    impl_->module = dlopen(identity.binary.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!impl_->module) { error = "unable to load trusted CLAP module"; return false; }
+    impl_->entry = static_cast<const clap_plugin_entry_t *>(dlsym(impl_->module, "clap_entry"));
+    if (!impl_->entry || !compatible(impl_->entry->clap_version) || !impl_->entry->init(identity.binary.c_str())) { error = "CLAP entry initialization failed"; return false; }
+    const auto *factory = static_cast<const clap_plugin_factory_t *>(impl_->entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+    impl_->host = {CLAP_VERSION, impl_.get(), "NEUROGENIC", "NEUROGENIC", "https://neurogenic.invalid", "0.1", &Impl::extension, &Impl::restart, &Impl::process_request, &Impl::callback_request};
+    impl_->plugin = factory ? factory->create_plugin(factory, &impl_->host, identity.descriptor_id.c_str()) : nullptr;
+    if (!impl_->plugin || !impl_->plugin->init(impl_->plugin)) {
+        error = "CLAP plugin initialization failed";
+        if (impl_->plugin) impl_->plugin->destroy(impl_->plugin);
+        impl_->plugin = nullptr;
+        return false;
+    }
+    const auto *ports = static_cast<const clap_plugin_audio_ports_t *>(
+        impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_AUDIO_PORTS));
+    clap_audio_port_info_t input_info{}, output_info{};
+    const bool stereo = ports && ports->count(impl_->plugin, true) == 1 &&
+                        ports->count(impl_->plugin, false) == 1 &&
+                        ports->get(impl_->plugin, 0, true, &input_info) &&
+                        ports->get(impl_->plugin, 0, false, &output_info) &&
+                        input_info.channel_count == 2 && output_info.channel_count == 2;
+    if (!stereo) {
+        error = "CLAP lifecycle preparation rejected unsupported audio ports";
+        impl_->plugin->destroy(impl_->plugin); impl_->plugin = nullptr; return false;
+    }
+    if (!impl_->plugin->activate(impl_->plugin, spec.sample_rate, 1, spec.maximum_block_size)) {
+        error = "CLAP activation failed";
+        impl_->plugin->destroy(impl_->plugin); impl_->plugin = nullptr; return false;
+    }
+    impl_->active = true;
+    if (!impl_->plugin->start_processing(impl_->plugin)) {
+        error = "CLAP start_processing failed";
+        impl_->plugin->deactivate(impl_->plugin);
+        impl_->active = false;
+        impl_->plugin->destroy(impl_->plugin); impl_->plugin = nullptr; return false;
+    }
+    impl_->active = impl_->processing = true; impl_->state = state; impl_->spec = spec; error.clear(); return true;
+}
+
+void PreparedPlugin::activate() noexcept { }
+void PreparedPlugin::process(DeviceProcessContext &context) noexcept {
+    if (!impl_->plugin || !impl_->processing || context.output_left.size() > impl_->spec.maximum_block_size || context.output_right.size() != context.output_left.size()) return;
+    float *out_channels[2] = {context.output_left.data(), context.output_right.data()};
+    float *in_channels[2] = {const_cast<float *>(context.input_left.data()), const_cast<float *>(context.input_right.data())};
+    clap_audio_buffer_t input{in_channels, nullptr, 2, 0, 0}, output{out_channels, nullptr, 2, 0, 0};
+    const clap_input_events_t events{nullptr, [](const clap_input_events_t *) -> std::uint32_t { return 0; }, [](const clap_input_events_t *, std::uint32_t) -> const clap_event_header_t * { return nullptr; }};
+    const clap_process_t process{-1, static_cast<std::uint32_t>(context.output_left.size()), nullptr, &input, &output, 1, 1, &events, nullptr};
+    if (impl_->plugin->process(impl_->plugin, &process) == CLAP_PROCESS_ERROR) { std::fill(context.output_left.begin(), context.output_left.end(), 0.0F); std::fill(context.output_right.begin(), context.output_right.end(), 0.0F); }
+}
+void PreparedPlugin::reset() noexcept { if (impl_->plugin && impl_->active) impl_->plugin->reset(impl_->plugin); }
+void PreparedPlugin::deactivate() noexcept { if (!impl_->plugin) return; if (impl_->processing) { impl_->plugin->stop_processing(impl_->plugin); impl_->processing = false; } if (impl_->active) { impl_->plugin->deactivate(impl_->plugin); impl_->active = false; } }
+bool PreparedPlugin::capture_state(DeviceInstanceState &state, std::string &error) const { state = impl_->state; error.clear(); return impl_->plugin != nullptr; }
+bool PreparedPlugin::ready() const noexcept { return impl_->plugin != nullptr && impl_->active && impl_->processing; }
+std::unique_ptr<DeviceProcessor> PreparedPlugin::factory() { return std::make_unique<PreparedPlugin>(); }
+
+} // namespace neurogenic::clap

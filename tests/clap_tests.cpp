@@ -1,0 +1,82 @@
+#include "neurogenic/device/clap.hpp"
+#include <cassert>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+
+using namespace neurogenic;
+namespace fs = std::filesystem;
+
+#ifndef CLAP_SCANNER_PATH
+#define CLAP_SCANNER_PATH ""
+#endif
+#ifndef CLAP_FIXTURE_PATH
+#define CLAP_FIXTURE_PATH ""
+#endif
+#ifndef CLAP_CRASH_PATH
+#define CLAP_CRASH_PATH ""
+#endif
+#ifndef CLAP_HANG_PATH
+#define CLAP_HANG_PATH ""
+#endif
+#ifndef CLAP_BAD_PATH
+#define CLAP_BAD_PATH ""
+#endif
+#ifndef CLAP_INCOMPATIBLE_PATH
+#define CLAP_INCOMPATIBLE_PATH ""
+#endif
+
+int main() {
+    const fs::path scanner = CLAP_SCANNER_PATH, fixture = CLAP_FIXTURE_PATH;
+    assert(fs::exists(scanner) && fs::exists(fixture));
+    const auto result = clap::discover({fixture.parent_path()}, scanner, {.maximum_depth = 1, .maximum_files = 32, .timeout_ms = 250});
+    assert(result.plugins.size() == 1);
+    assert(result.plugins.front().descriptor_id == "org.neurogenic.fixture.gain");
+    assert(result.plugins.front().format == "clap");
+
+    const auto crash = clap::discover({fs::path(CLAP_CRASH_PATH).parent_path()}, scanner, {.maximum_depth = 1, .maximum_files = 32, .timeout_ms = 100});
+    assert(!crash.diagnostics.empty());
+    const auto hang = clap::discover({fs::path(CLAP_HANG_PATH).parent_path()}, scanner, {.maximum_depth = 1, .maximum_files = 32, .timeout_ms = 100});
+    assert(!hang.diagnostics.empty());
+    const auto bad = clap::discover({fs::path(CLAP_BAD_PATH).parent_path()}, scanner);
+    assert(!bad.diagnostics.empty());
+    const auto incompatible = clap::discover({fs::path(CLAP_INCOMPATIBLE_PATH).parent_path()}, scanner);
+    assert(!incompatible.diagnostics.empty());
+
+    const auto duplicate_root = fs::temp_directory_path() / "neurogenic-clap-duplicate";
+    std::error_code cleanup_error;
+    fs::remove_all(duplicate_root, cleanup_error);
+    fs::create_directory(duplicate_root);
+    fs::copy_file(fixture, duplicate_root / "duplicate.clap");
+    fs::copy_file(fixture, duplicate_root / "duplicate-2.clap");
+    const auto duplicate = clap::discover({duplicate_root}, scanner);
+    assert(duplicate.plugins.size() == 1 && !duplicate.diagnostics.empty());
+    fs::remove_all(duplicate_root, cleanup_error);
+
+    clap::PreparedPlugin adapter;
+    DevicePrepareSpecification spec; spec.maximum_block_size = 64; spec.audio_inputs = 1; spec.audio_outputs = 2;
+    DeviceInstanceState state; state.type.value = "clap.org.neurogenic.fixture.gain";
+    std::string error;
+    assert(!adapter.prepare_clap({"clap", "org.neurogenic.fixture.gain", fixture, "1.0.0", 1, 2, 6, "Fixture", "NEUROGENIC", false}, {}, spec, state, error));
+    assert(adapter.prepare_clap({"clap", "org.neurogenic.fixture.gain", fixture, "1.0.0", 1, 2, 6, "Fixture", "NEUROGENIC", true}, {true, true}, spec, state, error));
+    std::array<float, 64> left{}, right{}, out_left{}, out_right{};
+    left.fill(1.0F); right.fill(-1.0F);
+    DeviceProcessContext context{left, right, out_left, out_right, {}, {}, {}, 48000};
+    // The aggregate above is intentionally avoided by the explicit fields below
+    // to keep this test tied to the public context contract.
+    context.input_left = left; context.input_right = right; context.output_left = out_left; context.output_right = out_right;
+    adapter.process(context);
+    assert(std::fabs(out_left[0] - 0.5F) < 0.0001F && std::fabs(out_right[0] + 0.5F) < 0.0001F);
+    std::array<float, 64> partition_left{}, partition_right{};
+    for (std::size_t offset = 0; offset < 64; offset += 32) {
+        context.input_left = std::span<const float>(left).subspan(offset, 32);
+        context.input_right = std::span<const float>(right).subspan(offset, 32);
+        context.output_left = std::span<float>(partition_left).subspan(offset, 32);
+        context.output_right = std::span<float>(partition_right).subspan(offset, 32);
+        adapter.process(context);
+    }
+    assert(partition_left == out_left && partition_right == out_right);
+    adapter.deactivate();
+    std::cout << "neurogenic.clap-tests.v1 passed\n";
+}

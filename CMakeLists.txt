@@ -23,6 +23,7 @@ option(NEUROGENIC_BUILD_SDK_TOOLS "Build source SDK examples and tools" ON)
 option(NEUROGENIC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(NEUROGENIC_ENABLE_GUI "Build the optional SDL3 graphical frontend" ON)
 option(NEUROGENIC_ENABLE_SLINT "Build the optional Slint graphical frontend" OFF)
+option(NEUROGENIC_ENABLE_CLAP "Build the opt-in CLAP scanner and prepared adapter" OFF)
 option(NEUROGENIC_ENABLE_SLINT_LINUXKMS
   "Enable Slint's LinuxKMS backend with libseat/libinput and software/FemtoVG renderers" OFF)
 option(NEUROGENIC_ENABLE_SLINT_LINUXKMS_GPU
@@ -89,6 +90,12 @@ add_library(neurogenic_engine STATIC
   src/sequencer/scheduler.cpp src/sequencer/pattern_adapter.cpp src/scripting/runtime.cpp src/timeline/arrangement.cpp src/timeline/arrangement_recording.cpp src/timeline/edit.cpp src/timeline/io.cpp src/timeline/performance_launching.cpp src/timeline/playback.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/device_extensions.cpp
   ${NEUROGENIC_DEVICE_EXTENSION_SOURCES})
+if(NEUROGENIC_ENABLE_CLAP)
+  target_sources(neurogenic_engine PRIVATE src/device/clap.cpp)
+  target_include_directories(neurogenic_engine PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include)
+  target_link_libraries(neurogenic_engine PRIVATE ${CMAKE_DL_LIBS})
+endif()
 target_include_directories(neurogenic_engine PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/sdk/include>
@@ -98,6 +105,12 @@ target_compile_definitions(neurogenic_engine PRIVATE
   NEUROGENIC_VERSION="${PROJECT_VERSION}"
   NEUROGENIC_COMMIT="${NEUROGENIC_BUILD_COMMIT}")
 target_link_libraries(neurogenic_engine PUBLIC Threads::Threads neurogenic_granular)
+if(NEUROGENIC_ENABLE_CLAP)
+  add_executable(neurogenic_clap_scanner src/device/clap_scanner.cpp)
+  target_include_directories(neurogenic_clap_scanner PRIVATE third_party/clap/include)
+  target_link_libraries(neurogenic_clap_scanner PRIVATE ${CMAKE_DL_LIBS})
+  set_target_properties(neurogenic_clap_scanner PROPERTIES OUTPUT_NAME neurogenic-clap-scanner)
+endif()
 add_library(neurogenic_device_sdk INTERFACE)
 add_library(Neurogenic::DeviceSDK ALIAS neurogenic_device_sdk)
 target_include_directories(neurogenic_device_sdk INTERFACE
@@ -296,6 +309,48 @@ endif()
 install(FILES packaging/neurogenic-appliance.service DESTINATION share/neurogenic/appliance)
 
 if(NEUROGENIC_BUILD_TESTS)
+  if(NEUROGENIC_ENABLE_CLAP)
+    add_library(neurogenic_clap_fixture MODULE tests/fixtures/clap_fixture.cpp)
+    target_include_directories(neurogenic_clap_fixture PRIVATE third_party/clap/include)
+    set_target_properties(neurogenic_clap_fixture PROPERTIES PREFIX "" SUFFIX ".clap"
+      OUTPUT_NAME "fixture-gain")
+    add_library(neurogenic_clap_fixture_crash MODULE tests/fixtures/clap_fixture.cpp)
+    target_include_directories(neurogenic_clap_fixture_crash PRIVATE third_party/clap/include)
+    target_compile_definitions(neurogenic_clap_fixture_crash PRIVATE FIXTURE_MODE=1)
+    set_target_properties(neurogenic_clap_fixture_crash PROPERTIES PREFIX "" SUFFIX ".clap"
+      OUTPUT_NAME "fixture-crash")
+    add_library(neurogenic_clap_fixture_hang MODULE tests/fixtures/clap_fixture.cpp)
+    target_include_directories(neurogenic_clap_fixture_hang PRIVATE third_party/clap/include)
+    target_compile_definitions(neurogenic_clap_fixture_hang PRIVATE FIXTURE_MODE=2)
+    set_target_properties(neurogenic_clap_fixture_hang PROPERTIES PREFIX "" SUFFIX ".clap"
+      OUTPUT_NAME "fixture-hang")
+    add_library(neurogenic_clap_fixture_bad MODULE tests/fixtures/clap_fixture.cpp)
+    target_include_directories(neurogenic_clap_fixture_bad PRIVATE third_party/clap/include)
+    target_compile_definitions(neurogenic_clap_fixture_bad PRIVATE FIXTURE_ID="" )
+    set_target_properties(neurogenic_clap_fixture_bad PROPERTIES PREFIX "" SUFFIX ".clap"
+      OUTPUT_NAME "fixture-bad")
+    add_library(neurogenic_clap_fixture_incompatible MODULE tests/fixtures/clap_fixture.cpp)
+    target_include_directories(neurogenic_clap_fixture_incompatible PRIVATE third_party/clap/include)
+    target_compile_definitions(neurogenic_clap_fixture_incompatible PRIVATE FIXTURE_CLAP_MINOR=3)
+    set_target_properties(neurogenic_clap_fixture_incompatible PROPERTIES PREFIX "" SUFFIX ".clap"
+      OUTPUT_NAME "fixture-incompatible")
+    add_executable(neurogenic_clap_tests tests/clap_tests.cpp)
+    target_link_libraries(neurogenic_clap_tests PRIVATE neurogenic_engine)
+    target_compile_definitions(neurogenic_clap_tests PRIVATE
+      CLAP_SCANNER_PATH="$<TARGET_FILE:neurogenic_clap_scanner>"
+      CLAP_FIXTURE_PATH="$<TARGET_FILE:neurogenic_clap_fixture>"
+      CLAP_CRASH_PATH="$<TARGET_FILE:neurogenic_clap_fixture_crash>"
+      CLAP_HANG_PATH="$<TARGET_FILE:neurogenic_clap_fixture_hang>"
+      CLAP_BAD_PATH="$<TARGET_FILE:neurogenic_clap_fixture_bad>"
+      CLAP_INCOMPATIBLE_PATH="$<TARGET_FILE:neurogenic_clap_fixture_incompatible>")
+    add_dependencies(neurogenic_clap_tests neurogenic_clap_scanner
+      neurogenic_clap_fixture
+      neurogenic_clap_fixture_crash neurogenic_clap_fixture_hang
+      neurogenic_clap_fixture_bad neurogenic_clap_fixture_incompatible)
+    add_test(NAME neurogenic_clap_tests COMMAND neurogenic_clap_tests)
+    set_tests_properties(neurogenic_clap_tests PROPERTIES TIMEOUT 10
+      PASS_REGULAR_EXPRESSION "neurogenic.clap-tests.v1 passed")
+  endif()
   enable_testing()
   if(NEUROGENIC_BUILD_SDK_TOOLS)
     add_test(NAME neurogenic_sdk_validator COMMAND neurogenic_device_validator
