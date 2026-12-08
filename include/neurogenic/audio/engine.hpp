@@ -296,6 +296,10 @@ class AudioEngine {
     // Releases a control-thread prepared graph that was never admitted to a
     // transaction. Active or queued graph ownership is never affected.
     [[nodiscard]] bool release_prepared_device_graph(std::uint8_t slot) noexcept;
+    // Captures bounded processor-owned state while a graph is prepared but
+    // before the audio callback can activate it. Control-thread only.
+    [[nodiscard]] bool capture_prepared_device_graph_states(
+        std::uint8_t slot, std::vector<DeviceInstanceState> &, std::string &);
     [[nodiscard]] bool queue_device_event(const DeviceEvent &) noexcept;
     void reclaim_retired_device_graphs() noexcept;
     [[nodiscard]] std::size_t active_device_instance_count() const noexcept;

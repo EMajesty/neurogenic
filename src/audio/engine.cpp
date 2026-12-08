@@ -808,6 +808,22 @@ bool AudioEngine::release_prepared_device_graph(std::uint8_t slot) noexcept {
     return true;
 }
 
+bool AudioEngine::capture_prepared_device_graph_states(
+    std::uint8_t slot, std::vector<DeviceInstanceState> &states,
+    std::string &error) {
+    if (slot >= device_graph_capacity) {
+        error = "prepared device graph slot is invalid";
+        return false;
+    }
+    const auto &candidate = device_graph_slots_[slot];
+    if (candidate.state.load(std::memory_order_acquire) !=
+            DeviceGraphState::prepared || !candidate.graph) {
+        error = "prepared device graph is not available for state capture";
+        return false;
+    }
+    return candidate.graph->capture_states(states, error);
+}
+
 bool AudioEngine::queue_device_event(const DeviceEvent &event) noexcept {
     if (event.frame_offset >= 2048) return false;
     auto stamped = event;

@@ -120,7 +120,7 @@ static const void *extension(const clap_plugin_t *, const char *id) {
 #endif
     return nullptr;
 }
-static clap_process_status process(const clap_plugin_t *, const clap_process_t *p) {
+static clap_process_status process(const clap_plugin_t *plugin, const clap_process_t *p) {
     if (!p || p->audio_inputs_count > 1 || p->audio_outputs_count != 1 || !p->audio_outputs) return CLAP_PROCESS_ERROR;
 #if FIXTURE_MODE != 5
     if (p->audio_inputs_count != 1 || !p->audio_inputs) return CLAP_PROCESS_ERROR;
@@ -146,32 +146,34 @@ static clap_process_status process(const clap_plugin_t *, const clap_process_t *
     }
 #endif
 #if FIXTURE_MODE == 5
+    auto *current = instance(plugin);
     uint32_t event_index = 0;
     for (uint32_t i = 0; i < p->frames_count; ++i) {
         while (p->in_events && event_index < p->in_events->size(p->in_events)) {
             const auto *header = p->in_events->get(p->in_events, event_index);
             if (!header || header->time > i) break;
-            if (header->type == CLAP_EVENT_NOTE_ON) processing_instance->note_active = true;
-            if (header->type == CLAP_EVENT_NOTE_OFF) processing_instance->note_active = false;
+            if (header->type == CLAP_EVENT_NOTE_ON) current->note_active = true;
+            if (header->type == CLAP_EVENT_NOTE_OFF) current->note_active = false;
             if (header->type == CLAP_EVENT_PARAM_VALUE)
-                processing_instance->parameter = reinterpret_cast<const clap_event_param_value_t *>(header)->value;
+                current->parameter = reinterpret_cast<const clap_event_param_value_t *>(header)->value;
             ++event_index;
         }
-        const auto sample = processing_instance->note_active ? static_cast<float>(std::sin(processing_instance->phase) * (0.5 + 0.5 * processing_instance->parameter)) : 0.0F;
-        processing_instance->phase += 0.1;
+        const auto sample = current->note_active ? static_cast<float>(std::sin(current->phase) * (0.5 + 0.5 * current->parameter)) : 0.0F;
+        current->phase += 0.1;
         out.data32[0][i] = out.data32[1][i] = sample;
     }
 #else
+    auto *current = instance(plugin);
     uint32_t event_index = 0;
     for (uint32_t i = 0; i < p->frames_count; ++i) {
         while (p->in_events && event_index < p->in_events->size(p->in_events)) {
             const auto *header = p->in_events->get(p->in_events, event_index);
             if (!header || header->time > i) break;
             if (header->type == CLAP_EVENT_PARAM_VALUE)
-                processing_instance->parameter = reinterpret_cast<const clap_event_param_value_t *>(header)->value;
+                current->parameter = reinterpret_cast<const clap_event_param_value_t *>(header)->value;
             ++event_index;
         }
-        const auto gain = 0.5F + 0.5F * static_cast<float>(processing_instance->parameter);
+        const auto gain = 0.5F + 0.5F * static_cast<float>(current->parameter);
         out.data32[0][i] = in.data32[0][i] * gain;
         out.data32[1][i] = in.data32[1][i] * gain;
     }

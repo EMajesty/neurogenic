@@ -13204,6 +13204,21 @@ bool ApplicationService::publish_device_graph_locked(
                                       project_generation_, graph_slot, error,
                                       prepared_asset_view))
         return false;
+    std::vector<DeviceInstanceState> prepared_states;
+    if (!engine_.capture_prepared_device_graph_states(
+            graph_slot, prepared_states, error)) {
+        (void)engine_.release_prepared_device_graph(graph_slot);
+        return false;
+    }
+    for (const auto &captured : prepared_states) {
+        const auto found = std::find_if(
+            configuration.instances.begin(), configuration.instances.end(),
+            [&](const auto &candidate) {
+                return candidate.state.instance == captured.instance;
+            });
+        if (found != configuration.instances.end())
+            found->state.opaque = captured.opaque;
+    }
     auto modulation = modulation_configuration_;
     const auto resolve_candidate = [this, &configuration](std::string_view id)
         -> std::optional<ParameterDestination> {

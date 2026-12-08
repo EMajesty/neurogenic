@@ -158,4 +158,10 @@ consumers.
   or initialization failure reporting. The deterministic fixture workflow is
   covered; installed-plugin and physical audio acceptance remain explicit
   owner-run gates.
+- 105F: completed interactive-acceptance readiness validation for the Slint
+  build, audio/MIDI selection and scanner placement. The application fixture
+  now renders a sequenced CLAP instrument through a CLAP effect and validates
+  project save/reopen, bounded opaque state, missing-plugin preservation and
+  trust-gated restoration. Workstation compositor availability, physical
+  audio/MIDI and subjective listening remain owner-run gates.
 - 106: VST3 adapter after CLAP evidence.
