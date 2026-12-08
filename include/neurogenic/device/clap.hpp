@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -75,9 +77,33 @@ struct TrustPolicy {
     bool explicitly_trusted{};
 };
 
-// A prepared, in-process CLAP instance. Loading and all lifecycle calls before
-// activate happen on the control thread. process() is callback-only after
-// successful preparation and owns no resources.
+struct ParameterInfo {
+    std::uint32_t id{};
+    std::uint32_t flags{};
+    std::string name;
+    std::string module;
+    double min_value{};
+    double max_value{};
+    double default_value{};
+    double value{};
+};
+
+struct InstrumentTopology {
+    bool instrument{};
+    // The adapter deliberately supports only one main stereo output and, for
+    // effects, one main stereo input. Instruments may have no audio input.
+    std::uint8_t audio_inputs{};
+    std::uint8_t audio_outputs{2};
+};
+
+// A prepared, in-process CLAP instance. The object is created, prepared,
+// activated, discovered, state-captured/restored, deactivated and destroyed
+// by one control thread. start_processing(), stop_processing(), reset() and
+// process() belong to the audio thread; stop_processing from another thread
+// is deliberately a no-op. The owner must stop processing on the audio thread
+// before deactivation or destruction; destroying a live instance terminates
+// rather than stopping CLAP on the wrong thread. process() is callback-only
+// after successful preparation and owns no resources.
 class PreparedPlugin final : public DeviceProcessor {
   public:
     PreparedPlugin();
@@ -95,12 +121,21 @@ class PreparedPlugin final : public DeviceProcessor {
     // these explicit so adapters do not accidentally perform them on prepare.
     bool start_processing(std::string &error) noexcept;
     void stop_processing() noexcept;
+    [[nodiscard]] InstrumentTopology topology() const noexcept;
+    [[nodiscard]] std::span<const ParameterInfo> parameters() const noexcept;
+    bool discover_parameters(std::string &error);
+    [[nodiscard]] double normalized_to_plain(std::uint32_t parameter_index,
+                                              double normalized) const noexcept;
+    [[nodiscard]] double plain_to_normalized(std::uint32_t parameter_index,
+                                              double plain) const noexcept;
     std::size_t drain_host_requests(std::span<HostRequest> destination) noexcept;
+    [[nodiscard]] std::uint32_t rejected_host_requests() const noexcept;
     [[nodiscard]] std::uint32_t rejected_output_events() const noexcept;
     void process(DeviceProcessContext &) noexcept override;
     void reset() noexcept override;
     void deactivate() noexcept override;
     bool capture_state(DeviceInstanceState &, std::string &) const override;
+    bool restore_state(const DeviceInstanceState &, std::string &);
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] static std::unique_ptr<DeviceProcessor> factory();
 
