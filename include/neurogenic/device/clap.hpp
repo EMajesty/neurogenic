@@ -77,6 +77,12 @@ struct TrustPolicy {
     bool explicitly_trusted{};
 };
 
+[[nodiscard]] std::unique_ptr<DeviceProcessor> prepare_device(
+    const DeviceDescriptor &, const DevicePrepareSpecification &,
+    const DeviceInstanceState &, std::string &);
+[[nodiscard]] bool register_plugin(DeviceRegistry &, const PluginIdentity &,
+                                    const TrustPolicy &, std::string &);
+
 struct ParameterInfo {
     std::uint32_t id{};
     std::uint32_t flags{};
@@ -120,7 +126,7 @@ class PreparedPlugin final : public DeviceProcessor {
     // CLAP start/stop are audio-thread operations. The generic lifecycle keeps
     // these explicit so adapters do not accidentally perform them on prepare.
     bool start_processing(std::string &error) noexcept;
-    void stop_processing() noexcept;
+    void stop_processing() noexcept override;
     [[nodiscard]] InstrumentTopology topology() const noexcept;
     [[nodiscard]] std::span<const ParameterInfo> parameters() const noexcept;
     bool discover_parameters(std::string &error);

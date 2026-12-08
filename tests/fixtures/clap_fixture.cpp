@@ -1,4 +1,5 @@
 #include <clap/clap.h>
+#include <clap/ext/note-ports.h>
 #include <cstring>
 #include <thread>
 #include <cstdlib>
@@ -72,6 +73,20 @@ static bool audio_get(const clap_plugin_t *, uint32_t index, bool, clap_audio_po
     return true;
 }
 static const clap_plugin_audio_ports_t audio_ports{audio_count, audio_get};
+#if FIXTURE_MODE == 5
+static uint32_t note_count(const clap_plugin_t *, bool input) { return input ? 1 : 0; }
+static bool note_get(const clap_plugin_t *, uint32_t index, bool input,
+                     clap_note_port_info_t *info) {
+    if (!input || index != 0 || !info) return false;
+    std::memset(info, 0, sizeof(*info));
+    info->id = 1;
+    info->supported_dialects = CLAP_NOTE_DIALECT_CLAP;
+    info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+    std::strncpy(info->name, "Main", sizeof(info->name) - 1);
+    return true;
+}
+static const clap_plugin_note_ports_t note_ports{note_count, note_get};
+#endif
 static uint32_t parameter_count(const clap_plugin_t *) { return 1; }
 static bool parameter_info(const clap_plugin_t *, uint32_t index, clap_param_info_t *info) {
     if (index != 0 || !info) return false;
@@ -96,6 +111,9 @@ static const void *extension(const clap_plugin_t *, const char *id) {
     if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0) return &audio_ports;
     if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) return &params;
     if (std::strcmp(id, CLAP_EXT_STATE) == 0) return &state;
+#if FIXTURE_MODE == 5
+    if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0) return &note_ports;
+#endif
     return nullptr;
 }
 static clap_process_status process(const clap_plugin_t *, const clap_process_t *p) {

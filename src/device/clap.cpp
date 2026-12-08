@@ -3,6 +3,7 @@
 #include <clap/clap.h>
 #include <clap/ext/params.h>
 #include <clap/ext/state.h>
+#include <clap/ext/note-ports.h>
 #include <clap/plugin-features.h>
 #include <algorithm>
 #include <array>
@@ -301,7 +302,14 @@ PreparedPlugin::PreparedPlugin() : impl_(std::make_unique<Impl>()) {}
 PreparedPlugin::~PreparedPlugin() {
     // Audio ownership is explicit: the audio side must stop before the main
     // side can deactivate or destroy. Never stop from this (main) thread.
-    if (std::this_thread::get_id() != impl_->control_thread || impl_->processing) std::terminate();
+    // A live instance is never destroyed on the audio thread. If a caller
+    // violates the quiescence contract, fail closed by retaining the opaque
+    // implementation rather than terminating the host or destroying CLAP
+    // state while its callback may still be executing.
+    if (std::this_thread::get_id() != impl_->control_thread || impl_->processing) {
+        (void)impl_.release();
+        return;
+    }
     deactivate();
     if (impl_->plugin) { impl_->plugin->destroy(impl_->plugin); impl_->plugin = nullptr; }
     if (impl_->entry && impl_->initialized) { impl_->entry->deinit(); impl_->initialized = false; }
@@ -347,6 +355,19 @@ bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPol
     const auto *features = impl_->plugin->desc ? impl_->plugin->desc->features : nullptr;
     bool instrument = false;
     if (features) for (auto f = features; *f; ++f) instrument = instrument || std::strcmp(*f, CLAP_PLUGIN_FEATURE_INSTRUMENT) == 0;
+    if (instrument) {
+        const auto *notes = static_cast<const clap_plugin_note_ports_t *>(
+            impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_NOTE_PORTS));
+        clap_note_port_info_t note_info{};
+        if (!notes || notes->count(impl_->plugin, true) != 1 ||
+            notes->count(impl_->plugin, false) != 0 ||
+            !notes->get(impl_->plugin, 0, true, &note_info) ||
+            (note_info.supported_dialects & CLAP_NOTE_DIALECT_CLAP) == 0 ||
+            note_info.preferred_dialect != CLAP_NOTE_DIALECT_CLAP) {
+            error = "CLAP instrument note port or dialect is unsupported";
+            rollback(); return false;
+        }
+    }
     const auto input_count = ports ? ports->count(impl_->plugin, true) : 0U;
     const bool stereo = ports && input_count == spec.audio_inputs &&
                         ports->count(impl_->plugin, false) == 1 &&
@@ -365,14 +386,22 @@ bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPol
     impl_->state = state; impl_->spec = spec;
     if (!discover_parameters(error)) { rollback(); return false; }
     if (!state.opaque.empty() && !restore_state(state, error)) { rollback(); return false; }
+    if (!impl_->plugin->activate(impl_->plugin, spec.sample_rate, 1,
+                                 spec.maximum_block_size)) {
+        error = "CLAP activation failed"; rollback(); return false;
+    }
+    impl_->active = true;
     impl_->state = state;
     error.clear(); return true;
 }
 
 void PreparedPlugin::activate() noexcept {
-    if (impl_->plugin && !impl_->active && !impl_->unusable && std::this_thread::get_id() == impl_->control_thread)
-        impl_->active = impl_->plugin->activate(impl_->plugin, impl_->spec.sample_rate, 1,
-                                                impl_->spec.maximum_block_size);
+    if (!impl_->plugin || !impl_->active || impl_->unusable) return;
+    if (std::this_thread::get_id() == impl_->audio_thread ||
+        std::this_thread::get_id() != impl_->control_thread) {
+        std::string ignored;
+        (void)start_processing(ignored);
+    }
 }
 bool PreparedPlugin::start_processing(std::string &error) noexcept {
     const auto set_error = [&error](const char *message) noexcept {
@@ -407,6 +436,7 @@ bool PreparedPlugin::discover_parameters(std::string &error) {
         clap_param_info_t info{};
         if (!params->get_info(impl_->plugin, i, &info) || !ids.insert(info.id).second || !std::isfinite(info.min_value) ||
             !std::isfinite(info.max_value) || !std::isfinite(info.default_value) ||
+            !std::isfinite(info.max_value - info.min_value) ||
             info.min_value > info.max_value || info.default_value < info.min_value || info.default_value > info.max_value) {
             error = "CLAP parameter metadata is malformed or has a duplicate ID"; return false;
         }
@@ -440,13 +470,17 @@ std::span<const ParameterInfo> PreparedPlugin::parameters() const noexcept { ret
 double PreparedPlugin::normalized_to_plain(std::uint32_t index, double normalized) const noexcept {
     if (index >= impl_->parameters_.size()) return 0.0;
     const auto &p = impl_->parameters_[index];
-    return p.min_value + std::clamp(normalized, 0.0, 1.0) * (p.max_value - p.min_value);
+    const auto range = p.max_value - p.min_value;
+    if (!std::isfinite(range)) return p.default_value;
+    return p.min_value + std::clamp(normalized, 0.0, 1.0) * range;
 }
 double PreparedPlugin::plain_to_normalized(std::uint32_t index, double plain) const noexcept {
     if (index >= impl_->parameters_.size()) return 0.0;
     const auto &p = impl_->parameters_[index];
     if (p.max_value == p.min_value) return 0.0;
-    return std::clamp((plain - p.min_value) / (p.max_value - p.min_value), 0.0, 1.0);
+    const auto range = p.max_value - p.min_value;
+    if (!std::isfinite(range)) return 0.0;
+    return std::clamp((plain - p.min_value) / range, 0.0, 1.0);
 }
 
 namespace {
@@ -470,13 +504,29 @@ bool PreparedPlugin::restore_state(const DeviceInstanceState &state, std::string
     if (state.opaque.size() > DeviceInstanceState::maximum_opaque_bytes) { error = "CLAP state exceeds bounded limit"; return false; }
     const auto *extension = static_cast<const clap_plugin_state_t *>(impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_STATE));
     if (!extension || !extension->load) { error = state.opaque.empty() ? "" : "CLAP plugin does not support state"; return state.opaque.empty(); }
-    const auto previous = impl_->state.opaque;
+    std::array<std::uint8_t, DeviceInstanceState::maximum_opaque_bytes> previous_bytes{};
+    std::size_t previous_size{};
+    if (extension->save) {
+        StateWrite snapshot;
+        const clap_ostream_t snapshot_stream{&snapshot, &write_state};
+        if (!extension->save(impl_->plugin, &snapshot_stream)) {
+            impl_->unusable = true;
+            error = "CLAP state snapshot failed";
+            return false;
+        }
+        previous_size = snapshot.size;
+        std::copy_n(snapshot.bytes.begin(), previous_size, previous_bytes.begin());
+    } else if (!impl_->state.opaque.empty()) {
+        impl_->unusable = true;
+        error = "CLAP state restore has no rollback snapshot";
+        return false;
+    }
     StateRead input{state.opaque};
     const clap_istream_t stream{&input, &read_state};
     if (!extension->load(impl_->plugin, &stream) || input.offset != state.opaque.size()) {
-        StateRead rollback_input{previous};
+        StateRead rollback_input{{previous_bytes.data(), previous_size}};
         const clap_istream_t rollback_stream{&rollback_input, &read_state};
-        if (!extension->load(impl_->plugin, &rollback_stream) || rollback_input.offset != previous.size()) impl_->unusable = true;
+        if (!extension->load(impl_->plugin, &rollback_stream) || rollback_input.offset != previous_size) impl_->unusable = true;
         error = impl_->unusable ? "CLAP state restore failed and rollback failed" : "CLAP state restore failed";
         return false;
     }
@@ -543,6 +593,8 @@ void PreparedPlugin::process(DeviceProcessContext &context) noexcept {
         if (impl_->event_count >= impl_->spec.maximum_events) break;
         auto &storage = impl_->events[impl_->event_count];
         if (event.type == DeviceEventType::note_on || event.type == DeviceEventType::note_off) {
+            if (event.pitch > 127 || !std::isfinite(static_cast<double>(event.value)))
+                continue;
             storage.note = {{sizeof(clap_event_note_t), event.frame_offset, 0,
                 event.type == DeviceEventType::note_on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF,
                 0}, -1, 0, 0, event.pitch, std::clamp(static_cast<double>(event.value), 0.0, 1.0)};
@@ -589,5 +641,84 @@ bool PreparedPlugin::capture_state(DeviceInstanceState &state, std::string &erro
 }
 bool PreparedPlugin::ready() const noexcept { return impl_->plugin != nullptr && impl_->active && impl_->processing; }
 std::unique_ptr<DeviceProcessor> PreparedPlugin::factory() { return std::make_unique<PreparedPlugin>(); }
+
+std::unique_ptr<DeviceProcessor> prepare_device(
+    const DeviceDescriptor &descriptor, const DevicePrepareSpecification &spec,
+    const DeviceInstanceState &state, std::string &error) {
+    auto plugin = std::make_unique<PreparedPlugin>();
+    PluginIdentity identity;
+    identity.format = std::string(format_id);
+    identity.descriptor_id = descriptor.external_descriptor_id;
+    identity.binary = descriptor.external_binary;
+    identity.clap_major = supported_major;
+    identity.clap_minor = supported_minor;
+    identity.trusted = descriptor.external_trusted;
+    TrustPolicy trust{descriptor.external_trusted, descriptor.external_trusted};
+    // Effects have one stereo input; instruments have no input. The graph has
+    // already selected the bounded topology from the registered descriptor.
+    auto clap_spec = spec;
+    if (descriptor.category == DeviceCategory::audio_effect)
+        clap_spec.audio_inputs = 1;
+    if (!plugin->prepare_clap(identity, trust, clap_spec, state, error)) return {};
+    return plugin;
+}
+
+bool register_plugin(DeviceRegistry &registry, const PluginIdentity &identity,
+                     const TrustPolicy &trust, std::string &error) {
+    if (identity.format != format_id || identity.descriptor_id.empty() ||
+        identity.binary.empty() || !identity.trusted ||
+        !trust.explicitly_trusted || !trust.allow_in_process_dsp) {
+        error = "CLAP registration requires an explicitly trusted identity";
+        return false;
+    }
+    auto probe = std::make_unique<PreparedPlugin>();
+    DevicePrepareSpecification probe_spec;
+    probe_spec.maximum_block_size = 2048;
+    probe_spec.audio_inputs = 0;
+    DeviceInstanceState probe_state;
+    probe_state.type.value = "clap.probe";
+    if (!probe->prepare_clap(identity, trust, probe_spec, probe_state, error)) {
+        probe = std::make_unique<PreparedPlugin>();
+        probe_spec.audio_inputs = 1;
+        if (!probe->prepare_clap(identity, trust, probe_spec, probe_state, error)) return false;
+    }
+    const auto topology = probe->topology();
+    DeviceDescriptor descriptor;
+    descriptor.type.value = "clap." + identity.descriptor_id;
+    descriptor.display_name = identity.name.empty() ? identity.descriptor_id : identity.name;
+    descriptor.vendor = identity.vendor.empty() ? "CLAP" : identity.vendor;
+    descriptor.description = "Explicitly trusted CLAP device";
+    descriptor.category = topology.instrument ? DeviceCategory::instrument : DeviceCategory::audio_effect;
+    descriptor.backend = DeviceBackend::clap_reserved;
+    descriptor.factory = DeviceFactoryBoundary::source_factory_reserved;
+    descriptor.source_factory = &PreparedPlugin::factory;
+    descriptor.preparation_factory = &prepare_device;
+    descriptor.external_binary = identity.binary.string();
+    descriptor.external_descriptor_id = identity.descriptor_id;
+    descriptor.external_trusted = identity.trusted && trust.explicitly_trusted;
+    descriptor.capabilities = DeviceCapability::audio_output | DeviceCapability::state;
+    descriptor.ports = {static_cast<std::uint8_t>(topology.instrument ? 0 : 1),
+                        static_cast<std::uint8_t>(topology.instrument ? 0 : 2), 2, 2,
+                        topology.instrument, false};
+    descriptor.state_supported = true;
+    if (!topology.instrument) descriptor.capabilities = descriptor.capabilities | DeviceCapability::audio_input;
+    else descriptor.capabilities = descriptor.capabilities | DeviceCapability::note_input;
+    if (!probe->parameters().empty()) descriptor.capabilities = descriptor.capabilities | DeviceCapability::parameters;
+    for (const auto &parameter : probe->parameters()) {
+        DeviceParameterDescriptor mapped;
+        mapped.id.value = "clap.param." + std::to_string(parameter.id);
+        mapped.name = parameter.name;
+        mapped.short_label = parameter.name;
+        mapped.description = parameter.module;
+        mapped.minimum = static_cast<float>(parameter.min_value);
+        mapped.maximum = static_cast<float>(parameter.max_value);
+        mapped.default_value = static_cast<float>(parameter.default_value);
+        mapped.step = (parameter.flags & CLAP_PARAM_IS_STEPPED) ? 1.0F :
+                      (mapped.maximum - mapped.minimum) / 100.0F;
+        mapped.kind = (parameter.flags & CLAP_PARAM_IS_ENUM) ? DeviceParameterKind::enumeration : DeviceParameterKind::continuous;
+        descriptor.parameters.push_back(std::move(mapped));
+    }
+    return registry.register_device(std::move(descriptor), {}, error);
+}
 
 } // namespace neurogenic::clap

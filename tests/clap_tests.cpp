@@ -210,6 +210,74 @@ int main() {
     assert(std::all_of(instrument_out_left.begin() + 1, instrument_out_left.end(),
                        [](float value) { return value == 0.0F; }));
     instrument.stop_processing(); instrument.deactivate();
+    DeviceRegistry registry;
+    if (!clap::register_plugin(
+            registry,
+            {"clap", "org.neurogenic.fixture.instrument", CLAP_INSTRUMENT_PATH,
+             "1.0.0", 1, 2, 6, "Instrument", "NEUROGENIC", true},
+            {true, true}, error)) {
+        std::cerr << error << '\n';
+        return 1;
+    }
+    const auto *registered = registry.resolve(
+        "clap.org.neurogenic.fixture.instrument");
+    assert(registered && registered->backend == DeviceBackend::clap_reserved &&
+           registered->preparation_factory && !registered->parameters.empty());
+    DeviceGraphConfiguration graph_configuration;
+    DeviceInstanceConfiguration graph_instrument;
+    graph_instrument.category = DeviceCategory::instrument;
+    graph_instrument.track = 11;
+    graph_instrument.state.type.value = registered->type.value;
+    graph_instrument.state.instance.value = 101;
+    graph_instrument.state.state_format = registered->state_format;
+    graph_configuration.instances.push_back(graph_instrument);
+    PreparedDeviceGraph graph;
+    DevicePrepareSpecification graph_spec = instrument_spec;
+    graph_spec.maximum_block_size = 32;
+    assert(graph.prepare(graph_configuration, registry, graph_spec, error));
+    std::array<float, 32> graph_left{}, graph_right{};
+    DeviceEvent graph_note{DeviceEventType::note_on, 5, 0,
+                           DeviceInstanceId{101}, {}, 1.0F, 60,
+                           graph.generation()};
+    std::thread graph_audio([&] {
+        graph.activate();
+        graph.process(graph_left, graph_right,
+                      std::span<const DeviceEvent>(&graph_note, 1), {}, nullptr);
+        graph.deactivate();
+    });
+    graph_audio.join();
+    assert(std::all_of(graph_left.begin(), graph_left.begin() + 5,
+                       [](float value) { return value == 0.0F; }));
+    assert(std::any_of(graph_left.begin() + 5, graph_left.end(),
+                       [](float value) { return std::fabs(value) > 0.0001F; }));
+    assert(clap::register_plugin(
+        registry,
+        {"clap", "org.neurogenic.fixture.gain", CLAP_CALLBACK_PATH,
+         "1.0.0", 1, 2, 6, "Gain", "NEUROGENIC", true},
+        {true, true}, error));
+    const auto *effect = registry.resolve("clap.org.neurogenic.fixture.gain");
+    assert(effect && effect->category == DeviceCategory::audio_effect);
+    DeviceGraphConfiguration effect_configuration;
+    DeviceInstanceConfiguration graph_effect;
+    graph_effect.category = DeviceCategory::audio_effect;
+    graph_effect.track = 12;
+    graph_effect.state.type.value = effect->type.value;
+    graph_effect.state.instance.value = 102;
+    graph_effect.state.state_format = effect->state_format;
+    effect_configuration.instances.push_back(graph_effect);
+    PreparedDeviceGraph effect_graph;
+    assert(effect_graph.prepare(effect_configuration, registry, graph_spec, error));
+    std::array<float, 32> effect_left{}, effect_right{};
+    effect_left.fill(1.0F); effect_right.fill(-1.0F);
+    std::thread effect_audio([&] {
+        effect_graph.activate();
+        effect_graph.process_effects(DeviceRoutingScope::track, DeviceRoutingId{12},
+                                     effect_left, effect_right, {}, {});
+        effect_graph.deactivate();
+    });
+    effect_audio.join();
+    assert(std::fabs(effect_left[0] - 0.5F) < 0.0001F &&
+           std::fabs(effect_right[0] + 0.5F) < 0.0001F);
     adapter.stop_processing();
     DeviceInstanceState captured;
     assert(adapter.capture_state(captured, error) && captured.opaque.size() == sizeof(double));

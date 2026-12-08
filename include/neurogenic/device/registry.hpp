@@ -12,7 +12,13 @@
 
 namespace neurogenic {
 class DeviceProcessor;
+struct DeviceDescriptor;
+struct DevicePrepareSpecification;
+struct DeviceInstanceState;
 using DeviceFactory = std::unique_ptr<DeviceProcessor> (*)();
+using DevicePreparationFactory = std::unique_ptr<DeviceProcessor> (*) (
+    const DeviceDescriptor &, const DevicePrepareSpecification &,
+    const DeviceInstanceState &, std::string &);
 
 struct DeviceTypeId {
     std::string value;
@@ -137,6 +143,9 @@ struct DeviceDescriptor {
     std::uint32_t declared_latency_frames{};
     bool variable_latency{}, finite_tail{}, state_supported{};
     DeviceFactory source_factory{};
+    DevicePreparationFactory preparation_factory{};
+    std::string external_binary, external_descriptor_id;
+    bool external_trusted{};
     DeviceStateMigration state_migration{};
 };
 

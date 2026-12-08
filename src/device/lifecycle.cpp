@@ -2120,7 +2120,14 @@ struct PreparedDeviceGraph::Runtime {
 
 std::atomic<std::uint64_t> next_graph_generation{1};
 
-PreparedDeviceGraph::~PreparedDeviceGraph() = default;
+PreparedDeviceGraph::~PreparedDeviceGraph() {
+    // Reclamation is a control-thread operation. The callback has already
+    // issued stop_processing() at retirement; this is the matching ownership
+    // transition before processor/plugin destruction.
+    if (runtime_)
+        for (auto &entry : runtime_->entries)
+            if (entry.processor) entry.processor->deactivate();
+}
 PreparedDeviceGraph::PreparedDeviceGraph() = default;
 
 bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
@@ -2229,11 +2236,6 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
                     prepared_state.parameter_values.push_back(
                         {parameter.id, parameter.default_value});
             prepared_state.parameters.clear();
-            if (!descriptor->source_factory) {
-                error = "device has no prepared source factory"; return false;
-            }
-            entry.processor = descriptor->source_factory();
-            if (!entry.processor) { error = "device factory failed"; return false; }
         }
         entry.state = std::move(prepared_state);
         entry.track = configuration_entry.track;
@@ -2274,7 +2276,20 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
             error = "configured device ports are incompatible";
             return false;
         }
-        if (!entry.processor->prepare(instance_spec, entry.state, error)) return false;
+        if (descriptor) {
+            if (!descriptor->source_factory && !descriptor->preparation_factory) {
+                error = "device has no prepared source factory"; return false;
+            }
+            if (descriptor->preparation_factory)
+                entry.processor = descriptor->preparation_factory(
+                    *descriptor, instance_spec, entry.state, error);
+            else
+                entry.processor = descriptor->source_factory();
+            if (!entry.processor) { error = "device factory failed"; return false; }
+        }
+        if (!descriptor || !descriptor->preparation_factory) {
+            if (!entry.processor->prepare(instance_spec, entry.state, error)) return false;
+        }
         candidate->entries.push_back(std::move(entry));
     }
     runtime_ = std::move(candidate); error.clear(); return true;
@@ -2532,7 +2547,9 @@ void PreparedDeviceGraph::reset() noexcept {
 }
 void PreparedDeviceGraph::deactivate() noexcept {
     if (runtime_) {
-        for (auto &entry : runtime_->entries) entry.processor->deactivate();
+        // The callback owns the stop acknowledgement. Destruction and plugin
+        // deactivation remain deferred to control-thread reclamation.
+        for (auto &entry : runtime_->entries) entry.processor->stop_processing();
         runtime_->active.store(false, std::memory_order_release);
     }
 }

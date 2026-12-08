@@ -99,6 +99,7 @@ class DeviceProcessor {
     virtual void activate() noexcept = 0;
     virtual void process(DeviceProcessContext &) noexcept = 0;
     virtual void reset() noexcept = 0;
+    virtual void stop_processing() noexcept {}
     virtual void deactivate() noexcept = 0;
     virtual bool capture_state(DeviceInstanceState &, std::string &) const = 0;
 };
