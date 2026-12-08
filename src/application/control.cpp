@@ -1,5 +1,8 @@
 #include "neurogenic/application/control.hpp"
 #include "neurogenic/device/assets.hpp"
+#if defined(NEUROGENIC_ENABLE_CLAP_RUNTIME)
+#include "neurogenic/device/clap.hpp"
+#endif
 #include "neurogenic/application/assignment_picker.hpp"
 #include "neurogenic/dsp/parameter_destination.hpp"
 #include "neurogenic/dsp/voice_modulation.hpp"
@@ -297,6 +300,12 @@ ActionRegistry::ActionRegistry() {
                 {"parameter_id", ValueType::text},
                 {"value", ValueType::real}}));
     add(action("device.browser-open.v1", "Browse registered devices", "Devices"));
+    add(action("clap.scan.v1", "Scan explicitly authorized CLAP locations", "Devices",
+               {{"root", ValueType::text}, {"scanner", ValueType::text},
+                {"authorized", ValueType::boolean}}));
+    add(action("clap.scan-defaults.v1", "Scan standard CLAP locations", "Devices"));
+    add(action("clap.authorize.v1", "Authorize discovered CLAP plugin", "Devices",
+               {{"descriptor_id", ValueType::text}, {"authorized", ValueType::boolean}}));
     add(action("device.instrument-set.v1", "Set generic track instrument",
                "Devices", {{"track_id", ValueType::integer},
                             {"type_id", ValueType::text},
@@ -3115,6 +3124,123 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
         else state_.live_capture.error = error;
         return {accepted, sequence, snapshot().revision,
                 accepted ? std::string{} : std::move(error)};
+    }
+    if (command.action_id == "clap.scan.v1" ||
+        command.action_id == "clap.scan-defaults.v1" ||
+        command.action_id == "clap.authorize.v1") {
+#if defined(NEUROGENIC_ENABLE_CLAP_RUNTIME)
+        if (command.action_id == "clap.authorize.v1") {
+            const auto id = *argument<std::string>(command, "descriptor_id");
+            if (!*argument<bool>(command, "authorized")) {
+                error = "explicit CLAP authorization is required";
+            } else {
+                const auto found = std::find_if(
+                    clap_plugins_.begin(), clap_plugins_.end(),
+                    [&](const auto &plugin) { return plugin.descriptor_id == id; });
+                if (found == clap_plugins_.end()) {
+                    error = "CLAP plugin was not discovered";
+                } else {
+                    clap::PluginIdentity identity;
+                    identity.descriptor_id = found->descriptor_id;
+                    identity.binary = found->binary;
+                    identity.binary_version = found->binary_version;
+                    identity.clap_major = found->clap_major;
+                    identity.clap_minor = found->clap_minor;
+                    identity.clap_revision = found->clap_revision;
+                    identity.name = found->name;
+                    identity.vendor = found->vendor;
+                    identity.trusted = true;
+                    if (!clap::register_plugin(device_registry_, identity,
+                                               {true, true}, error)) {
+                        // Keep the discovery record and its diagnostic intact.
+                    } else {
+                        found->trusted = true;
+                        found->status = "authorized";
+                        if (const auto *descriptor =
+                                device_registry_.resolve(found->type_id)) {
+                            found->available = true;
+                            found->instrument =
+                                descriptor->category == DeviceCategory::instrument;
+                            found->effect =
+                                descriptor->category == DeviceCategory::audio_effect;
+                            found->category = found->instrument ? "instrument" : "effect";
+                        }
+                        state_.clap_plugins.plugins = clap_plugins_;
+                        ++state_.clap_plugins.revision;
+                        state_.clap_plugins.status = "authorized";
+                        state_.clap_plugins.error.clear();
+                        state_.generic_devices = device_parameters_.snapshot();
+                        changed_locked();
+                        return {true, sequence, snapshot().revision, {}};
+                    }
+                }
+            }
+        } else {
+            std::vector<std::filesystem::path> roots;
+            std::filesystem::path scanner;
+            bool authorized = true;
+            if (command.action_id == "clap.scan-defaults.v1") {
+                roots = {"/usr/lib/clap", "/usr/local/lib/clap", "/usr/lib64/clap"};
+                std::error_code ec;
+                scanner = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() /
+                          "neurogenic-clap-scanner";
+            } else {
+                const auto root_text = *argument<std::string>(command, "root");
+                std::size_t begin = 0;
+                while (begin <= root_text.size()) {
+                    const auto end = root_text.find(';', begin);
+                    roots.emplace_back(root_text.substr(
+                        begin, end == std::string::npos ? std::string::npos : end - begin));
+                    if (end == std::string::npos) break;
+                    begin = end + 1;
+                }
+                scanner = *argument<std::string>(command, "scanner");
+                authorized = *argument<bool>(command, "authorized");
+            }
+            if (!authorized) {
+                error = "explicit CLAP scan authorization is required";
+            } else {
+                state_.clap_plugins.scanning = true;
+                state_.clap_plugins.status = "scanning";
+                const auto result = clap::discover(roots, scanner, {true});
+                clap_plugins_.clear();
+                for (const auto &plugin : result.plugins) {
+                    auto &item = clap_plugins_.emplace_back();
+                    item.descriptor_id = plugin.descriptor_id;
+                    item.type_id = "clap." + plugin.descriptor_id;
+                    item.name = plugin.name;
+                    item.vendor = plugin.vendor;
+                    item.binary = plugin.binary.string();
+                    item.binary_version = plugin.binary_version;
+                    item.clap_major = plugin.clap_major;
+                    item.clap_minor = plugin.clap_minor;
+                    item.clap_revision = plugin.clap_revision;
+                    item.available = true;
+                    item.status = "discovered — authorization required";
+                }
+                for (const auto &diagnostic : result.diagnostics) {
+                    if (clap_plugins_.size() >= 128) break;
+                    auto &item = clap_plugins_.emplace_back();
+                    item.binary = diagnostic.path.string();
+                    item.status = "unavailable";
+                    item.diagnostic = diagnostic.code + ": " + diagnostic.detail;
+                }
+                state_.clap_plugins.plugins = clap_plugins_;
+                ++state_.clap_plugins.revision;
+                state_.clap_plugins.scanning = false;
+                state_.clap_plugins.status = result.truncated ? "scan truncated" : "scan complete";
+                state_.clap_plugins.error.clear();
+                changed_locked();
+                return {true, sequence, snapshot().revision, {}};
+            }
+        }
+#else
+        error = "CLAP support is disabled in this build";
+#endif
+        state_.clap_plugins.error = error;
+        state_.clap_plugins.status = "failed";
+        state_.clap_plugins.scanning = false;
+        return {false, sequence, snapshot().revision, std::move(error)};
     }
     if (command.action_id.rfind("device.", 0) == 0) {
         bool accepted{};

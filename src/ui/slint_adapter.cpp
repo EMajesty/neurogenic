@@ -2193,6 +2193,19 @@ bool SlintFrontendAdapter::refresh() {
     else if (next.browser.category == "projects")
         next.browser.destination = "Current application session";
     next.setup = state_.setup;
+    next.setup.clap_plugins.clear();
+    for (const auto &plugin : snapshot.clap_plugins.plugins) {
+        next.setup.clap_plugins.push_back({
+            plugin.name.empty() ? plugin.descriptor_id : plugin.name,
+            plugin.vendor + " · " + plugin.type_id + " · " +
+                (plugin.trusted ? "trusted" : "untrusted") + " · " +
+                plugin.status, false, plugin.available});
+    }
+    if (next.setup.selected_clap_plugin >= next.setup.clap_plugins.size())
+        next.setup.selected_clap_plugin = 0;
+    for (std::size_t i = 0; i < next.setup.clap_plugins.size(); ++i)
+        next.setup.clap_plugins[i].selected =
+            i == next.setup.selected_clap_plugin;
     next.setup.mapping_targets.clear();
     next.setup.mapping_targets = cached_setup_targets_;
     if (setup_runtime) {
@@ -5320,8 +5333,8 @@ bool SlintFrontendAdapter::manage_fx_scene(std::string operation) {
 }
 
 bool SlintFrontendAdapter::select_setup_subview(std::string subview) {
-    static constexpr std::array<std::string_view, 6> valid{
-        "audio", "midi", "controllers", "preferences", "diagnostics", "system"};
+    static constexpr std::array<std::string_view, 7> valid{
+        "audio", "midi", "controllers", "preferences", "diagnostics", "system", "plugins"};
     if (std::find(valid.begin(), valid.end(), subview) == valid.end()) {
         last_error_ = "Unknown Setup section";
         return false;
@@ -5345,6 +5358,11 @@ bool SlintFrontendAdapter::select_setup_device(std::string kind,
         items = &state_.setup.midi_inputs;
     } else if (kind == "midi-output") {
         items = &state_.setup.midi_outputs;
+    } else if (kind == "clap-plugin") {
+        if (index >= state_.setup.clap_plugins.size()) return false;
+        state_.setup.selected_clap_plugin = index;
+        ++local_revision_;
+        return refresh();
     } else {
         last_error_ = "Unknown device kind";
         return false;
@@ -5414,14 +5432,32 @@ bool SlintFrontendAdapter::toggle_setup_preference(std::string property) {
 }
 
 bool SlintFrontendAdapter::setup_preferences_action(std::string action) {
-    if (!setup_services_.snapshot) {
-        last_error_ = "Runtime configuration is unavailable";
-        return false;
-    }
-    if (action == "revert") {
+    if (action == "clap-scan") {
+        if (!execute(ApplicationCommand{"clap.scan-defaults.v1", {}, {}, 0})) return false;
+        last_error_.clear();
+    } else if (action == "clap-authorize") {
+        const auto plugins = application_.snapshot().clap_plugins.plugins;
+        if (state_.setup.selected_clap_plugin >= plugins.size()) {
+            last_error_ = "No CLAP plugin is selected";
+            return false;
+        }
+        if (!execute(ApplicationCommand{
+                "clap.authorize.v1",
+                {{"descriptor_id", plugins[state_.setup.selected_clap_plugin].descriptor_id},
+                 {"authorized", true}}, {}, 0})) return false;
+        last_error_.clear();
+    } else if (action == "revert") {
+        if (!setup_services_.snapshot) {
+            last_error_ = "Runtime configuration is unavailable";
+            return false;
+        }
         staged_preferences_ = setup_services_.snapshot().requested;
         last_error_.clear();
     } else if (action == "save") {
+        if (!setup_services_.snapshot) {
+            last_error_ = "Runtime configuration is unavailable";
+            return false;
+        }
         if (!setup_services_.save) {
             last_error_ = "Preference saving is unavailable";
             return false;

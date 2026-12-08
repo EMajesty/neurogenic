@@ -425,6 +425,19 @@ struct ApplicationState {
     std::vector<MusicalEvent> arrangement_automation;
     MacroDiscoverySnapshot performance_macros;
     GenericDeviceInteractionSnapshot generic_devices;
+    struct ClapPluginItem {
+        std::string descriptor_id, type_id, name, vendor, binary, category,
+            status, diagnostic;
+        std::string binary_version;
+        std::uint32_t clap_major{}, clap_minor{}, clap_revision{};
+        bool available{}, trusted{}, instrument{}, effect{};
+    };
+    struct ClapPluginInventory {
+        std::uint64_t revision{};
+        bool scanning{};
+        std::string status{"not-scanned"}, error;
+        std::vector<ClapPluginItem> plugins;
+    } clap_plugins;
     LiveCaptureApplicationState live_capture;
     std::array<bool, maximum_midi_ports> midi_output_connected{};
     std::array<bool, maximum_midi_ports> midi_input_connected{};
@@ -605,6 +618,7 @@ class ApplicationService {
     TimelineService &timeline_;
     SampleManager &samples_;
     DeviceRegistry device_registry_;
+    std::vector<ApplicationState::ClapPluginItem> clap_plugins_;
     mutable DeviceParameterService device_parameters_;
     mutable SliceService slices_;
     mutable SampleAnalysisService sample_analysis_;

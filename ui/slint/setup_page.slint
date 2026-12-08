@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { ScrollView, LineEdit } from "std-widgets.slint";
 
 export struct SetupDeviceItem { name: string, detail: string, selected: bool, available: bool }
+export struct SetupClapPluginItem { name: string, detail: string, selected: bool, available: bool }
 export struct SetupControllerItem { id: string, transport: string, device: string, profile: string, protocol: string, status: string, error: string, learn-status: string, connected: bool, feedback: bool, selected: bool, learn-preview: string }
 export struct SetupProfileItem { id: string, name: string, descriptor: string, status: string, associations: string, built-in: bool, available: bool, active: bool, selected: bool }
 export struct SetupMidiRouteItem { id: int, input: string, output: string, channels: string, flags: string, enabled: bool, selected: bool }
@@ -34,6 +35,7 @@ export component SetupPage inherits Rectangle {
     in property <string> conflict-reason;
     in property <[SetupDeviceItem]> audio-inputs; in property <[SetupDeviceItem]> audio-outputs;
     in property <[SetupDeviceItem]> midi-inputs; in property <[SetupDeviceItem]> midi-outputs;
+    in property <[SetupClapPluginItem]> clap-plugins;
     in property <[SetupControllerItem]> controllers;
     in property <[SetupProfileItem]> profiles;
     in-out property <string> profile-name;
@@ -71,6 +73,7 @@ export component SetupPage inherits Rectangle {
             PageButton { text: "Preferences"; selected: root.subview == "preferences"; clicked => { root.subview-selected("preferences"); } }
             PageButton { text: "Diagnostics"; selected: root.subview == "diagnostics"; clicked => { root.subview-selected("diagnostics"); } }
             PageButton { text: "System"; selected: root.subview == "system"; clicked => { root.subview-selected("system"); } }
+            PageButton { text: "CLAP"; selected: root.subview == "plugins"; clicked => { root.subview-selected("plugins"); } }
         }
         if root.restart-required: Rectangle { height: 34px; background: #6c4c18; border-radius: Theme.radius;
             Text { x: 8px; vertical-alignment: center; text: "Restart required to activate staged audio configuration"; color: Theme.foreground; }
@@ -119,6 +122,22 @@ export component SetupPage inherits Rectangle {
                 HorizontalLayout { PageButton { text: "Notes"; implemented: root.midi-routes.length > 0; clicked => { root.midi-route-action("toggle-notes"); } } PageButton { text: "CC"; implemented: root.midi-routes.length > 0; clicked => { root.midi-route-action("toggle-cc"); } } PageButton { text: "Clock"; implemented: root.midi-routes.length > 0; clicked => { root.midi-route-action("toggle-clock"); } } PageButton { text: "Transport"; implemented: root.midi-routes.length > 0; clicked => { root.midi-route-action("toggle-transport"); } } }
                 Text { text: "Musical routing remains separate from controller mappings."; color: Theme.muted; wrap: word-wrap; }
             } }
+        }
+        if root.subview == "plugins": HorizontalLayout { vertical-stretch: 1; spacing: 6px;
+            Rectangle { horizontal-stretch: 1; background: Theme.panel; border-radius: Theme.radius;
+                ScrollView { VerticalLayout { padding: 6px; spacing: 4px;
+                    Text { text: "Installed CLAP plugins"; color: Theme.foreground; font-size: 18px; }
+                    for item[i] in root.clap-plugins: PageButton { text: item.name + " — " + item.detail; selected: item.selected; implemented: item.available; clicked => { root.device-selected("clap-plugin", i); } }
+                    if root.clap-plugins.length == 0: EmptyState { title: "No CLAP scan results"; message: "Scan explicitly supplied installed locations; untrusted plugins are not loaded."; }
+                } }
+            }
+            Rectangle { horizontal-stretch: 1; background: Theme.panel; border-radius: Theme.radius;
+                VerticalLayout { padding: 6px; spacing: 4px;
+                    PageButton { text: "Scan standard locations"; clicked => { root.preferences-action("clap-scan"); } }
+                    PageButton { text: "Authorize selected plugin"; implemented: root.clap-plugins.length > 0; clicked => { root.preferences-action("clap-authorize"); } }
+                    Text { text: "Authorization is explicit and required before a plugin can be instantiated."; color: Theme.muted; wrap: word-wrap; }
+                }
+            }
         }
         if root.subview == "controllers": HorizontalLayout { vertical-stretch: 1; spacing: 6px;
             Rectangle { horizontal-stretch: 1; background: Theme.panel; ScrollView { VerticalLayout { padding: 6px; spacing: 4px;

@@ -92,6 +92,7 @@ add_library(neurogenic_engine STATIC
   ${NEUROGENIC_DEVICE_EXTENSION_SOURCES})
 if(NEUROGENIC_ENABLE_CLAP)
   target_sources(neurogenic_engine PRIVATE src/device/clap.cpp)
+  target_compile_definitions(neurogenic_engine PRIVATE NEUROGENIC_ENABLE_CLAP_RUNTIME=1)
   target_include_directories(neurogenic_engine PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include)
   target_link_libraries(neurogenic_engine PRIVATE ${CMAKE_DL_LIBS})
@@ -372,6 +373,16 @@ if(NEUROGENIC_BUILD_TESTS)
     add_test(NAME neurogenic_clap_tests COMMAND neurogenic_clap_tests)
     set_tests_properties(neurogenic_clap_tests PROPERTIES TIMEOUT 10
       PASS_REGULAR_EXPRESSION "neurogenic.clap-tests.v1 passed")
+    add_executable(neurogenic_clap_workflow_tests tests/clap_workflow_tests.cpp)
+    target_link_libraries(neurogenic_clap_workflow_tests PRIVATE neurogenic_engine)
+    target_compile_definitions(neurogenic_clap_workflow_tests PRIVATE
+      CLAP_SCANNER_PATH="$<TARGET_FILE:neurogenic_clap_scanner>"
+      CLAP_FIXTURE_ROOT="$<TARGET_FILE_DIR:neurogenic_clap_fixture>")
+    add_dependencies(neurogenic_clap_workflow_tests neurogenic_clap_scanner
+      neurogenic_clap_fixture neurogenic_clap_fixture_instrument)
+    add_test(NAME neurogenic_clap_workflow_tests COMMAND neurogenic_clap_workflow_tests)
+    set_tests_properties(neurogenic_clap_workflow_tests PROPERTIES TIMEOUT 10
+      PASS_REGULAR_EXPRESSION "neurogenic.clap-workflow.v1 passed")
   endif()
   enable_testing()
   if(NEUROGENIC_BUILD_SDK_TOOLS)

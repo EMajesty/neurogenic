@@ -52,6 +52,7 @@ struct PublicationModels {
     std::shared_ptr<slint::VectorModel<slint::SharedString>> browser_missing_assets;
     std::shared_ptr<slint::VectorModel<SetupDeviceItem>> audio_inputs,
         audio_outputs, midi_inputs, midi_outputs;
+    std::shared_ptr<slint::VectorModel<SetupClapPluginItem>> clap_plugins;
     std::shared_ptr<slint::VectorModel<SetupControllerItem>> controllers;
     std::shared_ptr<slint::VectorModel<SetupProfileItem>> profiles;
     std::shared_ptr<slint::VectorModel<SetupMidiRouteItem>> midi_routes;
@@ -806,6 +807,12 @@ void publish(const SlintUiState &state,
     publish_model(models.audio_outputs, std::move(audio_outputs), [&](auto value) { window->set_setup_audio_outputs(value); });
     publish_model(models.midi_inputs, std::move(midi_inputs), [&](auto value) { window->set_setup_midi_inputs(value); });
     publish_model(models.midi_outputs, std::move(midi_outputs), [&](auto value) { window->set_setup_midi_outputs(value); });
+    std::vector<SetupClapPluginItem> clap_plugins;
+    for (const auto &item : state.setup.clap_plugins)
+        clap_plugins.push_back({text(item.name), text(item.detail),
+                                item.selected, item.available});
+    publish_model(models.clap_plugins, std::move(clap_plugins),
+        [&](auto value) { window->set_setup_clap_plugins(value); });
     std::vector<SetupControllerItem> controllers;
     for (const auto &item : state.setup.controllers)
         controllers.push_back({text(item.id), text(item.transport), text(item.device),

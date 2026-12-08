@@ -152,4 +152,10 @@ consumers.
   native-project compatibility coverage. No native plugin GUI or new physical
   controller layout is introduced. Physical and subjective acceptance remain
   separate gates.
+- 105E: completed the end-to-end CLAP workflow seam: explicit Setup discovery
+  and authorization, identity/type/trust feedback, normal generic instrument
+  and FX insertion, sequencing and parameter-control paths, and graceful scan
+  or initialization failure reporting. The deterministic fixture workflow is
+  covered; installed-plugin and physical audio acceptance remain explicit
+  owner-run gates.
 - 106: VST3 adapter after CLAP evidence.

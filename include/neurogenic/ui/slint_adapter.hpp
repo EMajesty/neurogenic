@@ -438,6 +438,10 @@ struct SlintSetupDeviceItem {
     std::string id, name, detail;
     bool selected{}, available{true};
 };
+struct SlintSetupClapPluginItem {
+    std::string name, detail;
+    bool selected{}, available{};
+};
 
 struct SlintSetupControllerItem {
     std::string id, transport, device, profile, protocol, status, error,
@@ -538,6 +542,8 @@ struct SlintSetupPageState {
     std::size_t selected_midi_route{};
     std::vector<SlintSetupDeviceItem> audio_inputs, audio_outputs,
         midi_inputs, midi_outputs;
+    std::vector<SlintSetupClapPluginItem> clap_plugins;
+    std::size_t selected_clap_plugin{};
     std::vector<SlintSetupControllerItem> controllers;
     std::vector<SlintSetupProfileItem> profiles;
     std::vector<SlintSetupMappingItem> mappings;

@@ -7,7 +7,7 @@ import { SoundPage, SoundParameterItem, SoundModulationItem, SoundDeviceTypeItem
 import { MixerPage, MixerChannelItem, MixerFxItem } from "mixer_page.slint";
 import { FxPage, FxOwnerItem, FxInstanceItem, FxParameterItem, FxModulatorItem, FxModulatorParameterItem, FxModulatorTypeItem, FxDestinationItem, FxRouteItem, FxMacroItem, FxMacroAssignmentItem, FxSceneItem } from "fx_page.slint";
 import { BrowserPage, BrowserEntryItem } from "browser_page.slint";
-import { SetupPage, SetupDeviceItem, SetupControllerItem, SetupProfileItem, SetupMidiRouteItem, SetupMappingItem, SetupMappingTargetItem, SetupArgumentItem } from "setup_page.slint";
+import { SetupPage, SetupDeviceItem, SetupClapPluginItem, SetupControllerItem, SetupProfileItem, SetupMidiRouteItem, SetupMappingItem, SetupMappingTargetItem, SetupArgumentItem } from "setup_page.slint";
 
 export struct ContextItem { label: string, value: string, unit: string, active: bool }
 export struct PageItem { id: string, title: string, implemented: bool }
@@ -221,6 +221,7 @@ export component PerformanceWindow inherits Window {
     in property <string> setup-conflict-reason;
     in property <[SetupDeviceItem]> setup-audio-outputs; in property <[SetupDeviceItem]> setup-midi-inputs;
     in property <[SetupDeviceItem]> setup-midi-outputs; in property <[SetupControllerItem]> setup-controllers;
+    in property <[SetupClapPluginItem]> setup-clap-plugins;
     in property <[SetupProfileItem]> setup-profiles;
     in-out property <string> setup-profile-name; in-out property <string> setup-profile-path: "";
     in property <[SetupMidiRouteItem]> setup-midi-routes;
@@ -518,6 +519,7 @@ export component PerformanceWindow inherits Window {
             conflict-visible: root.setup-conflict-visible; conflict-existing-source: root.setup-conflict-existing-source; conflict-existing-target: root.setup-conflict-existing-target;
             conflict-proposed-source: root.setup-conflict-proposed-source; conflict-proposed-target: root.setup-conflict-proposed-target; conflict-reason: root.setup-conflict-reason;
             midi-inputs: root.setup-midi-inputs; midi-outputs: root.setup-midi-outputs; controllers: root.setup-controllers; profiles: root.setup-profiles; profile-name <=> root.setup-profile-name; profile-path <=> root.setup-profile-path; midi-routes: root.setup-midi-routes; mappings: root.setup-mappings; mapping-targets: root.setup-mapping-targets;
+            clap-plugins: root.setup-clap-plugins;
             mapping-arguments: root.setup-mapping-arguments; mapping-argument-value <=> root.setup-mapping-argument-value;
             mapping-context <=> root.setup-mapping-context; mapping-feedback-id <=> root.setup-mapping-feedback-id;
             mapping-shift <=> root.setup-mapping-shift; mapping-select <=> root.setup-mapping-select;
