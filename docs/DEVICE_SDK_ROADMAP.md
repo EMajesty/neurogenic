@@ -164,4 +164,10 @@ consumers.
   project save/reopen, bounded opaque state, missing-plugin preservation and
   trust-gated restoration. Workstation compositor availability, physical
   audio/MIDI and subjective listening remain owner-run gates.
+- 106A: completed desktop controller emulation through the existing Slint
+  semantic adapter. The default keyboard covers primary/secondary reference
+  pages, contextual controls, all sixteen pads, navigation, DATA/contextual
+  encoders, editing, transport, shifted actions, text-entry protection and
+  focus-loss cleanup. The physical controller inventory and UI layout remain
+  unchanged; desktop and hardware acceptance remain separate gates.
 - 106: VST3 adapter after CLAP evidence.

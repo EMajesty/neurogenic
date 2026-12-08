@@ -1277,6 +1277,65 @@ int main() {
         engine.process(ack_left, ack_right);
         require(adapter.refresh() && !adapter.state().sound.assets[1].assigned,
                 "generic asset clear is acknowledged before presentation");
+        require(adapter.keyboard_action("shift", true) &&
+                    adapter.keyboard_action("f1", true) &&
+                    adapter.state().shell.destination_id == "xy" &&
+                    adapter.keyboard_action("f1", false) &&
+                    adapter.keyboard_action("shift", false),
+                "shifted page key uses the secondary reference destination");
+        require(adapter.keyboard_action("f2", true) &&
+                    adapter.state().shell.destination_id == "sequencer" &&
+                    adapter.keyboard_action("f2", false),
+                "desktop page keys use the reference page route");
+        for (const auto key : {"q", "w", "e", "r", "t", "y", "u", "i"}) {
+            const auto handled = adapter.keyboard_action(key, true);
+            const auto routed = handled ||
+                adapter.last_error() != "Keyboard action is unavailable";
+            (void)adapter.keyboard_action(key, false);
+            require(routed, "desktop contextual button route is unavailable");
+        }
+        require(application.execute({"pad.mode-select.v1",
+                                     {{"mode", std::string("notes")}}})
+                        .accepted,
+                "note pad mode fixture");
+        for (const auto key : {"1", "2", "3", "4", "5", "6", "7", "8",
+                               "z", "x", "c", "v", "b", "n", "m", ","}) {
+            const auto pressed = adapter.keyboard_action(key, true);
+            const auto routed = pressed ||
+                adapter.last_error() != "Keyboard action is unavailable";
+            (void)adapter.keyboard_action(key, false);
+            if (!routed)
+                throw std::runtime_error(std::string(
+                    "desktop keyboard pad failed: ") + key + " / " +
+                    adapter.last_error());
+        }
+        for (const auto key : {"f9", "f10", "f11", "f12", "f13", "f14",
+                               "f15", "f16"}) {
+            const auto clockwise = adapter.keyboard_action(key, true);
+            const auto routed = clockwise ||
+                adapter.last_error() != "Keyboard action is unavailable";
+            (void)adapter.keyboard_action(key, false);
+            require(routed, "desktop contextual encoder clockwise route");
+        }
+        require(adapter.keyboard_action("shift", true) &&
+                    adapter.keyboard_action("f9", true) &&
+                    adapter.keyboard_action("f9", false) &&
+                    adapter.keyboard_action("shift", false),
+                "context encoder keys support fine counter-clockwise adjustment");
+        require(adapter.keyboard_action("down", true) &&
+                    adapter.keyboard_action("down", false) &&
+                    adapter.keyboard_action("enter", true) &&
+                    adapter.keyboard_action("enter", false),
+                "desktop navigation uses semantic focus and confirmation actions");
+        require(adapter.keyboard_action("shift", true) &&
+                    adapter.keyboard_action("focus-lost", false) &&
+                    !adapter.state().shell.effective_shift,
+                "desktop focus loss releases the held modifier");
+        require(adapter.request_text_entry("track-rename", "") &&
+                    adapter.keyboard_action("x", true) &&
+                    adapter.keyboard_action("escape", true) &&
+                    !adapter.state().text_entry.visible,
+                "text entry consumes printable keyboard input before shortcuts");
         std::filesystem::remove_all(browser_root);
         const auto revision = adapter.state().shell.revision;
         require(!adapter.refresh() || adapter.state().shell.revision >= revision,

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -801,6 +802,10 @@ class SlintFrontendAdapter {
     [[nodiscard]] bool request_application_exit();
     void dismiss_notification() noexcept;
     [[nodiscard]] bool keyboard_action(std::string_view key, bool pressed);
+    // Called by a desktop host when its window loses keyboard focus. This is
+    // intentionally separate from application state so held desktop controls
+    // cannot survive a focus transition.
+    void keyboard_focus_lost() noexcept;
     void shutdown() noexcept;
     [[nodiscard]] bool active() const noexcept { return active_; }
     [[nodiscard]] const std::string &last_error() const noexcept {
@@ -823,6 +828,8 @@ class SlintFrontendAdapter {
     std::uint64_t context_pad_fingerprint_{};
     std::unordered_map<std::uint64_t, std::array<SlintPadItem, 16>>
         context_pad_cache_;
+    std::set<std::string> keyboard_held_keys_;
+    bool keyboard_shift_{};
     std::string last_error_;
     bool active_{true};
     std::uint64_t local_revision_{1}, published_local_revision_{};

@@ -1,0 +1,57 @@
+# Desktop controller reference
+
+The Slint desktop frontend sends keyboard input through the same semantic
+controller actions used by the Reference Controller V2 profile. These are
+defaults, not a second application authority.
+
+## Default mapping
+
+| Keyboard | Reference control |
+| --- | --- |
+| `F1`–`F8` | Primary pages 1–8: Performance, Sequencer, Sample, Sound, Mixer, Modulation, Macros, Browser |
+| `Shift` + `F1`–`F8` | Secondary pages 1–8: XY, Song, Slice, Preset, FX, Route, Scene, Setup |
+| `Q W E R T Y U I` | Contextual buttons 1–8 |
+| `1`–`8` | Performance pads 1–8 (held press/release) |
+| `Z X C V B N M ,` | Performance pads 9–16 (held press/release) |
+| `F9`–`F16` | Contextual encoders 1–8, clockwise one step |
+| `Shift` + `F9`–`F16` | Contextual encoders 1–8, counter-clockwise fine step |
+| `[` / `]` | DATA encoder down/up; `Shift` gives fine adjustment |
+| Arrow keys | Navigation focus previous/next; `Shift` changes page |
+| `PageUp` / `PageDown` | Navigation page previous/next |
+| `Home` / `End` | Navigation first/last |
+| `Tab` / `Shift` + `Tab` | Focus next/previous |
+| `Enter` / `Escape` | Confirm / cancel |
+| `Space` | Play/stop; `Shift` + `Space` restarts |
+| `9` / `0` | Record / stop; `Shift` + `0` panics |
+| `O` / `P` | Metronome / tap tempo; `Shift` + `O` cycles count-in |
+| `;` | Quantization; `Shift` + `;` opens swing |
+| `'` held | Momentary fill |
+| `\` | Next note-repeat division |
+| `.` | Transport loop |
+| `A S D F G H J L` | Mute, solo, arm, next track, previous track, step toggle, undo, copy |
+| `Shift` + `S D J L` | Clear solo, clear arm, redo, paste |
+
+The Reference Controller V2 specification has no encoder push controls, so no
+desktop push mapping is invented. `Enter` is the semantic navigation/data
+confirmation control. Key repeats are ignored for edge-triggered buttons;
+navigation and encoder repeat events remain safe to send repeatedly.
+
+Printable keys are delivered to the shared text-entry model while a text-entry
+overlay is active. Escape, Enter, arrows and Tab retain modal navigation. A
+desktop host must call `SlintFrontendAdapter::keyboard_focus_lost()` when its
+window loses focus; this releases held pads and Shift. Adapter shutdown also
+clears the desktop-held state.
+
+## Launch
+
+From the repository development environment:
+
+```sh
+nix develop path:. --command env -u LD_LIBRARY_PATH \
+  ./build/105e-slint/neurogenic --frontend slint \
+  --audio "PipeWire Sound Server" --no-reopen-last
+```
+
+The integrated command is preferred because it keeps the selected audio
+backend and application services together. Physical controller layout and
+owner-authored UI assets are unchanged.

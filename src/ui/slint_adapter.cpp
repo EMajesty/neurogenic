@@ -567,6 +567,7 @@ SlintFrontendAdapter::SlintFrontendAdapter(ApplicationService &application,
 SlintFrontendAdapter::~SlintFrontendAdapter() { shutdown(); }
 
 void SlintFrontendAdapter::shutdown() noexcept {
+    keyboard_focus_lost();
     active_ = false;
     if (browser_worker_) browser_worker_->shutdown();
 }
@@ -5948,19 +5949,202 @@ void SlintFrontendAdapter::dismiss_notification() noexcept {
 }
 
 bool SlintFrontendAdapter::keyboard_action(std::string_view key, bool pressed) {
-    if (key == "space" && pressed)
-        return invoke_action(state_.shell.playing ? "transport.stop.v1"
-                                                 : "transport.play.v1");
-    if (key == "shift")
-        return execute(
+    std::string name(key);
+    for (auto &character : name)
+        if (character >= 'A' && character <= 'Z')
+            character = static_cast<char>(character - 'A' + 'a');
+
+    if (name == "focus-lost") {
+        if (pressed) return true;
+        keyboard_focus_lost();
+        return true;
+    }
+
+    if (name == "shift") {
+        if (pressed == keyboard_shift_) return true;
+        keyboard_shift_ = pressed;
+        if (!pressed) keyboard_held_keys_.erase(name);
+        else keyboard_held_keys_.insert(name);
+        const auto accepted = execute(
             {"modifier.shift.v1", {{"active", pressed}}, {}, 0});
-    if (pressed && key.size() == 1 && key[0] >= '1' && key[0] <= '8')
-        return press_pad(static_cast<std::size_t>(key[0] - '1'));
-    if (pressed && key.size() == 2 && key[0] == 'f' && key[1] >= '1' &&
-        key[1] <= '8')
-        return select_page(static_cast<std::size_t>(key[1] - '1'));
+        (void)set_reference_shift(pressed);
+        return accepted;
+    }
+
+    // Text entry and confirmation dialogs own printable keys. This prevents
+    // a project name or browser filter from accidentally launching a pad or
+    // changing a page. Navigation remains available for the shared modal.
+    const auto text_entry = state_.text_entry.visible;
+    const auto modal = state_.shell.modal_active;
+    if (text_entry) {
+        if (!pressed) return true;
+        if (name == "backspace") return text_entry_action("backspace");
+        if (name == "left" || name == "right") return text_entry_action(name);
+        if (name == "enter" || name == "return") return text_entry_action("confirm");
+        if (name == "escape") return text_entry_action("cancel");
+        if (name.size() == 1 && std::isprint(static_cast<unsigned char>(name[0])))
+            return text_entry_insert(name);
+        return true;
+    }
+    if (modal && pressed && name != "enter" && name != "return" &&
+        name != "escape" && name != "up" && name != "down" &&
+        name != "left" && name != "right" && name != "tab")
+        return true;
+
+    // Slint may report a repeated key-down while a key is held. Semantic
+    // buttons are edge-triggered here; repeatable navigation is deliberately
+    // mapped below and may be driven by the host's repeat events.
+    const auto already_held = keyboard_held_keys_.contains(name);
+    if (pressed) {
+        if (already_held) return true;
+        keyboard_held_keys_.insert(name);
+    } else {
+        keyboard_held_keys_.erase(name);
+    }
+
+    const auto pad_index = [&]() -> std::optional<std::size_t> {
+        if (name.size() == 1 && name[0] >= '1' && name[0] <= '8')
+            return static_cast<std::size_t>(name[0] - '1');
+        static constexpr std::string_view pads = "zxcvbnm,";
+        if (name.size() == 1) {
+            const auto position = pads.find(name[0]);
+            if (position != std::string_view::npos)
+                return 8 + position;
+        }
+        return std::nullopt;
+    };
+    if (const auto pad = pad_index())
+        return press_pad(*pad, pressed);
+
+    if (name.size() == 2 && name[0] == 'f' && name[1] >= '1' &&
+        name[1] <= '8' && pressed) {
+        (void)set_reference_shift(keyboard_shift_);
+        return select_reference_page(static_cast<std::size_t>(name[1] - '1'));
+    }
+
+    // QWERTY's home row is the eight contextual function buttons. Their
+    // assignments are refreshed from the same contextual state as hardware.
+    if (pressed && name.size() == 1) {
+        static constexpr std::string_view functions = "qwertyui";
+        const auto position = functions.find(name[0]);
+        if (position != std::string_view::npos)
+            return invoke_function(position);
+    }
+
+    if (pressed && name.starts_with("f") && name.size() >= 2 &&
+        name.size() <= 3) {
+        std::size_t number{};
+        for (const auto digit : std::string_view(name).substr(1)) {
+            if (digit < '0' || digit > '9') {
+                number = 0;
+                break;
+            }
+            number = number * 10 + static_cast<std::size_t>(digit - '0');
+        }
+        if (number >= 9 && number <= 16)
+            return turn_encoder(number - 9, keyboard_shift_ ? -1.0 : 1.0,
+                                 keyboard_shift_);
+    }
+
+    if (name == "[" || name == "]") {
+        if (!pressed) return true;
+        return execute({"navigation.adjust.v1",
+                        {{"steps", (name == "[")
+                                        ? (keyboard_shift_ ? -0.1 : -1.0)
+                                        : (keyboard_shift_ ? 0.1 : 1.0)}},
+                        {}, 0});
+    }
+
+    if (!pressed) {
+        if (name == "'")
+            return execute({"performance.fill-set.v1", {{"active", false}}, {}, 0});
+        if (name == "\\")
+            return execute({"performance.note-repeat-end.v1", {}, {}, 0});
+        return true;
+    }
+
+    if (name == "space")
+        return invoke_action(keyboard_shift_ ? "transport.restart.v1"
+                                             : (state_.shell.playing
+                                                    ? "transport.stop.v1"
+                                                    : "transport.play.v1"));
+    if (name == "up" || name == "left")
+        return invoke_action(keyboard_shift_ ? "navigation.page-previous.v1"
+                                             : "navigation.focus-previous.v1");
+    if (name == "down" || name == "right")
+        return invoke_action(keyboard_shift_ ? "navigation.page-next.v1"
+                                             : "navigation.focus-next.v1");
+    if (name == "pageup") return invoke_action("navigation.page-previous.v1");
+    if (name == "pagedown") return invoke_action("navigation.page-next.v1");
+    if (name == "home") return invoke_action("navigation.first.v1");
+    if (name == "end") return invoke_action("navigation.last.v1");
+    if (name == "tab")
+        return invoke_action(keyboard_shift_ ? "navigation.focus-previous.v1"
+                                             : "navigation.focus-next.v1");
+    if (name == "enter" || name == "return")
+        return invoke_action(keyboard_shift_ ? "project.save-request.v1"
+                                             : "navigation.confirm.v1");
+    if (name == "escape") return invoke_action("navigation.cancel.v1");
+
+    // Editing cluster. Shift selects the physical secondary action where the
+    // reference profile defines one; unsupported combinations remain harmless.
+    const auto editing = [&]() -> std::string_view {
+        if (name == "a") return "track.mute-toggle.v1";
+        if (name == "s") return keyboard_shift_ ? "track.solo-clear.v1"
+                                                 : "track.solo-toggle.v1";
+        if (name == "d") return keyboard_shift_ ? "track.record-arm-clear.v1"
+                                                 : "track.record-arm-toggle.v1";
+        if (name == "f") return "track.next.v1";
+        if (name == "g") return keyboard_shift_ ? "step.page-next.v1"
+                                                 : "track.previous.v1";
+        if (name == "h") return "step.toggle.v1";
+        if (name == "j") return keyboard_shift_ ? "edit.redo.v1"
+                                                 : "edit.undo.v1";
+        if (name == "l") return keyboard_shift_ ? "clipboard.paste.v1"
+                                                 : "clipboard.copy-selection.v1";
+        return {};
+    }();
+    if (!editing.empty()) return invoke_action(std::string(editing));
+
+    if (name == "9") return transport_record();
+    if (name == "0")
+        return invoke_action(keyboard_shift_ ? "transport.panic.v1"
+                                             : "transport.stop.v1");
+    if (name == "o")
+        return invoke_action(keyboard_shift_ ? "transport.count-in-configure.v1"
+                                             : "transport.metronome-toggle.v1");
+    if (name == "p") return invoke_action("transport.tap-tempo.v1");
+    if (name == ";")
+        return invoke_action(keyboard_shift_ ? "timing.swing-open.v1"
+                                             : "timing.quantization-open.v1");
+    if (name == "'")
+        return execute({"performance.fill-set.v1", {{"active", true}}, {}, 0});
+    if (name == "\\")
+        return invoke_action("performance.note-repeat-division-next.v1");
+    if (name == ".") return invoke_action("transport.loop-toggle.v1");
+
     last_error_ = "Keyboard action is unavailable";
     return false;
+}
+
+void SlintFrontendAdapter::keyboard_focus_lost() noexcept {
+    for (const auto &key : keyboard_held_keys_) {
+        if (key.size() == 1) {
+            static constexpr std::string_view pads = "12345678zxcvbnm,";
+            if (pads.find(key[0]) != std::string_view::npos) {
+                std::size_t index{};
+                if (key[0] >= '1' && key[0] <= '8') index = key[0] - '1';
+                else index = 8 + std::string_view("zxcvbnm,").find(key[0]);
+                (void)press_pad(index, false);
+            }
+        }
+    }
+    keyboard_held_keys_.clear();
+    if (keyboard_shift_) {
+        keyboard_shift_ = false;
+        (void)execute({"modifier.shift.v1", {{"active", false}}, {}, 0});
+        (void)set_reference_shift(false);
+    }
 }
 
 } // namespace neurogenic
