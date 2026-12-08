@@ -284,7 +284,11 @@ int main() {
          "1.0.0", 1, 2, 6, "Gain", "NEUROGENIC", true},
         {true, true}, error));
     const auto *effect = registry.resolve("clap.org.neurogenic.fixture.gain");
-    assert(effect && effect->category == DeviceCategory::audio_effect);
+    assert(effect && effect->category == DeviceCategory::audio_effect &&
+           effect->parameters.size() == 1 &&
+           effect->parameters[0].id.value == "clap.param.42" &&
+           effect->parameters[0].group == "Fixture" &&
+           effect->parameters[0].automatable && !effect->parameters[0].read_only);
     DeviceGraphConfiguration effect_configuration;
     DeviceInstanceConfiguration graph_effect;
     graph_effect.category = DeviceCategory::audio_effect;
@@ -292,6 +296,8 @@ int main() {
     graph_effect.state.type.value = effect->type.value;
     graph_effect.state.instance.value = 102;
     graph_effect.state.state_format = effect->state_format;
+    graph_effect.state.parameter_values.push_back(
+        {effect->parameters[0].id, 0.5F});
     effect_configuration.instances.push_back(graph_effect);
     PreparedDeviceGraph effect_graph;
     assert(effect_graph.prepare(effect_configuration, registry, graph_spec, error));
@@ -304,8 +310,15 @@ int main() {
         effect_graph.deactivate();
     });
     effect_audio.join();
-    assert(std::fabs(effect_left[0] - 0.5F) < 0.0001F &&
-           std::fabs(effect_right[0] + 0.5F) < 0.0001F);
+    assert(std::fabs(effect_left[0] - 0.75F) < 0.0001F &&
+           std::fabs(effect_right[0] + 0.75F) < 0.0001F);
+    std::vector<DeviceInstanceState> effect_states;
+    assert(effect_graph.capture_states(effect_states, error) &&
+           effect_states.size() == 1 &&
+           effect_states[0].parameter_values.size() == 1 &&
+           effect_states[0].parameter_values[0].id.value == "clap.param.42" &&
+           std::fabs(effect_states[0].parameter_values[0].value - 0.5F) < 0.0001F &&
+           effect_states[0].opaque.size() == sizeof(double));
     DeviceInstanceState captured;
     assert(adapter.capture_state(captured, error) && captured.opaque.size() == sizeof(double));
     adapter.deactivate();

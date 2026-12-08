@@ -68,6 +68,17 @@ int main() {
     continuous.step = 0.01F;
     require(quantize_device_parameter(continuous, 0.625F) == 0.625F,
             "continuous authored values were destructively step-quantized");
+    DeviceParameterDescriptor read_only = continuous;
+    read_only.id.value = "meter";
+    read_only.name = "Meter";
+    read_only.read_only = true;
+    read_only.automatable = false;
+    require(validate_device_parameter_descriptor(read_only, error), error.c_str());
+    auto read_only_device = *registry.resolve(proof_rich_instrument_type);
+    read_only_device.type.value = "org.neurogenic.test.read-only";
+    read_only_device.parameters = {read_only};
+    require(registry.register_device(std::move(read_only_device), {}, error),
+            error.c_str());
 
     DeviceDescriptor page_device;
     page_device.type.value = "org.neurogenic.test.pages";
@@ -107,6 +118,21 @@ int main() {
     require(service.adjust({41}, {"mode"}, 1, false, error), error.c_str());
     require(admitted.back().runtime_parameter == 5 && admitted.back().value == 1,
             "enumerated adjustment was incorrect");
+    DeviceGraphConfiguration read_only_configuration;
+    DeviceInstanceConfiguration read_only_instance;
+    read_only_instance.category = DeviceCategory::instrument;
+    read_only_instance.state.type.value = "org.neurogenic.test.read-only";
+    read_only_instance.state.instance.value = 77;
+    read_only_instance.state.state_format.value = 1;
+    read_only_instance.state.parameter_values = {{{"meter"}, 0.25F}};
+    read_only_configuration.instances.push_back(read_only_instance);
+    DeviceParameterService read_only_service(registry,
+        [](const DeviceEvent &) { return true; });
+    require(read_only_service.adopt_configuration(read_only_configuration, error),
+            error.c_str());
+    require(!read_only_service.set({77}, {"meter"}, 0.5F, 0, error) &&
+                error == "device parameter is unavailable",
+            "read-only parameter accepted an authored edit");
     const auto base = service.snapshot().instances[0].parameters[0].value;
     require(service.modulation({41}, {"gain"}, 0.8F, 3, error), error.c_str());
     require(service.snapshot().instances[0].parameters[0].value == base,

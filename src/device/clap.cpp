@@ -385,6 +385,37 @@ bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPol
     impl_->topology_ = {instrument, static_cast<std::uint8_t>(input_count), 2};
     impl_->state = state; impl_->spec = spec;
     if (!discover_parameters(error)) { rollback(); return false; }
+    // Apply authored values by stable CLAP ID before activation. This keeps
+    // project restoration on the control thread and uses the plugin's normal
+    // parameter contract rather than reaching into plugin state.
+    if (const auto *params = static_cast<const clap_plugin_params_t *>(
+            impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_PARAMS));
+        params && params->flush) {
+        for (const auto &value : state.parameter_values) {
+            if (!value.id.value.starts_with("clap.param.")) continue;
+            const auto text = value.id.value.substr(std::strlen("clap.param."));
+            std::uint32_t id{};
+            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id);
+            if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) continue;
+            const auto found = std::find_if(impl_->parameters_.begin(), impl_->parameters_.end(),
+                [&](const auto &parameter) { return parameter.id == id; });
+            if (found == impl_->parameters_.end() ||
+                (found->flags & CLAP_PARAM_IS_READONLY) != 0) continue;
+            impl_->event_count = 1;
+            auto &event = impl_->events[0].parameter;
+            event = {};
+            event.header = {sizeof(clap_event_param_value_t), 0,
+                            CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+            event.param_id = id;
+            event.value = (found->flags & CLAP_PARAM_IS_STEPPED) != 0
+                ? std::round(std::clamp(value.value, static_cast<float>(found->min_value),
+                                        static_cast<float>(found->max_value)))
+                : std::clamp(static_cast<double>(value.value), found->min_value,
+                             found->max_value);
+            params->flush(impl_->plugin, &impl_->input_events, &impl_->output_events);
+            impl_->event_count = 0;
+        }
+    }
     if (!state.opaque.empty() && !restore_state(state, error)) { rollback(); return false; }
     if (!impl_->plugin->activate(impl_->plugin, spec.sample_rate, 1,
                                  spec.maximum_block_size)) {
@@ -464,6 +495,11 @@ bool PreparedPlugin::discover_parameters(std::string &error) {
         discovered.push_back({info.id, info.flags, info.name, info.module,
                                       info.min_value, info.max_value, info.default_value, value});
     }
+    // IDs were validated unique above, so an in-place sort is sufficient and
+    // avoids libstdc++'s temporary buffer path in allocator-instrumented host
+    // tests.
+    std::sort(discovered.begin(), discovered.end(),
+              [](const auto &a, const auto &b) { return a.id < b.id; });
     impl_->parameters_ = std::move(discovered);
     error.clear(); return true;
 }
@@ -634,12 +670,32 @@ void PreparedPlugin::deactivate() noexcept {
 bool PreparedPlugin::capture_state(DeviceInstanceState &state, std::string &error) const {
     if (!impl_->plugin || std::this_thread::get_id() != impl_->control_thread || impl_->processing || impl_->unusable) { error = "CLAP state capture requires an inactive control-thread instance"; return false; }
     const auto *extension = static_cast<const clap_plugin_state_t *>(impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_STATE));
-    if (!extension || !extension->save) { state = impl_->state; error.clear(); return true; }
-    StateWrite output;
-    const clap_ostream_t stream{&output, &write_state};
-    if (!extension->save(impl_->plugin, &stream)) { error = "CLAP state save failed"; return false; }
     auto next = impl_->state;
-    next.opaque.assign(output.bytes.begin(), output.bytes.begin() + output.size);
+    if (extension && extension->save) {
+        StateWrite output;
+        const clap_ostream_t stream{&output, &write_state};
+        if (!extension->save(impl_->plugin, &stream)) {
+            error = "CLAP state save failed"; return false;
+        }
+        next.opaque.assign(output.bytes.begin(), output.bytes.begin() + output.size);
+    }
+    next.parameter_values.clear();
+    next.parameter_values.reserve(impl_->parameters_.size());
+    const auto *params = static_cast<const clap_plugin_params_t *>(
+        impl_->plugin->get_extension(impl_->plugin, CLAP_EXT_PARAMS));
+    for (const auto &parameter : impl_->parameters_) {
+        double value = parameter.value;
+        if (params && params->get_value &&
+            (!params->get_value(impl_->plugin, parameter.id, &value) ||
+             !std::isfinite(value) || value < parameter.min_value ||
+             value > parameter.max_value)) {
+            error = "CLAP parameter state capture failed";
+            return false;
+        }
+        next.parameter_values.push_back(
+            {{"clap.param." + std::to_string(parameter.id)},
+             static_cast<float>(value)});
+    }
     state = std::move(next); error.clear(); return true;
 }
 bool PreparedPlugin::ready() const noexcept { return impl_->plugin != nullptr && impl_->active && impl_->processing; }
@@ -713,12 +769,26 @@ bool register_plugin(DeviceRegistry &registry, const PluginIdentity &identity,
         mapped.name = parameter.name;
         mapped.short_label = parameter.name;
         mapped.description = parameter.module;
+        mapped.group = parameter.module.empty() ? "Parameters" : parameter.module;
+        mapped.group_id = parameter.module.empty() ? "parameters" : parameter.module;
+        mapped.page = mapped.group;
+        mapped.page_id = mapped.group_id;
         mapped.minimum = static_cast<float>(parameter.min_value);
         mapped.maximum = static_cast<float>(parameter.max_value);
         mapped.default_value = static_cast<float>(parameter.default_value);
         mapped.step = (parameter.flags & CLAP_PARAM_IS_STEPPED) ? 1.0F :
                       (mapped.maximum - mapped.minimum) / 100.0F;
-        mapped.kind = (parameter.flags & CLAP_PARAM_IS_ENUM) ? DeviceParameterKind::enumeration : DeviceParameterKind::continuous;
+        mapped.kind = (parameter.flags & CLAP_PARAM_IS_ENUM)
+            ? DeviceParameterKind::enumeration
+            : ((parameter.flags & CLAP_PARAM_IS_STEPPED)
+                   ? DeviceParameterKind::integer
+                   : DeviceParameterKind::continuous);
+        mapped.automatable = (parameter.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0;
+        mapped.read_only = (parameter.flags & CLAP_PARAM_IS_READONLY) != 0;
+        if (mapped.read_only) mapped.automatable = false;
+        mapped.preferred_order = static_cast<std::uint16_t>(
+            std::min<std::size_t>(descriptor.parameters.size(),
+                                  std::numeric_limits<std::uint16_t>::max()));
         descriptor.parameters.push_back(std::move(mapped));
     }
     return registry.register_device(std::move(descriptor), {}, error);

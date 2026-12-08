@@ -2158,12 +2158,24 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
     std::vector<const DeviceInstanceConfiguration *> ordered;
     ordered.reserve(configuration.instances.size());
     for (const auto &entry : configuration.instances) ordered.push_back(&entry);
-    std::stable_sort(ordered.begin(), ordered.end(), [](const auto *a,
-                                                        const auto *b) {
+    // Keep source order for same-track/same-category entries without
+    // std::stable_sort's temporary buffer. This is control-thread work, but
+    // the no-temporary-buffer form also keeps allocator-instrumented lifecycle
+    // validation deterministic.
+    const auto precedes = [](const auto *a, const auto *b) {
         if (a->track != b->track) return a->track < b->track;
         return a->category == DeviceCategory::instrument &&
                b->category != DeviceCategory::instrument;
-    });
+    };
+    for (std::size_t index = 1; index < ordered.size(); ++index) {
+        const auto *value = ordered[index];
+        std::size_t position = index;
+        while (position && precedes(value, ordered[position - 1])) {
+            ordered[position] = ordered[position - 1];
+            --position;
+        }
+        ordered[position] = value;
+    }
     for (const auto *configuration_pointer : ordered) {
         const auto &configuration_entry = *configuration_pointer;
         if (active_track != configuration_entry.track) {
@@ -2570,7 +2582,15 @@ bool PreparedDeviceGraph::capture_states(std::vector<DeviceInstanceState> &out,
     std::vector<DeviceInstanceState> candidate;
     candidate.reserve(runtime_->entries.size());
     for (const auto &entry : runtime_->entries) {
-        candidate.push_back(entry.state);
+        auto state = entry.state;
+        if (entry.processor && !entry.processor->capture_state(state, error))
+            return false;
+        // The graph is the acknowledged authority for host-authored event
+        // values. Some native processors retain their preparation snapshot;
+        // preserve the graph's event-reconciled values while accepting any
+        // processor-owned opaque/current state returned above.
+        state.parameter_values = entry.state.parameter_values;
+        candidate.push_back(std::move(state));
     }
     out = std::move(candidate); error.clear(); return true;
 }

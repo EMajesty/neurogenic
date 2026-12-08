@@ -146,4 +146,10 @@ consumers.
   callback-owned processing, transactional graph preparation, and callback
   retirement before control-thread reclamation. Active graph preparation is
   rejected until quiescence; generic UI and persistence remain out of scope.
+- 105D: completed generic CLAP parameter descriptors, stable-ID parameter
+  banking through the existing Sound/FX/controller surfaces, transactional
+  project state and bounded opaque-state persistence, plus missing-plugin and
+  native-project compatibility coverage. No native plugin GUI or new physical
+  controller layout is introduced. Physical and subjective acceptance remain
+  separate gates.
 - 106: VST3 adapter after CLAP evidence.
