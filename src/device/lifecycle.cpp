@@ -2134,6 +2134,10 @@ bool PreparedDeviceGraph::prepare(const DeviceGraphConfiguration &configuration,
                                   const DeviceRegistry &registry,
                                   const DevicePrepareSpecification &spec,
                                   std::string &error) {
+    if (runtime_ && runtime_->active.load(std::memory_order_acquire)) {
+        error = "cannot prepare an active device graph; deactivate it first";
+        return false;
+    }
     if (!spec.maximum_block_size || !spec.maximum_events ||
         spec.maximum_events > maximum_events_per_block ||
         configuration.instances.size() > configuration.maximum_instances) {

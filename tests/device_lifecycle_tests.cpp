@@ -177,6 +177,33 @@ int main() {
     }
     routed_graph.deactivate();
 
+    // Preparing over a live graph must not destroy processors that still own
+    // callback state. Once quiescent, a failed replacement remains
+    // transactional and leaves the previous prepared runtime usable.
+    PreparedDeviceGraph replacement_guard;
+    require(replacement_guard.prepare(routed_effects, registry, routed_spec,
+                                      error), error);
+    const auto original_generation = replacement_guard.generation();
+    const auto original_instances = replacement_guard.instance_count();
+    replacement_guard.activate();
+    DeviceGraphConfiguration invalid_replacement = routed_effects;
+    invalid_replacement.instances[1].state.instance =
+        invalid_replacement.instances[0].state.instance;
+    require(!replacement_guard.prepare(invalid_replacement, registry,
+                                       routed_spec, error) &&
+                error == "cannot prepare an active device graph; deactivate it first",
+            "active graph replacement was not rejected before runtime destruction");
+    require(replacement_guard.generation() == original_generation &&
+                replacement_guard.instance_count() == original_instances,
+            "active graph replacement changed the live runtime");
+    replacement_guard.deactivate();
+    require(!replacement_guard.prepare(invalid_replacement, registry,
+                                       routed_spec, error),
+            "invalid graph replacement unexpectedly succeeded");
+    require(replacement_guard.generation() == original_generation &&
+                replacement_guard.instance_count() == original_instances,
+            "failed graph replacement was not transactional");
+
     // The production granular insert consumes the ordinary effect input. A
     // fully dry prepared state is exact; a wet state fills and reads the
     // bounded live history without assets or a parallel routing path.

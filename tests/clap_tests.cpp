@@ -119,12 +119,26 @@ int main() {
     assert(adapter.parameters()[0].id == 42 && adapter.parameters()[0].name == "Gain");
     assert(std::fabs(adapter.normalized_to_plain(0, 0.0) + 1.0) < 0.0001);
     assert(std::fabs(adapter.normalized_to_plain(0, 1.0) - 1.0) < 0.0001);
-    adapter.activate();
     error.reserve(64);
-    assert(adapter.start_processing(error));
+    std::atomic<bool> adapter_owner_ready{};
+    std::atomic<bool> adapter_owner_release{};
+    std::thread adapter_audio([&] {
+        adapter.activate();
+        adapter_owner_ready.store(true, std::memory_order_release);
+        while (!adapter_owner_release.load(std::memory_order_acquire))
+            std::this_thread::yield();
+        adapter.stop_processing();
+    });
+    while (!adapter_owner_ready.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    assert(adapter.ready());
     std::thread wrong_thread([&adapter] { adapter.stop_processing(); });
     wrong_thread.join();
     assert(adapter.ready());
+    std::thread wrong_start([&adapter, &error] {
+        assert(!adapter.start_processing(error));
+    });
+    wrong_start.join();
     std::array<float, 64> left{}, right{}, out_left{}, out_right{};
     left.fill(1.0F); right.fill(-1.0F);
     DeviceProcessContext context{left, right, out_left, out_right, {}, {}, {}, 48000};
@@ -151,20 +165,28 @@ int main() {
                        [](float value) { return std::fabs(value - 0.5F) < 0.0001F; }));
     assert(std::all_of(out_left.begin() + 4, out_left.end(),
                        [](float value) { return std::fabs(value - 0.25F) < 0.0001F; }));
-    adapter.stop_processing();
     clap::PreparedPlugin independent;
-    assert(independent.prepare_clap({"clap", "org.neurogenic.fixture.gain", CLAP_CALLBACK_PATH, "1.0.0", 1, 2, 6, "Fixture", "NEUROGENIC", true}, {true, true}, spec, state, error));
-    independent.activate();
-    assert(independent.start_processing(error));
+    assert(independent.prepare_clap({"clap", "org.neurogenic.fixture.gain", fixture, "1.0.0", 1, 2, 6, "Fixture", "NEUROGENIC", true}, {true, true}, spec, state, error));
+    std::atomic<bool> independent_owner_ready{};
+    std::atomic<bool> independent_owner_release{};
+    std::thread independent_audio([&] {
+        independent.activate();
+        independent_owner_ready.store(true, std::memory_order_release);
+        while (!independent_owner_release.load(std::memory_order_acquire))
+            std::this_thread::yield();
+        independent.stop_processing();
+    });
+    while (!independent_owner_ready.load(std::memory_order_acquire))
+        std::this_thread::yield();
     std::array<float, 64> independent_out_left{}, independent_out_right{};
     DeviceEvent independent_parameter{DeviceEventType::parameter, 0, 0, {}, {}, 0.75F};
     DeviceProcessContext independent_context{left, right, independent_out_left, independent_out_right,
                                              std::span<const DeviceEvent>(&independent_parameter, 1), {}, {}, 48000};
     independent.process(independent_context);
     assert(std::fabs(independent_out_left[0] - 0.75F) < 0.0001F);
-    independent.stop_processing();
+    independent_owner_release.store(true, std::memory_order_release);
+    independent_audio.join();
     independent.deactivate();
-    assert(adapter.start_processing(error));
     context.events = {};
     adapter.process(context);
     std::array<clap::HostRequest, 4> requests{};
@@ -186,12 +208,17 @@ int main() {
         adapter.process(context);
     }
     assert(partition_left == out_left && partition_right == out_right);
+    adapter_owner_release.store(true, std::memory_order_release);
+    adapter_audio.join();
     clap::PreparedPlugin instrument;
     DevicePrepareSpecification instrument_spec = spec; instrument_spec.audio_inputs = 0;
     DeviceInstanceState instrument_state; instrument_state.type.value = "clap.org.neurogenic.fixture.instrument";
     assert(instrument.prepare_clap({"clap", "org.neurogenic.fixture.instrument", CLAP_INSTRUMENT_PATH, "1.0.0", 1, 2, 6, "Instrument", "NEUROGENIC", true}, {true, true}, instrument_spec, instrument_state, error));
     assert(instrument.topology().instrument && instrument.topology().audio_inputs == 0);
-    instrument.activate(); assert(instrument.start_processing(error));
+    std::thread instrument_audio([&] {
+        instrument.activate();
+    });
+    instrument_audio.join();
     std::array<float, 8> instrument_out_left{}, instrument_out_right{};
     DeviceEvent note{DeviceEventType::note_on, 3, 0, {}, {}, 1.0F, 60, 0};
     DeviceProcessContext instrument_context{};
@@ -209,7 +236,8 @@ int main() {
     instrument.process(instrument_context);
     assert(std::all_of(instrument_out_left.begin() + 1, instrument_out_left.end(),
                        [](float value) { return value == 0.0F; }));
-    instrument.stop_processing(); instrument.deactivate();
+    std::thread instrument_stop([&] { instrument.stop_processing(); });
+    instrument_stop.join(); instrument.deactivate();
     DeviceRegistry registry;
     if (!clap::register_plugin(
             registry,
@@ -278,7 +306,6 @@ int main() {
     effect_audio.join();
     assert(std::fabs(effect_left[0] - 0.5F) < 0.0001F &&
            std::fabs(effect_right[0] + 0.5F) < 0.0001F);
-    adapter.stop_processing();
     DeviceInstanceState captured;
     assert(adapter.capture_state(captured, error) && captured.opaque.size() == sizeof(double));
     adapter.deactivate();

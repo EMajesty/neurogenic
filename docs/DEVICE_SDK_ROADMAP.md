@@ -141,4 +141,9 @@ consumers.
   note mapping and missing-plugin persistence design.
 - 105B: map CLAP parameters, state and notes into the common revisioned
   authorities; add generic UI/project persistence and a tested graph gate.
+- 105C-R1: completed CLAP graph integration for bounded stereo instruments and
+  effects, including ordinary routing, sample-accurate note/parameter events,
+  callback-owned processing, transactional graph preparation, and callback
+  retirement before control-thread reclamation. Active graph preparation is
+  rejected until quiescence; generic UI and persistence remain out of scope.
 - 106: VST3 adapter after CLAP evidence.

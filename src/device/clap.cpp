@@ -397,8 +397,11 @@ bool PreparedPlugin::prepare_clap(const PluginIdentity &identity, const TrustPol
 
 void PreparedPlugin::activate() noexcept {
     if (!impl_->plugin || !impl_->active || impl_->unusable) return;
-    if (std::this_thread::get_id() == impl_->audio_thread ||
-        std::this_thread::get_id() != impl_->control_thread) {
+    // PreparedDeviceGraph::activate() is callback-bound. The first callback
+    // activation claims the audio owner; a control-thread activation is only
+    // a lifecycle no-op and must not silently appoint the wrong owner.
+    if (std::this_thread::get_id() != impl_->control_thread) {
+        impl_->audio_thread = std::this_thread::get_id();
         std::string ignored;
         (void)start_processing(ignored);
     }
@@ -410,13 +413,13 @@ bool PreparedPlugin::start_processing(std::string &error) noexcept {
         // text reserve the bounded message before entering the audio phase.
         if (error.capacity() >= std::strlen(message)) error.append(message);
     };
-    if (!impl_->plugin || !impl_->active || impl_->processing || impl_->unusable) {
+    if (!impl_->plugin || !impl_->active || impl_->processing || impl_->unusable ||
+        std::this_thread::get_id() != impl_->audio_thread) {
         set_error("CLAP start_processing is out of order"); return false;
     }
     if (!impl_->plugin->start_processing(impl_->plugin)) {
         set_error("CLAP start_processing failed"); return false;
     }
-    impl_->audio_thread = std::this_thread::get_id();
     impl_->processing = true; error.clear(); return true;
 }
 

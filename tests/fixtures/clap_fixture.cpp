@@ -48,7 +48,11 @@ struct FixtureInstance {
 static FixtureInstance *instance(const clap_plugin_t *plugin) {
     return static_cast<FixtureInstance *>(plugin->plugin_data);
 }
-static thread_local FixtureInstance *processing_instance{};
+// The fixture is exercised from a host test thread after the lifecycle owner
+// has been claimed. Keep its tiny test-only state independent of the caller
+// thread so the host can probe wrong-thread lifecycle calls without entering
+// the plugin with a null fixture instance.
+static FixtureInstance *processing_instance{};
 
 static bool init(const clap_plugin_t *) { return true; }
 static void destroy(const clap_plugin_t *plugin) { delete instance(plugin); }

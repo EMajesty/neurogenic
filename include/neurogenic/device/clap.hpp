@@ -104,12 +104,13 @@ struct InstrumentTopology {
 
 // A prepared, in-process CLAP instance. The object is created, prepared,
 // activated, discovered, state-captured/restored, deactivated and destroyed
-// by one control thread. start_processing(), stop_processing(), reset() and
-// process() belong to the audio thread; stop_processing from another thread
-// is deliberately a no-op. The owner must stop processing on the audio thread
-// before deactivation or destruction; destroying a live instance terminates
-// rather than stopping CLAP on the wrong thread. process() is callback-only
-// after successful preparation and owns no resources.
+// by one control thread. The callback-side activate() claims the audio thread;
+// start_processing(), stop_processing(), reset() and process() then belong to
+// that thread. start_processing() from any other thread is rejected and
+// stop_processing from another thread is deliberately a no-op. The owner must
+// stop processing on the audio thread before deactivation or destruction.
+// process() is callback-only after successful preparation and owns no
+// resources.
 class PreparedPlugin final : public DeviceProcessor {
   public:
     PreparedPlugin();
