@@ -1,4 +1,4 @@
-# Development roadmap after 107B
+# Development roadmap after 108B
 
 This roadmap is ordered around practical music creation. Each item reuses
 existing services and has a deterministic verification target.
@@ -18,13 +18,17 @@ existing services and has a deterministic verification target.
    preservation and source-overwrite protection are deterministic checks.
    Physical-input latency, large-file behavior and subjective recording quality
    remain owner gates.
-3. **Granular instrument workflow (completed in 107E).** The existing
+3. **Granular instrument workflow (completed in 107E; presentation pass in
+   108B).** The existing
    controller-oriented Sources/Sound path now has application evidence for
    independent Cloud A/B assignment, sequenced rendering, balance and grain
    edits, macro control, generic preset capture/application, project reopen and
-   missing-file preservation. Remaining gaps are dedicated waveform/activity
-   presentation, arbitrary retained-version catalogues and physical/subjective
-   acceptance; direct mutable history binding remains unsupported by contract.
+   missing-file preservation. The 108B presentation now shows both source
+   identities/readiness, actual loaded-sample waveform peaks, source
+   position/scan values and selected cloud/bank state. Engine grain-activity
+   telemetry, arbitrary retained-version catalogues and
+   physical/subjective acceptance remain open; direct mutable history binding
+   remains unsupported by contract.
 4. **Recording scope decision (P1).** Existing: audio, loop, arrangement and
    bounded live event recording. Missing: multi-track event capture,
    aftertouch and automation/CC capture, or an explicit product boundary. Verify
@@ -50,9 +54,11 @@ existing services and has a deterministic verification target.
    transactional application path; controller/keyboard selection and semantic
    browser-open routing are covered by adapter tests. Display-size and physical
    controller acceptance remain owner gates.
-8. **Dedicated presentation where it earns its cost (P2).** Improve sampler,
-   granular and drum context only where generic banking cannot communicate the
-   workflow. Do not add top-level pages or a mouse-only plugin GUI.
+8. **Dedicated presentation where it earns its cost (P2; granular pass
+   completed in 108B).** Improve sampler and drum context only where generic
+   banking cannot communicate the workflow. Do not add top-level pages or a
+   mouse-only plugin GUI. Any future telemetry must be bounded and published
+   by the engine rather than inferred by the UI.
 
 ## 4. Sound design and DSP
 

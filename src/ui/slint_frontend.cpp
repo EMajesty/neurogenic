@@ -44,6 +44,8 @@ struct PublicationModels {
     std::shared_ptr<slint::VectorModel<SoundModulationItem>> sound_modulation;
     std::shared_ptr<slint::VectorModel<SoundAssetItem>> sound_assets;
     std::shared_ptr<slint::VectorModel<SoundSampleItem>> sound_samples;
+    std::shared_ptr<slint::VectorModel<float>> granular_cloud_a_left,
+        granular_cloud_a_right, granular_cloud_b_left, granular_cloud_b_right;
     std::shared_ptr<slint::VectorModel<MixerChannelItem>> mixer_channels;
     std::shared_ptr<slint::VectorModel<MixerFxItem>> mixer_fx;
     std::shared_ptr<slint::VectorModel<FxOwnerItem>> fx_owners;
@@ -565,6 +567,30 @@ void publish(const SlintUiState &state,
     window->set_sound_instrument_available(state.sound.instrument_available);
     window->set_sound_is_synth(state.sound.synth);
     window->set_sound_is_sample(state.sound.sample);
+    window->set_sound_is_granular(state.sound.granular);
+    window->set_sound_granular_selected_cloud(text(state.sound.granular_selected_cloud));
+    window->set_sound_granular_bank(text(state.sound.granular_bank));
+    window->set_sound_granular_activity(text(state.sound.granular_activity));
+    window->set_sound_granular_cloud_a_source(text(state.sound.granular_clouds[0].source));
+    window->set_sound_granular_cloud_a_status(text(state.sound.granular_clouds[0].status));
+    window->set_sound_granular_cloud_a_position(text(state.sound.granular_clouds[0].position));
+    window->set_sound_granular_cloud_a_scan(text(state.sound.granular_clouds[0].scan));
+    window->set_sound_granular_cloud_b_source(text(state.sound.granular_clouds[1].source));
+    window->set_sound_granular_cloud_b_status(text(state.sound.granular_clouds[1].status));
+    window->set_sound_granular_cloud_b_position(text(state.sound.granular_clouds[1].position));
+    window->set_sound_granular_cloud_b_scan(text(state.sound.granular_clouds[1].scan));
+    publish_model(models.granular_cloud_a_left,
+                  state.sound.granular_clouds[0].waveform_left,
+                  [&](auto value) { window->set_sound_granular_cloud_a_left(value); });
+    publish_model(models.granular_cloud_a_right,
+                  state.sound.granular_clouds[0].waveform_right,
+                  [&](auto value) { window->set_sound_granular_cloud_a_right(value); });
+    publish_model(models.granular_cloud_b_left,
+                  state.sound.granular_clouds[1].waveform_left,
+                  [&](auto value) { window->set_sound_granular_cloud_b_left(value); });
+    publish_model(models.granular_cloud_b_right,
+                  state.sound.granular_clouds[1].waveform_right,
+                  [&](auto value) { window->set_sound_granular_cloud_b_right(value); });
     window->set_sound_subview(text(state.sound.subview));
     window->set_sound_selected_parameter(
         static_cast<int>(state.sound.selected_parameter));
@@ -1288,6 +1314,11 @@ int run_slint_frontend(ApplicationService &application,
         });
         window->on_sound_instrument_selected([&](slint::SharedString instrument) {
             (void)adapter.set_track_instrument(instrument.data());
+            publish(adapter.state(), window);
+        });
+        window->on_sound_granular_cloud_selected([&](int cloud) {
+            if (cloud >= 0)
+                (void)adapter.select_granular_cloud(static_cast<std::size_t>(cloud));
             publish(adapter.state(), window);
         });
         window->on_sound_parameter_selected([&](int index) {

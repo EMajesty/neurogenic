@@ -498,6 +498,7 @@ class ApplicationService {
                                      std::string subview,
                                      std::string &error);
     [[nodiscard]] SliceService &slices() noexcept { return slices_; }
+    [[nodiscard]] const SampleManager &samples() const noexcept { return samples_; }
     [[nodiscard]] SampleAnalysisService &sample_analysis() noexcept {
         return sample_analysis_;
     }

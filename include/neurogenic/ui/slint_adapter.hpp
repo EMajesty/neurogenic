@@ -262,6 +262,12 @@ struct SlintSoundSampleItem {
     std::uint8_t capture_region{};
 };
 
+struct SlintSoundCloudState {
+    std::string label, source, status, position, scan;
+    bool selected{}, assigned{}, available{};
+    std::vector<float> waveform_left, waveform_right;
+};
+
 struct SlintSoundPageState {
     std::uint64_t track_id{};
     std::uint32_t instrument_instance{};
@@ -270,6 +276,9 @@ struct SlintSoundPageState {
         preset_status{"Idle"}, error, capture_source{"master-post-effects"},
         capture_status{"idle"};
     bool synth{}, sample{}, generic{}, instrument_available{};
+    bool granular{};
+    std::string granular_selected_cloud{"Cloud A"}, granular_bank{"Overview"},
+        granular_activity{"Grain activity telemetry unavailable"};
     bool capture_enabled{}, capture_source_available{};
     std::uint64_t capture_valid_frames{};
     std::uint64_t generic_instance{};
@@ -281,6 +290,7 @@ struct SlintSoundPageState {
     std::vector<SlintSoundModulationItem> modulation;
     std::vector<SlintSoundAssetItem> assets;
     std::vector<SlintSoundSampleItem> samples;
+    std::array<SlintSoundCloudState, 2> granular_clouds;
     SamplePlaybackSettings sample_settings;
 };
 
@@ -691,6 +701,7 @@ class SlintFrontendAdapter {
                                          std::string value = {});
     [[nodiscard]] bool set_waveform_view(float zoom, float offset);
     [[nodiscard]] bool select_sound_subview(std::string subview);
+    [[nodiscard]] bool select_granular_cloud(std::size_t cloud);
     [[nodiscard]] bool set_track_instrument(std::string instrument_id);
     [[nodiscard]] bool adjust_sound_parameter(std::size_t index, double steps);
     [[nodiscard]] bool select_sound_parameter(std::size_t index);

@@ -32,3 +32,15 @@
 - Run `nix build`, `nix flake check`, and the headless smoke test before every
   commit that changes C++, CMake, dependencies, adapters, Nix, or CI. Only defer
   tests requiring physical hardware or subjective listening, and document them.
+
+## Validated development build workflow
+
+- Use `build/105d-dev` for dependency-enabled development builds and serial CTest.
+- Use `build/105e-slint` for integrated Slint compilation.
+- Use `build/105d-sanitize` for focused sanitizer checks where available.
+- Do not use the stale `build/dev` tree for milestone acceptance. If an
+  established tree becomes invalid, create a fresh equivalent tree rather than
+  masking failures.
+- Limit compilation to four concurrent jobs and run CTest serially. Reuse
+  cached dependency sources.
+- Do not attempt full Nix builds inside the restricted Codex sandbox.

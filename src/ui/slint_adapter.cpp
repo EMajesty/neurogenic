@@ -1595,6 +1595,7 @@ bool SlintFrontendAdapter::refresh() {
 
     next.sound.subview = state_.sound.subview.empty() ? "instrument"
                                                        : state_.sound.subview;
+    next.sound.granular_selected_cloud = state_.sound.granular_selected_cloud;
     next.sound.preset_library = state_.sound.preset_library;
     next.sound.preset_id = state_.sound.preset_id;
     next.sound.selected_parameter = state_.sound.selected_parameter;
@@ -1633,6 +1634,7 @@ bool SlintFrontendAdapter::refresh() {
                        candidate.category == DeviceCategory::instrument;
             }); generic != snapshot.generic_devices.instances.end()) {
         next.sound.generic = true;
+        next.sound.granular = generic->type.value == "synth.granular.v1";
         next.sound.generic_instance = generic->instance.value;
         next.sound.instrument_id = generic->type.value;
         next.sound.instrument_available = !generic->missing;
@@ -1680,6 +1682,78 @@ bool SlintFrontendAdapter::refresh() {
                           : "Unassigned",
                     volatile_capture ? "Commit before saving project"
                     : asset ? "Ready" : "Select a project sample", asset != 0});
+            }
+            if (next.sound.granular) {
+                next.sound.granular_bank = snapshot.generic_devices.selected_context.empty()
+                    ? "Overview" : snapshot.generic_devices.selected_context;
+                next.sound.granular_activity =
+                    "Engine activity telemetry unavailable (static snapshot)";
+                const auto parameter_value = [&](std::string_view suffix) {
+                    const auto id = std::string("cloud-") +
+                        (suffix.starts_with("a-") ? "a-" : "b-") +
+                        std::string(suffix.substr(2));
+                    const auto parameter = std::find_if(
+                        descriptor->parameters.begin(), descriptor->parameters.end(),
+                        [&](const auto &candidate) { return candidate.id.value == id; });
+                    if (parameter == descriptor->parameters.end()) return std::string("--");
+                    const auto value = std::find_if(
+                        generic->parameters.begin(), generic->parameters.end(),
+                        [&](const auto &candidate) { return candidate.id.value == id; });
+                    return value == generic->parameters.end()
+                        ? std::string("--") : format_device_parameter(*parameter, value->value);
+                };
+                for (std::size_t cloud = 0; cloud < 2; ++cloud) {
+                    auto &view = next.sound.granular_clouds[cloud];
+                    const auto prefix = std::string(cloud == 0 ? "cloud-a-" : "cloud-b-");
+                    view.label = cloud == 0 ? "Cloud A" : "Cloud B";
+                    view.selected = next.sound.granular_selected_cloud == view.label;
+                    view.position = parameter_value(cloud == 0 ? "a-position" : "b-position");
+                    view.scan = parameter_value(cloud == 0 ? "a-scan-speed" : "b-scan-speed");
+                    const auto asset = cloud < generic->assets.size()
+                        ? generic->assets[cloud].value : 0;
+                    if (asset == 0) {
+                        view.source = "No source assigned";
+                        view.status = "Unassigned";
+                        continue;
+                    }
+                    if ((asset & (1ULL << 63U)) != 0) {
+                        view.source = "Retained region " +
+                            std::to_string(asset & ~(1ULL << 63U));
+                        view.status = "Commit required for persistence";
+                        view.assigned = true;
+                        continue;
+                    }
+                    const auto slot_id = static_cast<std::uint32_t>(asset - 1);
+                    const auto slot = std::find_if(snapshot.sample_slots.begin(),
+                        snapshot.sample_slots.end(), [&](const auto &candidate) {
+                            return candidate.id.value == slot_id;
+                        });
+                    view.source = slot == snapshot.sample_slots.end() ||
+                            slot->source_path.empty()
+                        ? "Sample slot " + std::to_string(slot_id)
+                        : slot->source_path.filename().string();
+                    view.assigned = true;
+                    if (slot == snapshot.sample_slots.end() || !slot->has_sample) {
+                        view.status = "Missing source";
+                        continue;
+                    }
+                    view.status = slot->state == SampleSlotLoadState::loaded
+                        ? "Ready" : sample_slot_state_name(slot->state);
+                    if (slot->state != SampleSlotLoadState::loaded) continue;
+                    const auto sample = application_.samples().active_sample(
+                        SampleSlotId{slot_id});
+                    if (!sample) continue;
+                    const auto peaks = build_waveform_peaks(*sample, 64);
+                    view.available = true;
+                    view.waveform_left.reserve(peaks.size());
+                    view.waveform_right.reserve(peaks.size());
+                    for (const auto &peak : peaks) {
+                        view.waveform_left.push_back(std::max(std::abs(peak.left_min),
+                                                              std::abs(peak.left_max)));
+                        view.waveform_right.push_back(std::max(std::abs(peak.right_min),
+                                                               std::abs(peak.right_max)));
+                    }
+                }
             }
         }
     }
@@ -4571,6 +4645,34 @@ bool SlintFrontendAdapter::select_sound_subview(std::string subview) {
         return false;
     }
     state_.sound.subview = std::move(subview);
+    ++local_revision_;
+    return refresh();
+}
+
+bool SlintFrontendAdapter::select_granular_cloud(std::size_t cloud) {
+    if (!state_.sound.granular || cloud > 1) {
+        last_error_ = "Granular cloud selection is unavailable";
+        state_.shell.notification = last_error_;
+        return false;
+    }
+    state_.sound.granular_selected_cloud = cloud == 0 ? "Cloud A" : "Cloud B";
+    state_.sound.selected_asset = cloud;
+    const auto instance = state_.sound.generic_instance;
+    if (!execute({"device.instance-select.v1",
+                  {{"instance_id", static_cast<std::int64_t>(instance)}}, {}, 0}))
+        return false;
+    const auto context = cloud == 0 ? "cloud-a-source" : "cloud-b-source";
+    const auto snapshot = application_.snapshot();
+    const auto page = std::find_if(snapshot.generic_devices.pages.begin(),
+        snapshot.generic_devices.pages.end(), [&](const auto &candidate) {
+            return candidate.context_id == context;
+        });
+    if (page != snapshot.generic_devices.pages.end()) {
+        const auto index = static_cast<std::int64_t>(
+            page - snapshot.generic_devices.pages.begin());
+        if (!execute({"device.parameter-page-select.v1", {{"page", index}}, {}, 0}))
+            return false;
+    }
     ++local_revision_;
     return refresh();
 }

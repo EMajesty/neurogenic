@@ -148,6 +148,22 @@ export component PerformanceWindow inherits Window {
     in property <string> sound-instrument: "None";
     in property <string> sound-instrument-id: "";
     in property <bool> sound-instrument-available: false;
+    in property <bool> sound-is-granular: false;
+    in property <string> sound-granular-selected-cloud: "Cloud A";
+    in property <string> sound-granular-bank: "Overview";
+    in property <string> sound-granular-activity: "";
+    in property <[float]> sound-granular-cloud-a-left;
+    in property <[float]> sound-granular-cloud-a-right;
+    in property <[float]> sound-granular-cloud-b-left;
+    in property <[float]> sound-granular-cloud-b-right;
+    in property <string> sound-granular-cloud-a-source: "No source assigned";
+    in property <string> sound-granular-cloud-a-status: "Unassigned";
+    in property <string> sound-granular-cloud-a-position: "--";
+    in property <string> sound-granular-cloud-a-scan: "--";
+    in property <string> sound-granular-cloud-b-source: "No source assigned";
+    in property <string> sound-granular-cloud-b-status: "Unassigned";
+    in property <string> sound-granular-cloud-b-position: "--";
+    in property <string> sound-granular-cloud-b-scan: "--";
     in property <bool> sound-is-synth: false;
     in property <bool> sound-is-sample: false;
     in property <string> sound-subview: "instrument";
@@ -295,7 +311,7 @@ export component PerformanceWindow inherits Window {
     callback recording-quantization-selected(string);
     callback recording-loop-selected(int);
     callback recording-closed();
-    callback sound-subview-selected(string); callback sound-instrument-selected(string);
+    callback sound-subview-selected(string); callback sound-instrument-selected(string); callback sound-granular-cloud-selected(int);
     callback sound-parameter-selected(int); callback sound-parameter-adjusted(int, int);
     callback sound-sample-action(string); callback sound-modulation-selected(int);
     callback sound-modulation-action(string); callback sound-preset-action(string, string, string);
@@ -455,13 +471,17 @@ export component PerformanceWindow inherits Window {
         }
         if root.page-id == "sound": SoundPage {
             vertical-stretch: 1; track: root.sound-track; instrument: root.sound-instrument; instrument-id: root.sound-instrument-id;
-            instrument-available: root.sound-instrument-available; is-synth: root.sound-is-synth; is-sample: root.sound-is-sample;
+            instrument-available: root.sound-instrument-available; is-synth: root.sound-is-synth; is-sample: root.sound-is-sample; is-granular: root.sound-is-granular;
+            granular-selected-cloud: root.sound-granular-selected-cloud; granular-bank: root.sound-granular-bank; granular-activity: root.sound-granular-activity;
+            granular-cloud-a-left: root.sound-granular-cloud-a-left; granular-cloud-a-right: root.sound-granular-cloud-a-right; granular-cloud-b-left: root.sound-granular-cloud-b-left; granular-cloud-b-right: root.sound-granular-cloud-b-right;
+            granular-cloud-a-source: root.sound-granular-cloud-a-source; granular-cloud-a-status: root.sound-granular-cloud-a-status; granular-cloud-a-position: root.sound-granular-cloud-a-position; granular-cloud-a-scan: root.sound-granular-cloud-a-scan;
+            granular-cloud-b-source: root.sound-granular-cloud-b-source; granular-cloud-b-status: root.sound-granular-cloud-b-status; granular-cloud-b-position: root.sound-granular-cloud-b-position; granular-cloud-b-scan: root.sound-granular-cloud-b-scan;
             subview: root.sound-subview; parameters: root.sound-parameters; device-types: root.sound-device-types; modulation: root.sound-modulation; assets: root.sound-assets; samples: root.sound-samples; selected-asset: root.sound-selected-asset; selected-sample: root.sound-selected-sample;
             selected-parameter: root.sound-selected-parameter; selected-modulation: root.sound-selected-modulation;
             sample-mode: root.sound-sample-mode; sample-envelope: root.sound-sample-envelope; sample-tuning: root.sound-sample-tuning;
             preset-status: root.sound-preset-status; error: root.sound-error; preset-library <=> root.sound-preset-library; preset-id <=> root.sound-preset-id;
             capture-source: root.sound-capture-source; capture-status: root.sound-capture-status; capture-enabled: root.sound-capture-enabled; capture-source-available: root.sound-capture-source-available; capture-valid-frames: root.sound-capture-valid-frames;
-            subview-selected(value) => { root.sound-subview-selected(value); } instrument-selected(value) => { root.sound-instrument-selected(value); }
+            subview-selected(value) => { root.sound-subview-selected(value); } instrument-selected(value) => { root.sound-instrument-selected(value); } granular-cloud-selected(value) => { root.sound-granular-cloud-selected(value); }
             parameter-selected(index) => { root.sound-parameter-selected(index); } parameter-adjusted(index, steps) => { root.sound-parameter-adjusted(index, steps); }
             sample-action(action) => { root.sound-sample-action(action); } modulation-selected(index) => { root.sound-modulation-selected(index); }
             modulation-action(action) => { root.sound-modulation-action(action); } preset-action(action, library, id) => { root.sound-preset-action(action, library, id); }

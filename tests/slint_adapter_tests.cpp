@@ -1222,6 +1222,16 @@ int main() {
                     adapter.state().sound.assets.size() == 2 &&
                     adapter.select_sound_subview("assets"),
                 "descriptor-defined asset slots are musician-facing");
+        require(adapter.state().sound.granular &&
+                    adapter.state().sound.granular_clouds[0].label == "Cloud A" &&
+                    adapter.state().sound.granular_clouds[1].label == "Cloud B" &&
+                    adapter.state().sound.granular_activity.find("unavailable") !=
+                        std::string::npos,
+                "granular presentation identifies both clouds and telemetry limits");
+        require(adapter.select_granular_cloud(1) &&
+                    adapter.state().sound.granular_selected_cloud == "Cloud B" &&
+                    adapter.state().sound.selected_asset == 1,
+                "granular cloud selection uses the generic device page authority");
         require(application.execute({"capture.source-select.v1",
                     {{"source", std::string("physical-input")},
                      {"source_id", std::int64_t{0}}}}).accepted,
@@ -1279,6 +1289,12 @@ int main() {
                     adapter.state().sound.assets[1].binding == "Sample slot 2" &&
                     adapter.clear_sound_asset(),
                 "asset picker publishes stable binding and clear controls");
+        require(adapter.refresh() &&
+                    adapter.state().sound.granular_clouds[1].status == "Ready" &&
+                    !adapter.state().sound.granular_clouds[1].waveform_left.empty() &&
+                    adapter.state().sound.granular_clouds[0].status.find("Commit") !=
+                        std::string::npos,
+                "granular view publishes independent source readiness and waveform identity");
         engine.process(ack_left, ack_right);
         require(adapter.refresh() && !adapter.state().sound.assets[1].assigned,
                 "generic asset clear is acknowledged before presentation");
