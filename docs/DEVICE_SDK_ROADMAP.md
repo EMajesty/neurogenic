@@ -170,4 +170,11 @@ consumers.
   encoders, editing, transport, shifted actions, text-entry protection and
   focus-loss cleanup. The physical controller inventory and UI layout remain
   unchanged; desktop and hardware acceptance remain separate gates.
+- 106B: completed a targeted sequencer usability pass. Pattern authoring,
+  long-pattern paging, note-property editing, history, native-synth playback
+  and project round-trip are covered by an application workflow. Desktop
+  contextual labels now omit unavailable placeholders, numeric status values
+  use compact units, standard keyboards expose all eight encoder positions
+  without F13-F16, and the headless shutdown test explicitly selects null
+  audio so persisted workstation output preferences cannot affect it.
 - 106: VST3 adapter after CLAP evidence.

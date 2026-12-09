@@ -1309,8 +1309,10 @@ int main() {
                     "desktop keyboard pad failed: ") + key + " / " +
                     adapter.last_error());
         }
-        for (const auto key : {"f9", "f10", "f11", "f12", "f13", "f14",
-                               "f15", "f16"}) {
+        require(adapter.select_page(0),
+                "desktop encoder mapping test could not select performance page");
+        for (const auto key : {"f9", "f10", "f11", "f12", "-", "=", "/",
+                               "\\"}) {
             const auto clockwise = adapter.keyboard_action(key, true);
             const auto routed = clockwise ||
                 adapter.last_error() != "Keyboard action is unavailable";

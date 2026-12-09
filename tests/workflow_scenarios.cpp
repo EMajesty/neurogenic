@@ -251,6 +251,41 @@ void scenario_synth_modulation() {
     context.action("transport.restart.v1");
     require(context.process(12000) > 0.1,
             "independent synth tracks produced no audio");
+
+    // Exercise the same pattern authoring surface used by the Sequencer page
+    // after proving the native instrument is audible. Keep the rendered track
+    // events above intact while editing a second explicitly selected pattern.
+    context.action("pattern.create.v1",
+                   {{"id", std::int64_t{50}}, {"name", std::string("Verse")},
+                    {"length", std::int64_t{ticks_per_quarter * 8}}});
+    context.action("pattern.rename.v1",
+                   {{"id", std::int64_t{50}}, {"name", std::string("Verse A")}});
+    context.action("pattern.select.v1", {{"pattern_id", std::int64_t{50}}});
+    context.action("track.select.v1", {{"track_id", std::int64_t{10}}});
+    context.action("track.note-target-set.v1", {{"note", std::int64_t{55}}});
+    context.action("step.toggle.v1", {{"step", std::int64_t{16}},
+                                       {"velocity", 0.7},
+                                       {"duration_ticks", std::int64_t{180}}});
+    context.action("step.event-select.v1", {{"step", std::int64_t{16}}});
+    context.action("step.pitch-set.v1", {{"pitch", std::int64_t{57}}});
+    context.action("step.velocity-set.v1", {{"velocity", 0.65}});
+    context.action("step.duration-set.v1", {{"duration_ticks", std::int64_t{240}}});
+    context.action("step.timing-offset-set.v1", {{"offset_ticks", std::int64_t{12}}});
+    context.action("step.resolution-set.v1", {{"resolution", std::string("1/16")}});
+    context.action("step.page-next.v1");
+    context.action("edit.undo.v1");
+    context.action("edit.redo.v1");
+    const auto authored = context.timeline.snapshot().timeline;
+    const auto verse = std::find_if(authored.arrangement.patterns.begin(),
+        authored.arrangement.patterns.end(),
+        [](const auto &pattern) { return pattern.id == 50; });
+    require(verse != authored.arrangement.patterns.end() &&
+                verse->name == "Verse A" &&
+                verse->length == ticks_per_quarter * 8 &&
+                !verse->tracks.empty() &&
+                verse->tracks[0].pattern.events.size() == 1 &&
+                verse->tracks[0].pattern.events[0].pitch == 57,
+            "sequencer pattern authoring did not persist edited event data");
     context.action("project.save-as.v1",
                    {{"path", project.string()},
                     {"name", std::string("Synth")}});

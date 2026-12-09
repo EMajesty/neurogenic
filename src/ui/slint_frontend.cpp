@@ -11,9 +11,19 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <iomanip>
+#include <sstream>
 
 namespace neurogenic {
 namespace {
+std::string display_number(double value) {
+    std::ostringstream stream;
+    stream << std::fixed
+           << std::setprecision(std::abs(value - std::round(value)) < 1e-6 ? 0 : 2)
+           << value;
+    return stream.str();
+}
+
 SlintPublicationDiagnostics publication_diagnostics;
 
 struct PublicationModels {
@@ -274,7 +284,7 @@ void publish(const SlintUiState &state,
         return;
     }
     window->set_transport_state(text(state.shell.transport));
-    window->set_tempo(text(std::to_string(state.shell.tempo_bpm) + " BPM"));
+    window->set_tempo(text(display_number(state.shell.tempo_bpm) + " BPM"));
     window->set_metronome_enabled(state.shell.metronome_enabled);
     window->set_count_in_active(state.shell.count_in_active);
     window->set_count_in_bars(state.shell.count_in_bars);

@@ -1507,7 +1507,9 @@ bool SlintFrontendAdapter::refresh() {
         case SampleSlotLoadState::error: next.sample.status = "Error"; break;
         }
         next.sample.metadata = slot->has_sample
-            ? std::to_string(slot->source_sample_rate) + " Hz  " +
+            ? (slot->source_sample_rate % 1000 == 0
+                   ? std::to_string(slot->source_sample_rate / 1000) + " kHz  "
+                   : std::to_string(slot->source_sample_rate) + " Hz  ") +
                   std::to_string(slot->channels) + " ch  " +
                   std::to_string(slot->frames) + " frames"
             : "No active sample";
@@ -2450,11 +2452,35 @@ bool SlintFrontendAdapter::turn_encoder(std::size_t index, double steps,
                         {{"steps", steps * (fine ? 0.1 : 1.0)}}, {}, 0});
     }
     if (context.role == "step-lock") {
-        if (!execute({"step.lock-select.v1",
-                      {{"parameter_id", context.parameter_id}}, {}, 0}))
+        // Do not route this through navigation.adjust.v1. That action
+        // intentionally expands to step.lock-set.v1 while the focus remains
+        // on step-locks, which can re-enter the lock adjustment path during a
+        // UI refresh. Resolve the bounded value here and issue the leaf
+        // action directly.
+        const auto snapshot = application_.snapshot();
+        const auto descriptor = std::find_if(
+            snapshot.parameters.begin(), snapshot.parameters.end(),
+            [&](const auto &candidate) {
+                return candidate.id == context.parameter_id;
+            });
+        if (descriptor == snapshot.parameters.end()) {
+            last_error_ = "Step-lock parameter is no longer discoverable";
             return false;
-        return execute({"navigation.adjust.v1",
-                        {{"steps", steps * (fine ? 0.1 : 1.0)}}, {}, 0});
+        }
+        double value = numeric_value(descriptor->current_value);
+        const auto selected = std::find_if(
+            snapshot.selected_step_locks.begin(),
+            snapshot.selected_step_locks.end(), [&](const auto &lock) {
+                return lock.parameter_id == context.parameter_id;
+            });
+        if (selected != snapshot.selected_step_locks.end())
+            value = selected->value;
+        value = std::clamp(
+            value + steps * (fine ? 0.1 : 1.0) * descriptor->step,
+            numeric_value(descriptor->minimum), numeric_value(descriptor->maximum));
+        return execute({"step.lock-set.v1",
+                        {{"parameter_id", context.parameter_id}, {"value", value}},
+                        {}, 0});
     }
     if (context.parameter_id.empty()) {
         last_error_ = "Encoder assignment is unavailable";
@@ -6041,9 +6067,24 @@ bool SlintFrontendAdapter::keyboard_action(std::string_view key, bool pressed) {
             }
             number = number * 10 + static_cast<std::size_t>(digit - '0');
         }
-        if (number >= 9 && number <= 16)
+        if (number >= 9 && number <= 12)
             return turn_encoder(number - 9, keyboard_shift_ ? -1.0 : 1.0,
                                  keyboard_shift_);
+    }
+
+    // F13-F16 are absent from most standard keyboards. The punctuation row
+    // provides the remaining four encoder positions without changing the
+    // physical controller layout. Shift retains the fine reverse direction.
+    if (pressed) {
+        static constexpr std::array<std::pair<char, std::size_t>, 4> encoders{{
+            {'-', 4}, {'=', 5}, {'/', 6}, {'\\', 7}}};
+        if (name.size() == 1) {
+            const auto found = std::find_if(encoders.begin(), encoders.end(),
+                [&](const auto &entry) { return entry.first == name[0]; });
+            if (found != encoders.end())
+                return turn_encoder(found->second, keyboard_shift_ ? -1.0 : 1.0,
+                                    keyboard_shift_);
+        }
     }
 
     if (name == "[" || name == "]") {

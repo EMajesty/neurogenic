@@ -553,7 +553,9 @@ export component PerformanceWindow inherits Window {
             }
         }
         }
-        function-strip := HorizontalLayout { spacing: 5px; height: 54px; for item[i] in root.functions: ContextualFunctionButton { text: item.label; available: item.active; clicked => { root.function-invoked(i); } } }
+        // Keep the strip compact: unavailable assignments remain logical
+        // controller positions but are not rendered as placeholder labels.
+        function-strip := HorizontalLayout { spacing: 5px; height: 54px; for item[i] in root.functions: ContextualFunctionButton { visible: item.active; text: item.label; available: item.active; clicked => { root.function-invoked(i); } } }
         Notification { message: root.notification; height: 30px; dismissed => { root.notification-dismissed(); } }
     }
     if root.recording-visible: Rectangle { x: 0; y: 0; background: #aa111111;

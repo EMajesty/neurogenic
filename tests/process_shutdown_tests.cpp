@@ -13,7 +13,10 @@ void verify_signal(const char *executable, int signal) {
         if (child < 0)
             throw std::runtime_error("fork failed");
         if (child == 0) {
-            execl(executable, executable, "--headless", "--synth", "--run-for", "30",
+            // Do not inherit a workstation's persisted output preference.
+            // Explicit null audio still exercises the real shutdown path.
+            execl(executable, executable, "--headless", "--audio", "",
+                  "--no-reopen-last", "--synth", "--run-for", "30",
                   static_cast<char *>(nullptr));
             _exit(127);
         }

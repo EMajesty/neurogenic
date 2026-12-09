@@ -13,8 +13,9 @@ defaults, not a second application authority.
 | `Q W E R T Y U I` | Contextual buttons 1–8 |
 | `1`–`8` | Performance pads 1–8 (held press/release) |
 | `Z X C V B N M ,` | Performance pads 9–16 (held press/release) |
-| `F9`–`F16` | Contextual encoders 1–8, clockwise one step |
-| `Shift` + `F9`–`F16` | Contextual encoders 1–8, counter-clockwise fine step |
+| `F9`–`F12` | Contextual encoders 1–4, clockwise one step |
+| `-` `=` `/` `\` | Contextual encoders 5–8, clockwise one step |
+| `Shift` + encoder keys | Counter-clockwise fine step |
 | `[` / `]` | DATA encoder down/up; `Shift` gives fine adjustment |
 | Arrow keys | Navigation focus previous/next; `Shift` changes page |
 | `PageUp` / `PageDown` | Navigation page previous/next |
@@ -35,6 +36,12 @@ The Reference Controller V2 specification has no encoder push controls, so no
 desktop push mapping is invented. `Enter` is the semantic navigation/data
 confirmation control. Key repeats are ignored for edge-triggered buttons;
 navigation and encoder repeat events remain safe to send repeatedly.
+
+The first four encoders use F9–F12 because they are widely available; the
+remaining four use the punctuation row so F13–F16 are never required. These
+keys are reserved while the normal groovebox surface is active. Text-entry
+overlays continue to receive printable characters instead of controller
+actions.
 
 Printable keys are delivered to the shared text-entry model while a text-entry
 overlay is active. Escape, Enter, arrows and Tab retain modal navigation. A
