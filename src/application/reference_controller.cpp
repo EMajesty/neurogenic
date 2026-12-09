@@ -7,7 +7,7 @@ namespace {
 const std::array<ReferenceDestination, 8> primary{{
     {"performance", "PERF", "Performance", "performance", "root"},
     {"sequencer", "SEQ", "Sequencer", "sequencer", "steps"},
-    {"sample", "SAMPLE", "Sample", "sample", "sample"},
+    {"sample", "SAMPL", "Sample", "sample", "sample"},
     {"sound", "SOUND", "Sound", "sound", "instrument"},
     {"mixer", "MIX", "Mixer", "mixer", "tracks"},
     {"modulation", "MOD", "Modulation", "fx", "modulation"},

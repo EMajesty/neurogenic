@@ -125,6 +125,9 @@ export component PerformanceWindow inherits Window {
     in property <[ContextItem]> functions;
     in property <string> context-identity: "performance:primary";
     in property <string> context-bank: "Primary";
+    in property <string> context-page-name: "Primary";
+    in property <int> context-page-index: 0;
+    in property <int> context-page-count: 1;
     in property <[PadItem]> pads;
     in property <[SceneItem]> scenes;
     in property <[PerformanceBankItem]> performance-banks;
@@ -387,8 +390,7 @@ export component PerformanceWindow inherits Window {
         page-strip := HorizontalLayout {
             height: 44px; spacing: 4px;
             for page[i] in root.pages: PageButton { text: page.title; selected: page.id == root.destination-id; implemented: page.implemented; clicked => { root.page-selected(i); } }
-            PageButton { width: 76px; text: root.history-pending ? "Undo…" : root.undo-label == "" ? "Undo" : "Undo " + root.undo-label; implemented: root.can-undo && !root.history-pending; clicked => { root.history-action("undo"); } }
-            PageButton { width: 76px; text: root.history-pending ? "Redo…" : root.redo-label == "" ? "Redo" : "Redo " + root.redo-label; implemented: root.can-redo && !root.history-pending; clicked => { root.history-action("redo"); } }
+            Text { text: root.effective-shift ? "SHIFT · alternate" : "PRIMARY"; color: root.effective-shift ? Theme.warning : Theme.muted; vertical-alignment: center; }
         }
         content-row := HorizontalLayout { spacing: 6px; vertical-stretch: 1;
         central-zone := VerticalLayout { vertical-stretch: 1;
@@ -573,14 +575,17 @@ export component PerformanceWindow inherits Window {
         if root.page-id != "performance" && root.page-id != "sequencer" && root.page-id != "sample" && root.page-id != "sound" && root.page-id != "mixer" && root.page-id != "fx" && root.page-id != "browser" && root.page-id != "setup": EmptyState { vertical-stretch: 1; title: root.page-title; message: "This destination is registered, but its production page is not implemented."; }
         }
         encoder-zone := Rectangle { width: 260px; background: Theme.panel; border-radius: Theme.radius;
-            GridLayout { padding: 6px; spacing: 5px;
+            VerticalLayout { padding: 6px; spacing: 4px;
+                Text { text: "PARAMETERS · " + root.context-page-name + " " + (root.context-page-index + 1) + "/" + root.context-page-count + (root.effective-shift ? " · FINE" : ""); color: root.effective-shift ? Theme.warning : Theme.accent; overflow: elide; }
+                GridLayout { spacing: 5px;
                 for item[i] in root.encoders: ContextualEncoder { row: i / 2; col: mod(i, 2); label: item.label; value: item.value; unit: item.unit; active: item.active; turned(delta) => { root.encoder-turned(i, delta); } }
+                }
             }
         }
         }
-        // Keep the strip compact: unavailable assignments remain logical
-        // controller positions but are not rendered as placeholder labels.
-        function-strip := HorizontalLayout { spacing: 5px; height: 54px; for item[i] in root.functions: ContextualFunctionButton { visible: item.active; text: item.label; available: item.active; clicked => { root.function-invoked(i); } } }
+        // F1–F8 are fixed physical positions. Unavailable assignments remain
+        // visible and disabled so a page never shifts under the controller.
+        function-strip := HorizontalLayout { spacing: 5px; height: 54px; for item[i] in root.functions: ContextualFunctionButton { horizontal-stretch: 1; text: item.active ? item.label : "Unavailable"; available: item.active; clicked => { root.function-invoked(i); } } }
         Notification { message: root.notification; height: 30px; dismissed => { root.notification-dismissed(); } }
     }
     if root.recording-visible: Rectangle { x: 0; y: 0; background: #aa111111;

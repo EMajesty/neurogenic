@@ -62,29 +62,36 @@ existing services and has a deterministic verification target.
    workflow. Do not add top-level pages or a mouse-only plugin GUI. Any future
    telemetry must be bounded and published by the engine rather than inferred
    by the UI.
+9. **Shared workspace interaction framework (109A, host implementation
+   complete; owner mapping gate remains).** The Slint shell now presents fixed
+   eight-position destination and F1–F8 strips, a two-by-four P1–P8 matrix,
+   contextual page name/count and shared modal boundaries. Existing semantic
+   actions and device parameter pages remain authoritative. The exact global
+   shifted action inventory and page language require an owner control-surface
+   mapping exercise; screenshots and physical interaction remain unverified.
 
 ## 4. Sound design and DSP
 
-9. **Native factory content (P3).** Add tested preset packages for devices that
+10. **Native factory content (P3).** Add tested preset packages for devices that
    currently expose defaults rather than a browsable library. Verify stable IDs,
    bounded levels, round trips and deterministic renders. Keep 107A drone
    presets as reference content; subjective quality still requires listening.
-10. **Targeted DSP work (P3).** Address only measured musical limitations from
+11. **Targeted DSP work (P3).** Address only measured musical limitations from
     owner listening or deterministic analysis. Do not expand oscillator counts or
     rewrite functioning granular/drone code without evidence.
 
 ## 5. Optional future capabilities
 
-11. **VST3 adapter (P4).** Planned only. Start with a concrete plugin/workflow
+12. **VST3 adapter (P4).** Planned only. Start with a concrete plugin/workflow
     requirement and reuse CLAP trust, stable identity, state and lifecycle rules.
-12. **Public/loadable SDK ABI or native plugin GUI (P4).** Not required for the
+13. **Public/loadable SDK ABI or native plugin GUI (P4).** Not required for the
     current groovebox workflow; keep the existing compiled-in/native boundary.
 
 ## 6. Technical debt and validation
 
-13. Reconcile stale historical documentation whenever a milestone lands; keep
+14. Reconcile stale historical documentation whenever a milestone lands; keep
     historical records but label superseded claims.
-14. Maintain serial full CTest, sanitizer, dependency-enabled, Nix and headless
+15. Maintain serial full CTest, sanitizer, dependency-enabled, Nix and headless
     device-enumeration validation for C++/build changes. Keep physical hardware,
     real backend and subjective listening results explicitly separate.
 

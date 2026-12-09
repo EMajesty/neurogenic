@@ -854,7 +854,8 @@ bool SlintFrontendAdapter::refresh() {
             snapshot, context_name, snapshot.modifiers);
         for (std::size_t i = 0; i < 8; ++i) {
             const auto copy = [](const ContextControl &from) {
-                auto result = SlintContextItem{from.label.empty() ? "Unavailable" : from.label,
+                auto result = SlintContextItem{from.label.empty() || from.label == "--"
+                                                   ? "Unavailable" : from.label,
                     from.value.empty() ? "--" : from.value, from.unit,
                     from.parameter_id, from.action_id, from.arguments,
                     from.active, {}, {}, false};
@@ -1236,9 +1237,27 @@ bool SlintFrontendAdapter::refresh() {
     const auto &context_name = next.context.identity;
     const auto context =
         resolve_controller_context(snapshot, context_name, snapshot.modifiers);
+    next.context.page_index = snapshot.generic_devices.selected_page;
+    next.context.page_count = std::max<std::size_t>(
+        1, snapshot.generic_devices.pages.size());
+    if (snapshot.generic_devices.selected_page <
+        snapshot.generic_devices.pages.size()) {
+        next.context.page_name =
+            snapshot.generic_devices.pages[snapshot.generic_devices.selected_page]
+                .label;
+        if (next.context.page_name.empty())
+            next.context.page_name =
+                snapshot.generic_devices.pages[snapshot.generic_devices.selected_page]
+                    .context_id;
+    } else {
+        next.context.page_name = next.context.bank;
+        next.context.page_index = context_bank_;
+        next.context.page_count = 2;
+    }
     for (std::size_t i = 0; i < 8; ++i) {
         const auto copy = [](const ContextControl &from) {
-            auto result = SlintContextItem{from.label.empty() ? "Unavailable"
+            auto result = SlintContextItem{from.label.empty() || from.label == "--"
+                                               ? "Unavailable"
                                                        : from.label,
                                     from.value.empty() ? "--" : from.value,
                                     from.unit,
@@ -2689,6 +2708,25 @@ bool SlintFrontendAdapter::invoke_function(std::size_t index) {
 bool SlintFrontendAdapter::change_context_bank(int direction) {
     if (direction == 0) return true;
     context_bank_ = context_bank_ == 0 ? 1 : 0;
+    ++local_revision_;
+    return refresh();
+}
+
+bool SlintFrontendAdapter::change_context_page(int direction) {
+    if (direction == 0) return true;
+    const auto snapshot = application_.snapshot();
+    if (snapshot.generic_devices.pages.empty()) {
+        return change_context_bank(direction);
+    }
+    const auto count = snapshot.generic_devices.pages.size();
+    const auto current = snapshot.generic_devices.selected_page;
+    const auto next = direction > 0
+        ? std::min(current + 1, count - 1)
+        : current == 0 ? 0 : current - 1;
+    if (next == current) return true;
+    if (!execute({"device.parameter-page-select.v1",
+                  {{"page", static_cast<std::int64_t>(next)}}, {}, 0}))
+        return false;
     ++local_revision_;
     return refresh();
 }

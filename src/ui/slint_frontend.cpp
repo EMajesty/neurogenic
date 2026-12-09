@@ -220,6 +220,9 @@ void publish(const SlintUiState &state,
         publish_model(models.encoders, std::move(encoders), [&](auto value) { window->set_encoders(value); });
         publish_model(models.functions, std::move(functions), [&](auto value) { window->set_functions(value); });
         window->set_context_identity(text(state.context.identity));
+        window->set_context_page_name(text(state.context.page_name));
+        window->set_context_page_index(static_cast<int>(state.context.page_index));
+        window->set_context_page_count(static_cast<int>(state.context.page_count));
         window->set_context_bank(text(state.context.bank));
         if (state.shell.page_id == "performance") {
             std::vector<PadItem> pads;
@@ -447,6 +450,9 @@ void publish(const SlintUiState &state,
     publish_model(models.encoders, std::move(encoders), [&](auto value) { window->set_encoders(value); });
     publish_model(models.functions, std::move(functions), [&](auto value) { window->set_functions(value); });
     window->set_context_identity(text(state.context.identity));
+    window->set_context_page_name(text(state.context.page_name));
+    window->set_context_page_index(static_cast<int>(state.context.page_index));
+    window->set_context_page_count(static_cast<int>(state.context.page_count));
     window->set_context_bank(text(state.context.bank));
     publish_model(models.pads, std::move(pads), [&](auto value) { window->set_pads(value); });
     publish_model(models.performance_banks, std::move(performance_banks),

@@ -2,7 +2,7 @@
 
 ## Scope and evidence
 
-This is the 108C update of the 107B audit. It adds the 108A browser, 108B
+This is the 109A update of the 107B audit. It adds the 108A browser, 108B
 granular presentation and 108C drum presentation evidence while retaining the source-based inventory and
 its explicit acceptance boundaries.
 Source and current `neurogenic-control` specifications take precedence over
@@ -63,7 +63,7 @@ subtractive/sample-specific branches.
 | VST3 | Reserved architecture/backend only; no adapter or supported workflow. | PLANNED ONLY |
 | Controller protocol and hardware integration | Semantic actions, protocol tests and current 58-button/9-encoder inventory; current hardware docs are authoritative. | IMPLEMENTED BUT PARTIALLY TESTED; OWNER ACCEPTANCE REQUIRED |
 | Desktop controller emulation | `src/ui/slint_adapter.cpp` maps pages, contextual controls, 16 pads, navigation, DATA/parameter encoders, shift, transport and focus cleanup; `DESKTOP_CONTROLLER.md` and 106A tests. | IMPLEMENTED AND TESTED at host translation level; interactive acceptance required |
-| Slint frontend and device presentation | Slint shell/pages, generic Sound/FX presentation and legacy dedicated views compile and have adapter tests. 108B adds granular-specific and 108C drum-specific SOUND presentations without new pages or control authorities. | IMPLEMENTED BUT PARTIALLY TESTED |
+| Slint frontend and device presentation | Slint shell/pages, generic Sound/FX presentation and legacy dedicated views compile and have adapter tests. 108B adds granular-specific and 108C drum-specific SOUND presentations. 109A adds fixed eight-position destination/context strips, the two-column/four-row parameter matrix, contextual page metadata and shared modal presentation without new pages or control authorities. | IMPLEMENTED BUT PARTIALLY TESTED; visual and physical acceptance remain owner gates |
 | Export and offline rendering | WAV writer, scenario/offline renderers and numerical checks exist; they are validation tools, not subjective audio proof. | IMPLEMENTED AND TESTED for deterministic host rendering |
 
 ## Evidence index

@@ -81,6 +81,8 @@ struct SlintShellState {
 
 struct SlintContextState {
     std::string identity{"performance:primary"}, bank{"Primary"};
+    std::string page_name{"Primary"};
+    std::size_t page_index{}, page_count{1};
     std::array<SlintContextItem, 8> encoders;
     std::array<SlintContextItem, 8> functions;
     std::array<SlintPadItem, 16> pads;
@@ -629,6 +631,9 @@ class SlintFrontendAdapter {
                                     bool fine = false);
     [[nodiscard]] bool invoke_function(std::size_t index);
     [[nodiscard]] bool change_context_bank(int direction);
+    // Shared F7/F8 infrastructure. Generic devices use their descriptor-owned
+    // parameter pages; legacy pages retain the two semantic context banks.
+    [[nodiscard]] bool change_context_page(int direction);
     [[nodiscard]] bool press_pad(std::size_t index, bool pressed = true);
     [[nodiscard]] bool assign_performance_pad(std::size_t position,
                                               std::uint64_t slot_id);

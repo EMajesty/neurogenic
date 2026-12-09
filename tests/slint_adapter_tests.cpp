@@ -1309,8 +1309,21 @@ int main() {
         require(adapter.state().sound.drums &&
                     adapter.state().sound.drum_slots.size() == 16 &&
                     adapter.state().sound.drum_slots[0].engine == "Kick" &&
-                    adapter.state().sound.parameters.size() == 14,
+                    adapter.state().sound.parameters.size() == 14 &&
+                    adapter.state().context.page_count > 1 &&
+                    !adapter.state().context.page_name.empty() &&
+                    std::all_of(adapter.state().context.functions.begin(),
+                                adapter.state().context.functions.end(),
+                                [](const auto &item) {
+                                    return !item.label.empty();
+                                }),
                 "drum presentation exposes the sixteen-slot inventory and selected bank");
+        const auto initial_context_page = adapter.state().context.page_index;
+        require(adapter.change_context_page(1) &&
+                    adapter.state().context.page_index == initial_context_page + 1 &&
+                    adapter.change_context_page(-1) &&
+                    adapter.state().context.page_index == initial_context_page,
+                "shared contextual pagination uses the device page authority");
         require(adapter.select_drum_slot(7) &&
                     adapter.state().sound.selected_drum_slot == 7 &&
                     adapter.state().sound.parameters.size() == 14 &&
