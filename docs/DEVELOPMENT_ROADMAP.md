@@ -11,11 +11,13 @@ existing services and has a deterministic verification target.
    graph path. Deterministic tests cover native and CLAP capture/apply,
    persistence, missing identities and failure preservation. Remaining work is
    multi-device preset authoring and owner acceptance.
-2. **Sampler recording/resampling closure (P0).** Existing: immutable sample
-   versions, slicing, playback settings, audio/loop recording and WAV export.
-   Missing: one clearly exposed record/resample workflow with complete error and
-   project-reopen handling. Verify generated audio and nonzero rendered output,
-   without file work in callbacks.
+2. **Sampler recording/resampling closure (completed in 107D).** The supported
+   host workflow now covers internal mixer-tap capture, immutable publication,
+   non-destructive slicing and pad assignment, sequenced playback, durable WAV
+   export and project reopen. Cancellation, invalid sources, prior-version
+   preservation and source-overwrite protection are deterministic checks.
+   Physical-input latency, large-file behavior and subjective recording quality
+   remain owner gates.
 3. **Granular instrument workflow (P0).** Existing: production dual-cloud DSP,
    prepared assets, stable 67-parameter descriptor and history support. Missing:
    practical browse/assign/edit/persist/failure feedback comparable to sampler.

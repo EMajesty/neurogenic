@@ -633,6 +633,9 @@ class ApplicationService {
     mutable std::uint64_t performance_launcher_revision_{};
     mutable PerformanceMacroService performance_macros_;
     RecordingConfiguration recording_configuration_;
+    // Control-side provenance used to prevent an export from truncating the
+    // source asset that occupied the destination slot before a take.
+    std::filesystem::path recording_previous_source_path_;
     std::uint64_t recording_fixed_bars_{};
     mutable MetronomeConfiguration metronome_configuration_;
     std::uint8_t count_in_bars_{};

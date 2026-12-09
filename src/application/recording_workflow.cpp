@@ -262,7 +262,7 @@ bool RecordingWorkflowCoordinator::select_live_loop(LiveLoopSessionId id,
     case RecordingSource::track_channel: configuration_.source = "track"; break;
     case RecordingSource::group_pre_effects: configuration_.source = "group-pre"; break;
     case RecordingSource::group_post_effects: configuration_.source = "group-post"; break;
-    case RecordingSource::group_post_fader: configuration_.source = "group-fader"; break;
+    case RecordingSource::group_post_fader: configuration_.source = "group-post-fader"; break;
     case RecordingSource::auxiliary_bus: configuration_.source = "aux"; break;
     case RecordingSource::master_pre_effects: configuration_.source = "master-pre"; break;
     case RecordingSource::master_post_effects: configuration_.source = "master-post"; break;

@@ -214,6 +214,12 @@ consumers.
   includes generic device identity. Deterministic native, drone and trusted
   CLAP tests pass; multi-device authoring, physical hardware and subjective
   listening remain separate acceptance gates.
+- 107D: completed the supported recording/resampling workflow closure. The
+  existing bounded recorder and mixer taps now have application-level evidence
+  for internal capture, immutable sample publication, slicing, pad/sequencer
+  use, durable WAV export and project reopen. Cancellation, invalid sources,
+  active-version preservation and source-overwrite protection are covered;
+  physical audio input, latency and subjective listening remain owner gates.
 - 106 (historical placeholder): VST3 adapter after CLAP evidence. VST3 remains
   planned only; no implementation was started because the current workflow is
   covered by the native and CLAP paths.

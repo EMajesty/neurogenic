@@ -4654,7 +4654,11 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                     recording_fixed_bars_
                         ? frames_for_ticks(bar_ticks * recording_fixed_bars_)
                         : 0;
-                recording_.arm(recording_configuration_, error);
+                if (recording_.arm(recording_configuration_, error)) {
+                    const auto previous = samples_.status(
+                        recording_configuration_.destination);
+                    recording_previous_source_path_ = previous.source_path;
+                }
             }
         } else if (command.action_id == "recording.start.v1") {
             if (count_in_bars_ == 0)
@@ -4710,6 +4714,21 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                     error = "recording WAV format must be pcm16 or float32";
             }
             const auto path = std::filesystem::path(text("path"));
+            const auto active_source_path = samples_.status(
+                recording_configuration_.destination).source_path;
+            const auto protected_source_path =
+                !active_source_path.empty() ? active_source_path
+                                             : recording_previous_source_path_;
+            if (error.empty() && !protected_source_path.empty()) {
+                std::error_code left_error, right_error;
+                const auto left = std::filesystem::absolute(
+                    path, left_error).lexically_normal();
+                const auto right = std::filesystem::absolute(
+                    protected_source_path, right_error)
+                                      .lexically_normal();
+                if (!left_error && !right_error && left == right)
+                    error = "recording export would overwrite the source asset";
+            }
             if (error.empty() && recording_.save_wav(path, format, error) &&
                 !samples_.set_source_path(recording_configuration_.destination,
                                           path))

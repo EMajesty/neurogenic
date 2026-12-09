@@ -351,6 +351,8 @@ void scenario_synth_modulation() {
 void scenario_mixer_recording_external() {
     TempDirectory temporary("recording");
     const auto loop = temporary.path / "loop.wav";
+    const auto recorded = temporary.path / "recorded.wav";
+    const auto project = temporary.path / "recording.ngp";
     write_fixture(loop, 0.35F, 8192);
     Context context;
     context.action("project.new.v1", {{"name", std::string("Resample")}});
@@ -407,6 +409,105 @@ void scenario_mixer_recording_external() {
     require(state.slice_pad_assignments[3].has_value() &&
                 state.routing_scenes.size() == 1,
             "recording assignment or routing scene was not published");
+
+    // Continue through the normal sample workflow: edit the immutable result,
+    // sequence its pad note, export the durable asset, and reopen it in a new
+    // application instance. This deliberately uses semantic actions rather
+    // than touching SampleManager internals.
+    context.action("sample.slot-select.v1", {{"slot_id", std::int64_t{8}}});
+    context.action("slice.equal-divisions.v1",
+                   {{"divisions", std::int64_t{2}}});
+    state = context.application.snapshot();
+    require(state.slices.size() == 2,
+            "recorded sample did not enter the slice workflow");
+    context.action("slice.select.v1",
+                   {{"slice_id", static_cast<std::int64_t>(state.slices[0].id)}});
+    context.action("slice.bounds-set.v1",
+                   {{"start_frame", std::int64_t{8}},
+                    {"end_frame", std::int64_t{1024}}});
+    context.action("slice.pad-assign.v1", {{"pad", std::int64_t{4}}});
+    context.action("pad.select.v1", {{"pad", std::int64_t{4}}});
+    context.action("pad.pitch-set.v1", {{"semitones", 2.0}});
+    context.action("pad.gain-set.v1", {{"gain", 0.75}});
+    context.action("track.select.v1", {{"track_id", std::int64_t{1}}});
+    context.action("track.note-target-set.v1", {{"note", std::int64_t{40}}});
+    context.action("step.toggle.v1", {{"step", std::int64_t{4}},
+                                       {"velocity", 0.8},
+                                       {"duration_ticks", std::int64_t{240}}});
+    context.action("recording.save.v1",
+                   {{"path", recorded.string()}, {"format", std::string("float32")}});
+    require(std::filesystem::exists(recorded) &&
+                std::filesystem::file_size(recorded) > 44,
+            "recorded sample was not exported as a durable WAV asset");
+    context.rejected("recording.save.v1",
+                     {{"path", recorded.string()},
+                      {"format", std::string("float32")}});
+    context.action("transport.restart.v1");
+    require(context.process(26000) > 0.1,
+            "sequenced recorded sample produced no audio");
+    context.action("transport.stop.v1");
+    context.action("project.save-as.v1",
+                   {{"path", project.string()},
+                    {"name", std::string("Recorded sample")} });
+    const auto saved = load_project(project);
+    const auto saved_recorded = saved.samples.sample_paths.find(8);
+    require(saved_recorded != saved.samples.sample_paths.end() &&
+                saved_recorded->second == recorded,
+            "recorded sample source path was not persisted");
+
+    Context restored;
+    restored.open_project(project);
+    restored.samples.wait_idle();
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        restored.process(64);
+        if (restored.samples.status(SampleSlotId{8}).state ==
+            SampleSlotLoadState::loaded)
+            break;
+    }
+    const auto restored_status = restored.samples.status(SampleSlotId{8});
+    const auto restored_state = restored.application.snapshot();
+    require(restored_status.has_sample && restored_status.frames > 0 &&
+                restored_state.slice_pad_assignments[4].has_value() &&
+                std::fabs(restored_state.pad_settings[4].gain - 0.75F) < 0.001F,
+            "recorded sample asset or playback settings did not reopen");
+    restored.action("transport.restart.v1");
+    require(restored.process(26000) > 0.1,
+            "reopened recorded sample produced no audio");
+
+    // Invalid source and cancellation must not mutate the active published
+    // result. The failed source is rejected before arming; cancellation is
+    // acknowledged without replacing slot 8.
+    const auto before_cancel = restored.samples.active_sample(SampleSlotId{8});
+    restored.rejected("recording.source-select.v1",
+                      {{"source", std::string("group-post-effects")},
+                       {"source_id", std::int64_t{999}}});
+    restored.action("recording.source-select.v1",
+                    {{"source", std::string("master-post")}});
+    restored.action("recording.destination-select.v1",
+                    {{"slot_id", std::int64_t{8}}});
+    restored.action("recording.arm.v1");
+    restored.action("recording.cancel.v1");
+    restored.process(64);
+    require(restored.samples.active_sample(SampleSlotId{8}) == before_cancel,
+            "cancelled recording replaced the active sample version");
+
+    // Stopping an armed take before the first callback must fail cleanly and
+    // must not publish an empty replacement over an existing slot.
+    Context empty;
+    empty.background_pump = true;
+    empty.action("project.new.v1", {{"name", std::string("Empty take")} });
+    empty.action("recording.source-select.v1",
+                 {{"source", std::string("master-post")} });
+    empty.action("recording.destination-select.v1",
+                 {{"slot_id", std::int64_t{0}}});
+    empty.action("recording.arm.v1");
+    empty.action("recording.start.v1");
+    empty.action("recording.stop.v1");
+    empty.background_pump = false;
+    empty.process(64);
+    require(empty.application.snapshot().recording.state == RecordingState::error &&
+                !empty.samples.active_sample(SampleSlotId{0}),
+            "empty recording did not fail without publishing a sample");
 
     std::array<float, 128 * 6> input{}, output{};
     for (std::size_t frame = 0; frame < 128; ++frame) {

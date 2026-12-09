@@ -91,6 +91,13 @@ arm/start/stop. Completed audio is published as an immutable sample version;
 assign it to a pad and use the ordinary slice workflow. Existing voices retain
 their old sample versions.
 
+For a durable take, export the completed result to a new WAV path before saving
+the project. The project stores that path and reloads it through the ordinary
+sample preparation worker. Exporting over the active source path is rejected;
+choose a new path when replacing a sample. Track, group, aux, external-FX and
+master taps are available only when their routing identity exists; unavailable
+physical inputs and groups are rejected rather than remapped.
+
 The automated workflow records master-post audio while a sample track plays,
 checks the bounded recorder for frames and overflow, assigns the result to a
 pad, then validates a simulated six-channel external return. Filesystem WAV
