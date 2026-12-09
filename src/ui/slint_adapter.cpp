@@ -1596,6 +1596,7 @@ bool SlintFrontendAdapter::refresh() {
     next.sound.subview = state_.sound.subview.empty() ? "instrument"
                                                        : state_.sound.subview;
     next.sound.granular_selected_cloud = state_.sound.granular_selected_cloud;
+    next.sound.selected_drum_slot = state_.sound.selected_drum_slot;
     next.sound.preset_library = state_.sound.preset_library;
     next.sound.preset_id = state_.sound.preset_id;
     next.sound.selected_parameter = state_.sound.selected_parameter;
@@ -1635,6 +1636,7 @@ bool SlintFrontendAdapter::refresh() {
             }); generic != snapshot.generic_devices.instances.end()) {
         next.sound.generic = true;
         next.sound.granular = generic->type.value == "synth.granular.v1";
+        next.sound.drums = generic->type.value == "synth.drums.v1";
         next.sound.generic_instance = generic->instance.value;
         next.sound.instrument_id = generic->type.value;
         next.sound.instrument_available = !generic->missing;
@@ -1649,7 +1651,72 @@ bool SlintFrontendAdapter::refresh() {
         next.sound.groups.clear();
         next.sound.parameters.clear();
         if (descriptor != snapshot.generic_devices.devices.end()) {
+            if (next.sound.drums) {
+                next.sound.drum_slots.reserve(descriptor->performance_slots.size());
+                for (const auto &slot : descriptor->performance_slots) {
+                    SlintSoundDrumSlot view;
+                    view.slot = slot.index;
+                    view.label = slot.label;
+                    view.selected = snapshot.generic_devices.selected_context ==
+                        slot.parameter_context;
+                    if (view.selected)
+                        next.sound.selected_drum_slot = slot.index;
+                    const auto prefix = slot.parameter_prefix;
+                    const auto engine_id = prefix + "engine";
+                    const auto engine = std::find_if(
+                        generic->parameters.begin(), generic->parameters.end(),
+                        [&](const auto &value) { return value.id.value == engine_id; });
+                    const auto engine_descriptor = std::find_if(
+                        descriptor->parameters.begin(), descriptor->parameters.end(),
+                        [&](const auto &value) { return value.id.value == engine_id; });
+                    if (engine != generic->parameters.end() &&
+                        engine_descriptor != descriptor->parameters.end()) {
+                        view.engine = format_device_parameter(*engine_descriptor,
+                                                               engine->value);
+                        const auto index = static_cast<std::size_t>(std::clamp(
+                            static_cast<int>(std::lround(engine->value)), 0, 7));
+                        if (index < engine_descriptor->enumeration_labels.size())
+                            view.engine = engine_descriptor->enumeration_labels[index];
+                    } else {
+                        view.engine = "Unavailable";
+                    }
+                    const auto mute = std::find_if(
+                        generic->parameters.begin(), generic->parameters.end(),
+                        [&](const auto &value) { return value.id.value == prefix + "mute"; });
+                    view.muted = mute != generic->parameters.end() && mute->value >= .5F;
+                    const auto choke = std::find_if(
+                        generic->parameters.begin(), generic->parameters.end(),
+                        [&](const auto &value) { return value.id.value == prefix + "choke"; });
+                    view.status = view.muted ? "Muted" : "Ready";
+                    if (choke != generic->parameters.end() && choke->value >= .5F)
+                        view.status += " · Choke " +
+                            std::to_string(static_cast<int>(std::lround(choke->value)));
+                    view.available = engine != generic->parameters.end();
+                    next.sound.drum_slots.push_back(std::move(view));
+                }
+                if (next.sound.drum_slots.empty())
+                    next.sound.selected_drum_slot = 0;
+                const auto selected_slot = std::find_if(
+                    descriptor->performance_slots.begin(),
+                    descriptor->performance_slots.end(), [&](const auto &slot) {
+                        return slot.index == next.sound.selected_drum_slot;
+                    });
+                if (selected_slot != descriptor->performance_slots.end()) {
+                    const auto context = snapshot.generic_devices.selected_context;
+                    next.sound.drum_bank = selected_slot->label + " " +
+                        (context.ends_with("-setup") ? "Setup" : "Overview");
+                } else {
+                    next.sound.drum_bank = "Drum 1 Overview";
+                }
+            }
+            const auto drum_prefix = next.sound.drums
+                ? std::string("slot-") +
+                    (next.sound.selected_drum_slot + 1 < 10 ? "0" : "") +
+                    std::to_string(next.sound.selected_drum_slot + 1) + "-"
+                : std::string{};
             for (const auto &parameter : descriptor->parameters) {
+                if (next.sound.drums && parameter.id.value.rfind(drum_prefix, 0) != 0)
+                    continue;
                 const auto value = std::find_if(
                     generic->parameters.begin(), generic->parameters.end(),
                     [&](const auto &candidate) { return candidate.id == parameter.id; });
@@ -1796,7 +1863,7 @@ bool SlintFrontendAdapter::refresh() {
         : std::vector<std::string>{"Playback", "Envelope", "Voice"};
     const auto prefix = next.sound.synth ? std::string_view("synth.")
                                          : std::string_view("sample.");
-    for (const auto &parameter : snapshot.parameters) {
+    if (!next.sound.generic) for (const auto &parameter : snapshot.parameters) {
         if (parameter.id.rfind(prefix, 0) != 0) continue;
         const auto minimum = numeric_value(parameter.minimum);
         const auto maximum = numeric_value(parameter.maximum);
@@ -4673,6 +4740,40 @@ bool SlintFrontendAdapter::select_granular_cloud(std::size_t cloud) {
         if (!execute({"device.parameter-page-select.v1", {{"page", index}}, {}, 0}))
             return false;
     }
+    ++local_revision_;
+    return refresh();
+}
+
+bool SlintFrontendAdapter::select_drum_slot(std::size_t slot) {
+    if (!state_.sound.drums || slot >= state_.sound.drum_slots.size()) {
+        last_error_ = "Drum slot selection is unavailable";
+        state_.shell.notification = last_error_;
+        return false;
+    }
+    const auto instance = state_.sound.generic_instance;
+    if (!execute({"device.instance-select.v1",
+                  {{"instance_id", static_cast<std::int64_t>(instance)}}, {}, 0}))
+        return false;
+    const auto snapshot = application_.snapshot();
+    const auto descriptor = std::find_if(
+        snapshot.generic_devices.devices.begin(), snapshot.generic_devices.devices.end(),
+        [&](const auto &candidate) { return candidate.type.value == "synth.drums.v1"; });
+    if (descriptor == snapshot.generic_devices.devices.end() ||
+        slot >= descriptor->performance_slots.size()) {
+        last_error_ = "Drum slot descriptor is unavailable";
+        state_.shell.notification = last_error_;
+        return false;
+    }
+    const auto page = std::find_if(snapshot.generic_devices.pages.begin(),
+        snapshot.generic_devices.pages.end(), [&](const auto &candidate) {
+            return candidate.context_id == descriptor->performance_slots[slot].parameter_context;
+        });
+    if (page == snapshot.generic_devices.pages.end() ||
+        !execute({"device.parameter-page-select.v1",
+                  {{"page", static_cast<std::int64_t>(
+                      page - snapshot.generic_devices.pages.begin())}}, {}, 0}))
+        return false;
+    state_.sound.selected_drum_slot = static_cast<std::uint32_t>(slot);
     ++local_revision_;
     return refresh();
 }

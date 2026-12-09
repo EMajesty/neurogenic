@@ -7,11 +7,16 @@ export struct SoundDeviceTypeItem { id: string, name: string, vendor: string, se
 export struct SoundModulationItem { id: int, source: string, destination: string, amount: string, enabled: bool }
 export struct SoundAssetItem { id: string, name: string, binding: string, status: string, assigned: bool }
 export struct SoundSampleItem { slot: int, name: string, detail: string, available: bool, retained-capture: bool, capture-region: int }
+export struct SoundDrumSlot { label: string, engine: string, status: string, slot: int, selected: bool, muted: bool, available: bool }
 
 export component SoundPage inherits VerticalLayout {
     in property <string> track; in property <string> instrument;
     in property <string> instrument-id; in property <bool> instrument-available;
     in property <bool> is-granular;
+    in property <bool> is-drums;
+    in property <int> selected-drum-slot;
+    in property <string> drum-bank;
+    in property <[SoundDrumSlot]> drum-slots;
     in property <string> granular-selected-cloud; in property <string> granular-bank;
     in property <string> granular-activity;
     in property <[float]> granular-cloud-a-left; in property <[float]> granular-cloud-a-right;
@@ -33,7 +38,7 @@ export component SoundPage inherits VerticalLayout {
     in property <bool> capture-enabled; in property <bool> capture-source-available;
     in property <int> capture-valid-frames;
     in-out property <string> preset-library; in-out property <string> preset-id;
-    callback subview-selected(string); callback instrument-selected(string); callback granular-cloud-selected(int);
+    callback subview-selected(string); callback instrument-selected(string); callback granular-cloud-selected(int); callback drum-slot-selected(int);
     callback parameter-selected(int); callback parameter-adjusted(int, int);
     callback sample-action(string); callback modulation-selected(int);
     callback modulation-action(string); callback preset-action(string, string, string);
@@ -50,6 +55,7 @@ export component SoundPage inherits VerticalLayout {
         PageButton { text: "Presets"; selected: root.subview == "presets"; implemented: true; clicked => { root.subview-selected("presets"); } }
         if root.is-granular: PageButton { text: "Cloud A"; selected: root.granular-selected-cloud == "Cloud A"; implemented: true; clicked => { root.granular-cloud-selected(0); } }
         if root.is-granular: PageButton { text: "Cloud B"; selected: root.granular-selected-cloud == "Cloud B"; implemented: true; clicked => { root.granular-cloud-selected(1); } }
+        if root.is-drums: PageButton { text: "Kit"; selected: true; implemented: true; clicked => { root.subview-selected("instrument"); } }
     }
     if root.subview == "assets": HorizontalLayout { spacing: 6px; vertical-stretch: 1;
         VerticalLayout { horizontal-stretch: 1; spacing: 4px; Text { text: "Device source"; color: Theme.accent; }
@@ -71,6 +77,20 @@ export component SoundPage inherits VerticalLayout {
             Text { text: root.instrument; color: Theme.accent; font-size: 18px; }
             ScrollView { vertical-stretch: 1; VerticalLayout { spacing: 4px; for parameter[i] in root.parameters: Rectangle { height: 42px; background: i == root.selected-parameter ? Theme.selected : Theme.background; border-radius: Theme.radius; HorizontalLayout { padding: 4px; spacing: 4px; ParameterDisplay { horizontal-stretch: 3; name: parameter.group + " / " + parameter.name; value: parameter.value + " " + parameter.unit; } PageButton { text: "-"; implemented: parameter.available; clicked => { root.parameter-adjusted(i, -1); } } PageButton { text: "+"; implemented: parameter.available; clicked => { root.parameter-adjusted(i, 1); } } } TouchArea { clicked => { root.parameter-selected(i); } } } } }
         } }
+        if root.is-drums: VerticalLayout { horizontal-stretch: 2; spacing: 5px;
+            Text { text: "Drum kit · " + root.drum-bank; color: Theme.accent; font-size: 18px; overflow: elide; }
+            Rectangle { background: Theme.panel; border-radius: Theme.radius; vertical-stretch: 1;
+                GridLayout { padding: 5px; spacing: 4px;
+                    for slot[i] in root.drum-slots: PageButton {
+                        row: i / 4; col: mod(i, 4); height: 54px;
+                        text: slot.label + "\n" + slot.engine + (slot.muted ? " [M]" : "") + "\n" + slot.status;
+                        selected: slot.selected; implemented: slot.available;
+                        clicked => { root.drum-slot-selected(slot.slot); }
+                    }
+                }
+            }
+            Text { text: "Selected slot parameters · stable destinations only"; color: Theme.muted; wrap: word-wrap; }
+        }
         if root.is-granular: VerticalLayout { horizontal-stretch: 2; spacing: 5px;
             Text { text: "Dual-cloud granular · " + root.granular-selected-cloud + " · Bank: " + root.granular-bank; color: Theme.accent; font-size: 18px; overflow: elide; }
             Rectangle { background: Theme.panel; border-radius: Theme.radius; vertical-stretch: 1; VerticalLayout { padding: 5px; spacing: 3px;

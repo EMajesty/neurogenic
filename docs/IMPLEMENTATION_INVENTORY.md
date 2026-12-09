@@ -2,8 +2,8 @@
 
 ## Scope and evidence
 
-This is the 108B update of the 107B audit. It adds the 108A browser and 108B
-granular presentation evidence while retaining the source-based inventory and
+This is the 108C update of the 107B audit. It adds the 108A browser, 108B
+granular presentation and 108C drum presentation evidence while retaining the source-based inventory and
 its explicit acceptance boundaries.
 Source and current `neurogenic-control` specifications take precedence over
 older plans. “Tested” means deterministic host/fixture evidence exists; it does
@@ -31,7 +31,7 @@ automation/modulation/lock model unless noted otherwise.
 | Subtractive instrument, `synth.subtractive.v1` (legacy `native.subtractive.v1`) | Fixed native voices with waveform, ADSR, filter, pulse width, velocity, gain and pitch. | `native_subtractive_synth_device_factory`, subtractive/workflow/project tests, legacy and generic presentation. | IMPLEMENTED AND TESTED for host workflows. Factory-preset packaging and physical acceptance remain incomplete. |
 | Granular instrument, `synth.granular.v1` | Dual-cloud engine (`src/dsp/granular.cpp`, `granular_history.cpp`), prepared Cloud A/B assets, bounded grain scheduling and 67 production descriptors. | Generic Sound Sources assigns independent sample or retained assets; 108B SOUND presentation shows independent source identity/readiness, actual bounded waveform peaks for loaded immutable samples, source position/scan values, selected cloud and active descriptor bank. | IMPLEMENTED BUT PARTIALLY TESTED. The engine has no published grain-activity telemetry, so the presentation labels that limitation; arbitrary historical retained-version catalogues and physical/subjective acceptance remain open. |
 | Drone, `synth.drone.v1` | Eight pitched voices plus one continuous voice; oscillator interaction, fold/feedback and voice-local moving resonators; 40 stable parameters. | `src/device/drone.cpp`, `tests/drone_tests.cpp`, generic preset capture/application, eight generated directions from `tools/generate-drone-presets.py`, 107A offline analysis. | IMPLEMENTED BUT PARTIALLY TESTED. Deterministic DSP and generic preset round trips are covered; subjective sound acceptance remains open. |
-| Drums, `synth.drums.v1` | Sixteen stable slots, eight engines, deterministic noise/chokes and fixed 32-voice pool; 224 parameters. | `src/device/drums.cpp`, `tests/drum_tests.cpp`, performance-slot metadata and project serialization. | IMPLEMENTED BUT PARTIALLY TESTED. Core DSP is covered; installed kit/preset workflow, dedicated presentation and general multi-output routing remain limited. |
+| Drums, `synth.drums.v1` | Sixteen stable slots, eight engines, deterministic noise/chokes and fixed 32-voice pool; 224 parameters. | `src/device/drums.cpp`, `tests/drum_tests.cpp`, performance-slot metadata and project serialization. 108C SOUND presentation exposes all slots, engine/mute/choke state, selected-slot banking and filters editing to the selected slot's stable destinations. | IMPLEMENTED BUT PARTIALLY TESTED. Core DSP and host presentation are covered; installed kit/preset workflow, visual acceptance and general multi-output routing remain limited. |
 | Gain, `native.gain.v1` | Bounded stereo gain with wet control. | `native_gain_device_factory`, effect/lifecycle tests and generic FX page. | IMPLEMENTED AND TESTED. |
 | Stereo delay, `native.stereo-delay.v1` | Bounded stereo delay with time, feedback, mix, wet and tail semantics. | `native_delay_device_factory`, effect/lifecycle tests and project graph persistence. | IMPLEMENTED AND TESTED. |
 | Low-pass, `native.low-pass.v1` | Cutoff/resonance/wet filter processor. | `native_low_pass_device_factory`, generic routing and deterministic effect tests. | IMPLEMENTED AND TESTED. |
@@ -63,7 +63,7 @@ subtractive/sample-specific branches.
 | VST3 | Reserved architecture/backend only; no adapter or supported workflow. | PLANNED ONLY |
 | Controller protocol and hardware integration | Semantic actions, protocol tests and current 58-button/9-encoder inventory; current hardware docs are authoritative. | IMPLEMENTED BUT PARTIALLY TESTED; OWNER ACCEPTANCE REQUIRED |
 | Desktop controller emulation | `src/ui/slint_adapter.cpp` maps pages, contextual controls, 16 pads, navigation, DATA/parameter encoders, shift, transport and focus cleanup; `DESKTOP_CONTROLLER.md` and 106A tests. | IMPLEMENTED AND TESTED at host translation level; interactive acceptance required |
-| Slint frontend and device presentation | Slint shell/pages, generic Sound/FX presentation and legacy dedicated views compile and have adapter tests. 108B adds a granular-specific SOUND presentation without a new page or control authority. | IMPLEMENTED BUT PARTIALLY TESTED |
+| Slint frontend and device presentation | Slint shell/pages, generic Sound/FX presentation and legacy dedicated views compile and have adapter tests. 108B adds granular-specific and 108C drum-specific SOUND presentations without new pages or control authorities. | IMPLEMENTED BUT PARTIALLY TESTED |
 | Export and offline rendering | WAV writer, scenario/offline renderers and numerical checks exist; they are validation tools, not subjective audio proof. | IMPLEMENTED AND TESTED for deterministic host rendering |
 
 ## Evidence index

@@ -46,6 +46,7 @@ struct PublicationModels {
     std::shared_ptr<slint::VectorModel<SoundSampleItem>> sound_samples;
     std::shared_ptr<slint::VectorModel<float>> granular_cloud_a_left,
         granular_cloud_a_right, granular_cloud_b_left, granular_cloud_b_right;
+    std::shared_ptr<slint::VectorModel<SoundDrumSlot>> drum_slots;
     std::shared_ptr<slint::VectorModel<MixerChannelItem>> mixer_channels;
     std::shared_ptr<slint::VectorModel<MixerFxItem>> mixer_fx;
     std::shared_ptr<slint::VectorModel<FxOwnerItem>> fx_owners;
@@ -568,6 +569,10 @@ void publish(const SlintUiState &state,
     window->set_sound_is_synth(state.sound.synth);
     window->set_sound_is_sample(state.sound.sample);
     window->set_sound_is_granular(state.sound.granular);
+    window->set_sound_is_drums(state.sound.drums);
+    window->set_sound_selected_drum_slot(
+        static_cast<int>(state.sound.selected_drum_slot));
+    window->set_sound_drum_bank(text(state.sound.drum_bank));
     window->set_sound_granular_selected_cloud(text(state.sound.granular_selected_cloud));
     window->set_sound_granular_bank(text(state.sound.granular_bank));
     window->set_sound_granular_activity(text(state.sound.granular_activity));
@@ -591,6 +596,13 @@ void publish(const SlintUiState &state,
     publish_model(models.granular_cloud_b_right,
                   state.sound.granular_clouds[1].waveform_right,
                   [&](auto value) { window->set_sound_granular_cloud_b_right(value); });
+    std::vector<SoundDrumSlot> drum_slots;
+    for (const auto &slot : state.sound.drum_slots)
+        drum_slots.push_back({text(slot.label), text(slot.engine), text(slot.status),
+                              static_cast<int>(slot.slot), slot.selected,
+                              slot.muted, slot.available});
+    publish_model(models.drum_slots, std::move(drum_slots),
+                  [&](auto value) { window->set_sound_drum_slots(value); });
     window->set_sound_subview(text(state.sound.subview));
     window->set_sound_selected_parameter(
         static_cast<int>(state.sound.selected_parameter));
@@ -1319,6 +1331,11 @@ int run_slint_frontend(ApplicationService &application,
         window->on_sound_granular_cloud_selected([&](int cloud) {
             if (cloud >= 0)
                 (void)adapter.select_granular_cloud(static_cast<std::size_t>(cloud));
+            publish(adapter.state(), window);
+        });
+        window->on_sound_drum_slot_selected([&](int slot) {
+            if (slot >= 0)
+                (void)adapter.select_drum_slot(static_cast<std::size_t>(slot));
             publish(adapter.state(), window);
         });
         window->on_sound_parameter_selected([&](int index) {

@@ -1,4 +1,4 @@
-# Development roadmap after 108B
+# Development roadmap after 108C
 
 This roadmap is ordered around practical music creation. Each item reuses
 existing services and has a deterministic verification target.
@@ -55,10 +55,13 @@ existing services and has a deterministic verification target.
    browser-open routing are covered by adapter tests. Display-size and physical
    controller acceptance remain owner gates.
 8. **Dedicated presentation where it earns its cost (P2; granular pass
-   completed in 108B).** Improve sampler and drum context only where generic
-   banking cannot communicate the workflow. Do not add top-level pages or a
-   mouse-only plugin GUI. Any future telemetry must be bounded and published
-   by the engine rather than inferred by the UI.
+   completed in 108B, drum pass in 108C).** SOUND now provides dual-cloud
+   granular source feedback and a 16-slot drum-kit overview with selected-slot
+   parameter filtering, using the existing semantic actions and descriptors.
+   Improve sampler context only where generic banking cannot communicate the
+   workflow. Do not add top-level pages or a mouse-only plugin GUI. Any future
+   telemetry must be bounded and published by the engine rather than inferred
+   by the UI.
 
 ## 4. Sound design and DSP
 

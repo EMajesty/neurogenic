@@ -1286,18 +1286,51 @@ int main() {
                 "Cloud B assignment uses the generic transactional action");
         engine.process(ack_left, ack_right);
         require(adapter.refresh() && adapter.state().sound.assets[1].assigned &&
-                    adapter.state().sound.assets[1].binding == "Sample slot 2" &&
-                    adapter.clear_sound_asset(),
-                "asset picker publishes stable binding and clear controls");
-        require(adapter.refresh() &&
-                    adapter.state().sound.granular_clouds[1].status == "Ready" &&
-                    !adapter.state().sound.granular_clouds[1].waveform_left.empty() &&
-                    adapter.state().sound.granular_clouds[0].status.find("Commit") !=
-                        std::string::npos,
-                "granular view publishes independent source readiness and waveform identity");
+                    adapter.state().sound.assets[1].binding == "Sample slot 2",
+                "asset picker publishes stable binding");
+        (void)adapter.refresh();
+        require(adapter.state().sound.granular_clouds[1].status == "Ready",
+                "granular Cloud B status is ready");
+        require(!adapter.state().sound.granular_clouds[1].waveform_left.empty(),
+                "granular Cloud B waveform is available");
+        require(adapter.state().sound.granular_clouds[0].status.find("Commit") !=
+                    std::string::npos,
+                "granular retained Cloud A status is visible");
+        require(adapter.clear_sound_asset(),
+                "asset picker clear uses the transactional action");
         engine.process(ack_left, ack_right);
-        require(adapter.refresh() && !adapter.state().sound.assets[1].assigned,
+        require(adapter.refresh() && !adapter.state().sound.assets[1].assigned &&
+                    adapter.state().sound.granular_clouds[1].status == "Unassigned",
                 "generic asset clear is acknowledged before presentation");
+        require(adapter.set_track_instrument("synth.drums.v1"),
+                "generic Sound picker assigns the drum instrument");
+        engine.process(ack_left, ack_right);
+        (void)adapter.refresh();
+        require(adapter.state().sound.drums &&
+                    adapter.state().sound.drum_slots.size() == 16 &&
+                    adapter.state().sound.drum_slots[0].engine == "Kick" &&
+                    adapter.state().sound.parameters.size() == 14,
+                "drum presentation exposes the sixteen-slot inventory and selected bank");
+        require(adapter.select_drum_slot(7) &&
+                    adapter.state().sound.selected_drum_slot == 7 &&
+                    adapter.state().sound.parameters.size() == 14 &&
+                    std::all_of(adapter.state().sound.parameters.begin(),
+                                adapter.state().sound.parameters.end(),
+                                [](const auto &parameter) {
+                                    return parameter.id.rfind("slot-08-", 0) == 0;
+                                }),
+                "drum slot selection filters editing to stable slot destinations");
+        require(application.execute({"device.performance-slot-on.v1",
+                                     {{"instance_id", static_cast<std::int64_t>(
+                                          adapter.state().sound.generic_instance)},
+                                      {"slot", std::int64_t{7}},
+                                      {"velocity", 1.0}}}).accepted,
+                "drum presentation routes pad audition through semantic action");
+        require(application.execute({"device.performance-slot-off.v1",
+                                     {{"instance_id", static_cast<std::int64_t>(
+                                          adapter.state().sound.generic_instance)},
+                                      {"slot", std::int64_t{7}}}}).accepted,
+                "drum presentation releases audition through semantic action");
         require(adapter.keyboard_action("shift", true) &&
                     adapter.keyboard_action("f1", true) &&
                     adapter.state().shell.destination_id == "xy" &&
