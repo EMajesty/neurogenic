@@ -1,0 +1,47 @@
+# Neurogenic development gaps
+
+This list separates missing user-facing integration from already-working DSP
+and lifecycle foundations. It is based on the 107B inventory, not on copying
+future work from older roadmaps.
+
+## Highest-impact gaps
+
+| Priority | Gap | What already exists | What is missing and how to verify it |
+|---|---|---|---|
+| P0 | Generic preset/application bridge | Stable descriptors, graph persistence, `SoundPreset.device_type`, `device_parameters` and the `device.ngd` sidecar. | `ApplicationService`/`PendingPresetApplication` still has legacy device-specific capture/apply branches. Add a transactional generic native/CLAP path; test capture, reopen, missing identity and failed preparation without changing the existing graph. |
+| P0 | Complete sampler production loop | Async WAV loading, immutable samples, slicing, playback modes, sequencing and project asset references. | Recording/resampling, large-file/resource-limit feedback and all save/reopen failures are not one coherent workflow. Verify generated-fixture record → trim/slice → sequence → render → reopen, including missing assets. |
+| P0 | Granular practical integration | Production dual-cloud DSP, descriptor/factory, prepared assets, history and deterministic smoke tests. | App-level authoring/UI, asset failure feedback, preset workflow and full project round trip are less complete than sampler. Add a normal BROWSE/SOUND workflow test and rendered fixture scenario. |
+| P1 | Live recording scope | Audio capture, loop/overdub, arrangement recording and bounded live event recording are real. | Event recording is intentionally one destination/session and does not capture aftertouch or automation/CC; multi-track capture is absent. Decide the supported workflow, expose limits clearly, and test any expansion. |
+| P1 | Device presentation and library | Generic parameter banking and contextual actions support every registered descriptor. | Generic UI does not replace a complete browser/preset experience for all native devices; drums/granular/sampler assets and factory content need practical selection and feedback. Verify controller-only flows at normal display sizes. |
+| P1 | Physical acceptance | Protocol semantics, desktop emulation and host tests exist; current control inventory is in neurogenic-control. | No assembled-controller, physical audio/MIDI, LED, encoder-detent or subjective listening evidence exists. Owner-run acceptance is the verification, not more host abstractions. |
+| P2 | Routing edges | Fixed group/aux/master routing, native effects and external route configuration exist. | Group feedback and group-to-external-device routing are unsupported; real external FX loop behavior is unverified. Keep the bounded routing authority and document unsupported connections. |
+| P2 | VST3 | Architecture names the backend and CLAP provides a tested adapter pattern. | No VST3 discovery, trust, state or graph adapter exists. Do not start until a real plugin/workflow requirement justifies it. |
+| P3 | Native factory content | Drone has eight generated directions; native devices have stable defaults and deterministic DSP tests. | Consistent factory preset packages for sampler, subtractive, granular, drums and effects are incomplete. Add content only after the workflow can browse/apply/save it. |
+
+## Findings that are not rewrite justifications
+
+- The registry and prepared graph are production foundations: native effects,
+  subtractive, sampler, granular, drone, drums and trusted CLAP instances use
+  the same lifecycle boundary. Replacing the registry or DSP would increase
+  risk without closing the P0 gaps.
+- Stable parameter IDs, locks, automation, modulation, macros and scenes share
+  application authorities. Remaining work is exposure, validation and failure
+  UX, not a second modulation system.
+- The current physical specification has eight contextual parameter encoders
+  plus DATA and does not have eight encoders above the display. Future work must
+  use current neurogenic-control documents, not historical UI sketches.
+
+## Classification of remaining work
+
+| Classification | Current examples |
+|---|---|
+| IMPLEMENTED AND TESTED | Native effect factories, core sequencing, stable graph lifecycle, parameter destinations, deterministic offline rendering, CLAP fixture admission. |
+| IMPLEMENTED BUT PARTIALLY TESTED | Sampler/granular application workflows, arrangement/performance, macros/scenes/XY, Slint presentation, installed CLAP plugins, real backends. |
+| PARTIAL IMPLEMENTATION | Generic preset application, recording/resampling breadth, device browser/library completeness, dedicated presentation for large devices. |
+| PLANNED ONLY | VST3 adapter, public loadable SDK ABI, native plugin GUI. |
+| NOT IMPLEMENTED | Multi-track live event capture, aftertouch/automation-CC capture, group feedback routing. |
+| OWNER ACCEPTANCE REQUIRED | Physical controller, physical audio/MIDI, installed third-party plugins and subjective sound quality. |
+
+Older audit documents under `docs/audit/` remain useful historical evidence,
+but their future labels must be read with the 105C–107A completion entries in
+`DEVICE_SDK_ROADMAP.md` and this inventory.

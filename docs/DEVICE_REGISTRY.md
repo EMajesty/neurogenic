@@ -14,6 +14,16 @@ Task 101A implemented a deterministic control-thread `DeviceRegistry`. Task
 101B adds a provisional internal source factory for prepared native devices.
 It remains neither a public ABI nor a dynamic loader.
 
+## Current status (107B reconciliation)
+
+The CLAP wording in the original design is historical. 105C-R1 through 105F
+now register and admit explicitly trusted CLAP instrument/effect descriptors
+through the ordinary bounded graph, with generic parameters, state persistence
+and fixture-level application coverage. The scanner still does not install or
+authorize plugins, and VST3 remains reserved. See
+[`IMPLEMENTATION_INVENTORY.md`](IMPLEMENTATION_INVENTORY.md) and
+[`DEVELOPMENT_GAPS.md`](DEVELOPMENT_GAPS.md) for the current audit.
+
 ## Identity domains
 
 Distinct C++ types represent device type, project-local instance, stable
@@ -25,9 +35,10 @@ aliases resolve earlier compatibility names.
 
 The initial categories are instrument, audio effect, audio source and note
 endpoint, with note processor reserved. Category and capabilities are separate.
-Backends are native, with VST3 reserved. Task 105A adds an opt-in CLAP scanner
-and isolated prepared adapter, but does not yet register external descriptors
-in the ordinary graph or freeze an ABI.
+Backends are native, with VST3 reserved. Task 105A added an opt-in CLAP scanner
+and isolated prepared adapter; later 105C-R1–105F work registers external
+descriptors in the ordinary graph. No loadable plugin ABI is frozen and
+authorization remains explicit.
 
 ## Descriptors and bounds
 

@@ -201,4 +201,10 @@ consumers.
   generator in `tools/generate-drone-presets.py`. Offline demonstrations and
   numerical analysis are owner-listening aids only; physical and subjective
   acceptance remain separate gates.
-- 106: VST3 adapter after CLAP evidence.
+- 107B: completed a repository-wide implementation inventory and development-gap
+  analysis. This is an audit milestone, not a new DSP or SDK architecture
+  phase; remaining work is prioritized in
+  [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md).
+- 106 (historical placeholder): VST3 adapter after CLAP evidence. VST3 remains
+  planned only; no implementation was started because the current workflow is
+  covered by the native and CLAP paths.

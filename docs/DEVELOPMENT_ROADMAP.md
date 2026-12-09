@@ -1,0 +1,75 @@
+# Development roadmap after 107B
+
+This roadmap is ordered around practical music creation. Each item reuses
+existing services and has a deterministic verification target.
+
+## 1. Musical workflow blockers
+
+1. **Generic preset and device-application bridge (P0).** Existing: stable
+   descriptors, parameter banking, project graph state and the 107A `device.ngd`
+   sidecar. Missing: a generic `SoundPreset` capture/apply path in the
+   application, including transactional graph preparation and normal browser
+   feedback. Verify native and CLAP capture → save → reopen, missing-device
+   preservation and failed-prepare rollback.
+2. **Sampler recording/resampling closure (P0).** Existing: immutable sample
+   versions, slicing, playback settings, audio/loop recording and WAV export.
+   Missing: one clearly exposed record/resample workflow with complete error and
+   project-reopen handling. Verify generated audio and nonzero rendered output,
+   without file work in callbacks.
+3. **Granular instrument workflow (P0).** Existing: production dual-cloud DSP,
+   prepared assets, stable 67-parameter descriptor and history support. Missing:
+   practical browse/assign/edit/persist/failure feedback comparable to sampler.
+   Verify actual application actions and a deterministic Cloud A/B render.
+4. **Recording scope decision (P1).** Existing: audio, loop, arrangement and
+   bounded live event recording. Missing: multi-track event capture,
+   aftertouch and automation/CC capture, or an explicit product boundary. Verify
+   the chosen scope with queue-saturation and rollback tests.
+
+## 2. Hardware integration blockers
+
+5. **Owner hardware bring-up (P1, owner gate).** Existing: semantic actions,
+   protocol tests, desktop equivalence and current 58-button/9-encoder mapping.
+   Verify on the assembled controller: connection, encoder direction/detents,
+   pads, shift, LEDs/display, MIDI/audio backends and panic/focus recovery.
+6. **Real backend and installed CLAP acceptance (P1, owner gate).** Existing:
+   explicit trust and fixture-based CLAP graph workflow. Verify only explicitly
+   authorized installed plugins, selected audio output, note playback, effect
+   routing and save/reopen. Do not auto-install or authorize plugins.
+
+## 3. UI and usability
+
+7. **Generic device browser/library pass (P1).** Use existing BROWSE/SETUP,
+   Sound/FX pages and controller actions. Add missing identity/type/trust,
+   asset, unavailable and preparation-failure feedback; verify keyboard/controller
+   navigation at 1920x1200 and a smaller window.
+8. **Dedicated presentation where it earns its cost (P2).** Improve sampler,
+   granular and drum context only where generic banking cannot communicate the
+   workflow. Do not add top-level pages or a mouse-only plugin GUI.
+
+## 4. Sound design and DSP
+
+9. **Native factory content (P3).** Add tested preset packages for devices that
+   currently expose defaults rather than a browsable library. Verify stable IDs,
+   bounded levels, round trips and deterministic renders. Keep 107A drone
+   presets as reference content; subjective quality still requires listening.
+10. **Targeted DSP work (P3).** Address only measured musical limitations from
+    owner listening or deterministic analysis. Do not expand oscillator counts or
+    rewrite functioning granular/drone code without evidence.
+
+## 5. Optional future capabilities
+
+11. **VST3 adapter (P4).** Planned only. Start with a concrete plugin/workflow
+    requirement and reuse CLAP trust, stable identity, state and lifecycle rules.
+12. **Public/loadable SDK ABI or native plugin GUI (P4).** Not required for the
+    current groovebox workflow; keep the existing compiled-in/native boundary.
+
+## 6. Technical debt and validation
+
+13. Reconcile stale historical documentation whenever a milestone lands; keep
+    historical records but label superseded claims.
+14. Maintain serial full CTest, sanitizer, dependency-enabled, Nix and headless
+    device-enumeration validation for C++/build changes. Keep physical hardware,
+    real backend and subjective listening results explicitly separate.
+
+Completion means a deterministic application workflow plus an honest owner-
+acceptance record, not another service or descriptor.

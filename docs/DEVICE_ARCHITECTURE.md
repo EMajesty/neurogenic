@@ -36,8 +36,11 @@ implemented. Stable registry metadata, coordinated prepared publication, an
 internal source factory, prepared graph lifecycle, bounded block/event boundary,
 and versioned state envelope now exist. Generic proof devices and migrated
 native effects/synth traverse ordinary engine audio. Eligible sampler tracks
-now participate in the graph through the host-rendered adapter. This is not
-a public ABI or claim of external plug-in support.
+now participate in the graph through the host-rendered adapter. This is not a
+public ABI. The original status sentence predates completed 105C-R1–105F CLAP
+integration: explicitly trusted CLAP descriptors now use this graph and its
+generic parameter/state boundary, while VST3 and native plugin GUI support
+remain future work.
 
 ## Current source inventory
 
