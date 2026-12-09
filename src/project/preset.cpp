@@ -174,6 +174,38 @@ std::map<std::string, double> load_parameters(
     }
     return result;
 }
+std::string serialize_device(const SoundPreset &preset) {
+    std::ostringstream out;
+    out << "NEUROGENIC_PRESET_DEVICE 1\n"
+        << "type " << std::quoted(preset.device_type) << "\n"
+        << "parameters " << preset.device_parameters.size() << '\n'
+        << std::setprecision(17);
+    for (const auto &[id, value] : preset.device_parameters)
+        out << std::quoted(id) << ' ' << value << '\n';
+    return out.str();
+}
+std::pair<std::string, std::map<std::string, double>> load_device(
+    const std::filesystem::path &path) {
+    bounded(path);
+    std::ifstream input(path);
+    std::string magic, label, type, id;
+    unsigned version{};
+    std::size_t count{};
+    if (!(input >> magic >> version) || magic != "NEUROGENIC_PRESET_DEVICE" ||
+        version != 1 || !(input >> label >> std::quoted(type)) ||
+        label != "type" || type.empty() || type.size() > 255 ||
+        !(input >> label >> count) || label != "parameters" || count > 4096)
+        throw std::runtime_error("malformed preset device sidecar");
+    std::map<std::string, double> values;
+    for (std::size_t index = 0; index < count; ++index) {
+        double value{};
+        if (!(input >> std::quoted(id) >> value) || id.empty() ||
+            id.size() > 256 || !std::isfinite(value) ||
+            !values.emplace(id, value).second)
+            throw std::runtime_error("malformed preset device parameter");
+    }
+    return {std::move(type), std::move(values)};
+}
 } // namespace
 
 const char *preset_type_name(PresetType type) noexcept {
@@ -222,6 +254,13 @@ PresetValidation validate_preset(const SoundPreset &preset,
     for (const auto &[id, value] : preset.synth_parameters)
         if (id.empty() || !std::isfinite(value))
             result.errors.push_back("invalid synth parameter");
+    if (preset.device_type.size() > 255)
+        result.errors.push_back("invalid device type");
+    if (!preset.device_type.empty() && preset.device_parameters.size() > 4096)
+        result.errors.push_back("too many device parameters");
+    for (const auto &[id, value] : preset.device_parameters)
+        if (id.empty() || id.size() > 256 || !std::isfinite(value))
+            result.errors.push_back("invalid device parameter");
     static const std::set<std::string_view> capabilities{
         "native-synth", "sample-instrument", "native-fx",
         "modulation-graph", "voice-modulation"};
@@ -442,6 +481,8 @@ void PresetLibrary::save(const SoundPreset &preset) {
     try {
         write_checked(temporary / "parameters.ngp",
                       serialize_parameters(preset.synth_parameters));
+        if (!preset.device_type.empty())
+            write_checked(temporary / "device.ngd", serialize_device(preset));
         if (preset.samples) save_slice_project(*preset.samples, temporary / "samples.ngs");
         if (preset.effects) write_checked(temporary / "effects.ngp", serialize_effects(*preset.effects));
         save_modulation_configuration(preset.modulation,
@@ -498,6 +539,11 @@ SoundPreset PresetLibrary::load(std::string_view id, bool require_assets) const 
     result.metadata.modulator_types = read_strings(input, "modulators");
     const auto files = directory / "generations" / generation;
     result.synth_parameters = load_parameters(files / "parameters.ngp");
+    if (std::filesystem::exists(files / "device.ngd")) {
+        auto device = load_device(files / "device.ngd");
+        result.device_type = std::move(device.first);
+        result.device_parameters = std::move(device.second);
+    }
     if (std::filesystem::exists(files / "samples.ngs")) {
         result.samples = load_slice_project(files / "samples.ngs", false);
         for (auto &[slot, path] : result.samples->sample_paths) {

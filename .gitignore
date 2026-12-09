@@ -11,4 +11,5 @@
 device/**/build/
 device/**/target/
 *.wav
+/artifacts/drone-listening/
 compile_commands.json

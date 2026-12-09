@@ -498,6 +498,10 @@ class NativeDroneSynthDevice final : public DeviceProcessor {
         float envelope{}, release_start{}, velocity{1.0F};
         float feedback{}, smooth_random{}, random_target{}, hold_phase{};
         float lfo_phase{}, spatial_phase{};
+        // A separate slow phase keeps the resonator bank from tracking the
+        // pitch LFO in lockstep.  It is voice-local and bounded, so the
+        // callback remains allocation-free and deterministic.
+        float resonator_phase{};
         Envelope stage{Envelope::attack};
         std::uint8_t pitch{60};
         bool active{}, continuous{}, continuous_releasing{};
@@ -743,6 +747,9 @@ class NativeDroneSynthDevice final : public DeviceProcessor {
                                std::min(1.0F, rate * 4.0F / sample_rate_);
         voice.lfo_phase += rate / static_cast<float>(sample_rate_);
         voice.lfo_phase -= std::floor(voice.lfo_phase);
+        voice.resonator_phase += (rate * (0.17F + motion * 0.23F)) /
+                                 static_cast<float>(sample_rate_);
+        voice.resonator_phase -= std::floor(voice.resonator_phase);
         const auto lfo = std::sin(tau * voice.lfo_phase);
         const auto random_motion = voice.smooth_random * clamped(35);
         const auto modulation = (lfo * 0.65F + random_motion * 0.35F) * motion;
@@ -797,9 +804,14 @@ class NativeDroneSynthDevice final : public DeviceProcessor {
         const auto damping = std::lerp(1.2F, 0.08F,
             std::clamp(clamped(32) * .75F + clamped(4) * .25F, 0.0F, 1.0F));
         float resonant_left{}, resonant_right{};
+        const auto resonator_motion = std::sin(
+            tau * voice.resonator_phase + played_note * 0.071F);
         for (std::size_t index = 0; index < 3; ++index) {
-            const auto resonant_frequency = std::clamp(base * tune * ratios[index],
-                                                       20.0F, sample_rate_ * .22F);
+            const auto bank_motion = resonator_motion * motion *
+                                     (0.018F + 0.025F * clamped(4));
+            const auto resonant_frequency = std::clamp(
+                base * tune * ratios[index] * std::exp2(bank_motion),
+                20.0F, sample_rate_ * .22F);
             resonant_left += resonator(voice.resonators[index], source,
                                        resonant_frequency * (1.0F - .003F * spread),
                                        damping);

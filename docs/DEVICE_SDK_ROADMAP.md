@@ -193,4 +193,12 @@ consumers.
   coverage includes multi-destination mappings, invalid destinations, scene
   lifecycle and project restoration; physical, interactive desktop and
   subjective audio acceptance remain separate gates.
+- 107A: completed the native drone sound-design pass without changing its
+  stable 40-parameter contract. The existing oscillator/interactions, fold and
+  feedback path now feed a voice-local, independently moving resonator bank for
+  evolving spectral motion at bounded levels. Eight factory directions are
+  available in the native preset-library format through the reproducible
+  generator in `tools/generate-drone-presets.py`. Offline demonstrations and
+  numerical analysis are owner-listening aids only; physical and subjective
+  acceptance remain separate gates.
 - 106: VST3 adapter after CLAP evidence.

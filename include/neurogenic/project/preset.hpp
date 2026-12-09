@@ -39,6 +39,10 @@ struct PresetEffectChain {
 struct SoundPreset {
     PresetMetadata metadata;
     std::map<std::string, double> synth_parameters;
+    // Generic native-device values use the device's stable type and parameter
+    // identities.  This optional sidecar keeps older preset packages valid.
+    std::string device_type;
+    std::map<std::string, double> device_parameters;
     std::optional<SliceProject> samples;
     std::optional<PresetEffectChain> effects;
     ModulationConfiguration modulation;

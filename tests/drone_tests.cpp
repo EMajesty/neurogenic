@@ -134,6 +134,29 @@ int main() {
     const auto mono = process(*mono_device, 8192);
     require(mono.left == mono.right, "width zero was not mono compatible");
 
+    // The resonator bank has an independent, voice-local motion phase.  It
+    // must produce a distinct but deterministic texture without changing the
+    // parameter contract or becoming unstable at full resonance.
+    auto still_bank = native_drone_synth_device_factory();
+    auto moving_bank = native_drone_synth_device_factory();
+    const auto bank_state = state({{{"continuous"}, 1}, {{"motion"}, 0},
+                                   {{"resonator-mix"}, .9F},
+                                   {{"seed"}, 99}, {{"continuous-note"}, 36}});
+    const auto moving_state = state({{{"continuous"}, 1}, {{"motion"}, .9F},
+                                     {{"resonator-mix"}, .9F},
+                                     {{"seed"}, 99}, {{"continuous-note"}, 36}});
+    require(still_bank->prepare(specification, bank_state, error) &&
+                moving_bank->prepare(specification, moving_state, error),
+            "resonator motion preparation failed");
+    still_bank->activate(); moving_bank->activate();
+    const auto still = process(*still_bank, 32768);
+    const auto moving = process(*moving_bank, 32768);
+    require(still.left != moving.left && rms(moving.left) > .001F,
+            "resonator motion did not change the bounded texture");
+    require(std::all_of(moving.left.begin(), moving.left.end(),
+                        [](float value) { return std::isfinite(value); }),
+            "resonator motion produced non-finite PCM");
+
     continuous->reset();
     require(rms(process(*continuous, 4096).left) == 0.0F,
             "PANIC/reset restarted continuous generation");

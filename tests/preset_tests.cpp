@@ -64,6 +64,9 @@ SoundPreset fixture(const std::filesystem::path &asset) {
     value.metadata.modulator_types = {"native.lfo.v1"};
     value.synth_parameters = {{"synth.cutoff", 1200.0},
                               {"synth.resonance", 0.2}};
+    value.device_type = "synth.drone.v1";
+    value.device_parameters = {{"motion", 0.62}, {"resonator-mix", 0.78},
+                                {"seed", 321.0}};
     value.track_gain = 0.75F;
     value.track_pan = -0.25F;
 
@@ -129,6 +132,9 @@ int main() {
         check(loaded.metadata.name == source.metadata.name &&
                   loaded.synth_parameters == source.synth_parameters,
               "metadata or synth round-trip");
+        check(loaded.device_type == source.device_type &&
+                  loaded.device_parameters == source.device_parameters,
+              "generic device round-trip");
         check(loaded.samples && loaded.samples->slices.size() == 1 &&
                   loaded.samples->pads[0] == 7 &&
                   loaded.samples->regions.size() == 1 &&
