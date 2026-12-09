@@ -3313,12 +3313,12 @@ bool SlintFrontendAdapter::relink_missing_asset(bool map_directory) {
 
 bool SlintFrontendAdapter::request_text_entry(std::string operation,
                                                std::string current) {
-    static constexpr std::array<std::string_view, 16> supported{
+    static constexpr std::array<std::string_view, 17> supported{
         "project-new", "project-save-as", "track-rename", "pattern-rename",
         "recording-export", "processing-export", "profile-save", "browser-filter",
         "preset-capture-sound", "preset-capture-fx", "preset-rename",
         "preset-duplicate", "preset-export-portable", "macro-create",
-        "macro-rename", "macro-scene-capture"};
+        "macro-rename", "macro-scene-capture", "macro-scene-rename"};
     if (std::find(supported.begin(), supported.end(), operation) == supported.end())
         return false;
     state_.text_entry = {};
@@ -3359,6 +3359,10 @@ bool SlintFrontendAdapter::request_text_entry(std::string operation,
              state_.fx.selected_macro < state_.fx.macros.size())
         state_.text_entry.context_id =
             state_.fx.macros[state_.fx.selected_macro].id;
+    else if (state_.text_entry.operation == "macro-scene-rename" &&
+             state_.fx.selected_scene < state_.fx.scenes.size())
+        state_.text_entry.context_id =
+            state_.fx.scenes[state_.fx.selected_scene].id;
     ++local_revision_;
     return refresh();
 }
@@ -3413,6 +3417,10 @@ bool SlintFrontendAdapter::text_entry_action(std::string action) {
                  {"value", 0.0}}, {}, 0});
         else if (operation == "macro-rename")
             accepted = execute({"macro.rename.v1",
+                {{"id", static_cast<std::int64_t>(entry.context_id)},
+                 {"name", value}}, {}, 0});
+        else if (operation == "macro-scene-rename")
+            accepted = execute({"macro.scene-rename.v1",
                 {{"id", static_cast<std::int64_t>(entry.context_id)},
                  {"name", value}}, {}, 0});
         else if (operation == "macro-scene-capture")
@@ -5331,6 +5339,53 @@ bool SlintFrontendAdapter::manage_fx_macro_assignment(std::string operation) {
              {"curve", std::string("linear")},
              {"polarity", std::string("unipolar")}, {"steps", std::int64_t{2}}},
             {}, 0});
+    if (operation == "curve") {
+        std::string curve = "linear";
+        if (assignment.curve == "0") curve = "exponential";
+        else if (assignment.curve == "1") curve = "logarithmic";
+        else if (assignment.curve == "2") curve = "s-curve";
+        else if (assignment.curve == "3") curve = "stepped";
+        return execute({"macro.assignment-update.v1",
+            {{"macro_id", static_cast<std::int64_t>(macro.id)},
+             {"assignment_id", static_cast<std::int64_t>(assignment.id)},
+             {"destination", assignment.destination},
+             {"minimum", static_cast<double>(assignment.minimum)},
+             {"maximum", static_cast<double>(assignment.maximum)},
+             {"curve", curve},
+             {"polarity", std::string("unipolar")}, {"steps", std::int64_t{2}}},
+            {}, 0});
+    }
+    if (operation == "narrow" || operation == "full-range") {
+        float minimum = assignment.minimum;
+        float maximum = assignment.maximum;
+        if (operation == "narrow") {
+            const auto midpoint = (minimum + maximum) * 0.5F;
+            const auto half_range = (maximum - minimum) * 0.25F;
+            minimum = midpoint - half_range;
+            maximum = midpoint + half_range;
+        } else {
+            const auto destination = std::find_if(
+                state_.fx.destinations.begin(), state_.fx.destinations.end(),
+                [&](const auto &candidate) { return candidate.id == assignment.destination; });
+            if (destination == state_.fx.destinations.end()) return false;
+            minimum = destination->minimum;
+            maximum = destination->maximum;
+        }
+        std::string curve = "linear";
+        if (assignment.curve == "1") curve = "exponential";
+        else if (assignment.curve == "2") curve = "logarithmic";
+        else if (assignment.curve == "3") curve = "s-curve";
+        else if (assignment.curve == "4") curve = "stepped";
+        return execute({"macro.assignment-update.v1",
+            {{"macro_id", static_cast<std::int64_t>(macro.id)},
+             {"assignment_id", static_cast<std::int64_t>(assignment.id)},
+             {"destination", assignment.destination},
+             {"minimum", static_cast<double>(minimum)},
+             {"maximum", static_cast<double>(maximum)},
+             {"curve", curve},
+             {"polarity", std::string("unipolar")},
+             {"steps", std::int64_t{2}}}, {}, 0});
+    }
     return false;
 }
 
@@ -5346,6 +5401,14 @@ bool SlintFrontendAdapter::manage_fx_scene(std::string operation) {
         return request_text_entry("macro-scene-capture", "Scene");
     if (state_.fx.selected_scene >= state_.fx.scenes.size()) return false;
     const auto &scene = state_.fx.scenes[state_.fx.selected_scene];
+    if (operation == "rename")
+        return request_text_entry("macro-scene-rename", scene.name);
+    if (operation == "duplicate")
+        return execute({"macro.scene-duplicate.v1",
+            {{"id", static_cast<std::int64_t>(scene.id)},
+             {"name", scene.name + " Copy"}}, {}, 0});
+    if (operation == "stop")
+        return execute({"macro.morph-stop.v1", {}, {}, 0});
     if (operation == "recall")
         return execute({"macro.scene-recall.v1",
             {{"id", static_cast<std::int64_t>(scene.id)}}, {}, 0});

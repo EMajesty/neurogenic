@@ -185,4 +185,12 @@ consumers.
   directions through ordinary keys. Physical layout, realtime ownership and
   immutable sample-version contracts remain unchanged; physical, interactive
   desktop and subjective audio acceptance remain separate gates.
+- 106D: completed the practical performance, macro and scene workflow pass.
+  Existing performance banks, quantized launches, checkpoints, modulation
+  macros and scene morphs remain the single application authority. The FX page
+  now exposes scene rename/duplicate/morph-stop and mapping-curve cycling
+  through the existing controller-oriented actions. Deterministic authoring
+  coverage includes multi-destination mappings, invalid destinations, scene
+  lifecycle and project restoration; physical, interactive desktop and
+  subjective audio acceptance remain separate gates.
 - 106: VST3 adapter after CLAP evidence.
