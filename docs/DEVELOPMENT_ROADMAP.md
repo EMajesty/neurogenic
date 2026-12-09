@@ -18,10 +18,13 @@ existing services and has a deterministic verification target.
    preservation and source-overwrite protection are deterministic checks.
    Physical-input latency, large-file behavior and subjective recording quality
    remain owner gates.
-3. **Granular instrument workflow (P0).** Existing: production dual-cloud DSP,
-   prepared assets, stable 67-parameter descriptor and history support. Missing:
-   practical browse/assign/edit/persist/failure feedback comparable to sampler.
-   Verify actual application actions and a deterministic Cloud A/B render.
+3. **Granular instrument workflow (completed in 107E).** The existing
+   controller-oriented Sources/Sound path now has application evidence for
+   independent Cloud A/B assignment, sequenced rendering, balance and grain
+   edits, macro control, generic preset capture/application, project reopen and
+   missing-file preservation. Remaining gaps are dedicated waveform/activity
+   presentation, arbitrary retained-version catalogues and physical/subjective
+   acceptance; direct mutable history binding remains unsupported by contract.
 4. **Recording scope decision (P1).** Existing: audio, loop, arrangement and
    bounded live event recording. Missing: multi-track event capture,
    aftertouch and automation/CC capture, or an explicit product boundary. Verify

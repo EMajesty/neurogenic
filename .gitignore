@@ -13,4 +13,5 @@ device/**/target/
 *.wav
 /artifacts/drone-listening/
 /artifacts/drone-listening-107c/
+/artifacts/granular-listening-107e/
 compile_commands.json

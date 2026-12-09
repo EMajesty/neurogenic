@@ -804,7 +804,7 @@ if(NEUROGENIC_BUILD_TESTS)
   target_link_libraries(neurogenic_workflows PRIVATE neurogenic_engine neurogenic_gui)
   add_test(NAME neurogenic_workflows COMMAND neurogenic_workflows all)
   set_tests_properties(neurogenic_workflows PROPERTIES
-    PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=6"
+    PASS_REGULAR_EXPRESSION "neurogenic.workflow.summary.v1 passed=7"
     TIMEOUT 30)
   add_library(neurogenic_test_support STATIC
     tests/support/audio_analysis.cpp

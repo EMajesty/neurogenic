@@ -220,6 +220,13 @@ consumers.
   use, durable WAV export and project reopen. Cancellation, invalid sources,
   active-version preservation and source-overwrite protection are covered;
   physical audio input, latency and subjective listening remain owner gates.
+- 107E: completed the practical dual-cloud granular workflow using the existing
+  production device. Application evidence covers independent Cloud A/B sample
+  assignment, sequenced nonzero rendering, balance/grain parameter changes,
+  macro control, generic preset capture/application, project reopen and missing
+  asset preservation. Dedicated waveform/activity presentation, arbitrary old
+  retained-version catalogues, physical hardware and subjective listening
+  remain separate gates.
 - 106 (historical placeholder): VST3 adapter after CLAP evidence. VST3 remains
   planned only; no implementation was started because the current workflow is
   covered by the native and CLAP paths.

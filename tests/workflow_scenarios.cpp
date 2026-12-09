@@ -4,6 +4,7 @@
 #include "neurogenic/audio/engine.hpp"
 #include "neurogenic/audio/sample_manager.hpp"
 #include "neurogenic/project/project.hpp"
+#include "neurogenic/project/preset.hpp"
 #include "neurogenic/ui/gui.hpp"
 #include <array>
 #include <chrono>
@@ -346,6 +347,177 @@ void scenario_synth_modulation() {
                 saved.parameters.contains("instance.1.synth.cutoff") &&
                 saved.parameters.contains("instance.2.synth.cutoff"),
             "synth instances or scoped modulation were not persisted");
+}
+
+void scenario_granular_dual_cloud() {
+    TempDirectory temporary("granular");
+    const auto cloud_a = temporary.path / "cloud-a.wav";
+    const auto cloud_a_replacement = temporary.path / "cloud-a-replacement.wav";
+    const auto cloud_b = temporary.path / "cloud-b.wav";
+    const auto project = temporary.path / "granular.ngp";
+    const auto library = temporary.path / "presets";
+    write_fixture(cloud_a, 0.18F, 8192);
+    write_fixture(cloud_a_replacement, 0.31F, 8192);
+    write_fixture(cloud_b, 0.62F, 8192);
+
+    Context context;
+    context.action("project.new.v1", {{"name", std::string("Dual Cloud")} });
+    create_track(context, 7, "Granular", std::string(sample_instrument_id), 700);
+    context.action("device.instrument-set.v1",
+                   {{"track_id", std::int64_t{7}},
+                    {"type_id", std::string("synth.granular.v1")},
+                    {"instance_id", std::int64_t{700}}});
+    context.load(SampleSlotId{0}, cloud_a);
+    context.load(SampleSlotId{1}, cloud_b);
+    context.action("device.asset-assign.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"slot_id", std::string("cloud-a.sample")},
+                    {"sample_slot", std::int64_t{0}}});
+    context.action("device.asset-assign.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"slot_id", std::string("cloud-b.sample")},
+                    {"sample_slot", std::int64_t{1}}});
+    context.action("track.select.v1", {{"track_id", std::int64_t{7}}});
+    context.action("track.note-target-set.v1", {{"note", std::int64_t{60}}});
+    context.action("step.toggle.v1", {{"step", std::int64_t{0}},
+                                       {"velocity", 0.9},
+                                       {"duration_ticks", std::int64_t{480}}});
+    context.action("device.parameter-set.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"parameter_id", std::string("cloud-a-density")},
+                    {"value", 38.0}});
+    context.action("device.parameter-set.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"parameter_id", std::string("cloud-b-density")},
+                    {"value", 44.0}});
+
+    const auto render_balance = [&](double balance) {
+        context.action("transport.stop.v1");
+        context.action("device.parameter-set.v1",
+                       {{"instance_id", std::int64_t{700}},
+                        {"parameter_id", std::string("cloud-balance")},
+                        {"value", balance}});
+        context.action("transport.restart.v1");
+        return context.process(18000);
+    };
+    const auto cloud_a_energy = render_balance(-1.0);
+    const auto cloud_b_energy = render_balance(1.0);
+    const auto dual_energy = render_balance(0.0);
+    require(cloud_a_energy > 0.1 && cloud_b_energy > 0.1 && dual_energy > 0.1,
+            "dual-cloud granular sequence produced no audio");
+    require(std::fabs(cloud_a_energy - cloud_b_energy) > 0.01,
+            "distinguishable Cloud A/B fixtures did not affect the render");
+
+    // Replacing one cloud is a complete graph transaction; the other cloud's
+    // prepared identity remains untouched. Restore A before capturing the
+    // preset so its two references are deterministic.
+    context.load(SampleSlotId{2}, cloud_a_replacement);
+    context.action("device.asset-assign.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"slot_id", std::string("cloud-a.sample")},
+                    {"sample_slot", std::int64_t{2}}});
+    auto replaced_state = context.application.snapshot();
+    auto replaced_device = std::find_if(
+        replaced_state.generic_devices.instances.begin(),
+        replaced_state.generic_devices.instances.end(),
+        [](const auto &instance) { return instance.instance.value == 700; });
+    require(replaced_device != replaced_state.generic_devices.instances.end() &&
+                replaced_device->assets.size() == 2 &&
+                replaced_device->assets[0].value == 3 &&
+                replaced_device->assets[1].value == 2,
+            "Cloud A replacement disturbed the Cloud B asset identity");
+    context.action("device.asset-assign.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"slot_id", std::string("cloud-a.sample")},
+                    {"sample_slot", std::int64_t{0}}});
+
+    context.action("macro.create.v1",
+                   {{"name", std::string("Cloud Blend")},
+                    {"owner", std::string("track")},
+                    {"owner_id", std::int64_t{7}}, {"value", 0.5}});
+    const auto macro_snapshot = context.application.snapshot();
+    require(!macro_snapshot.performance_macros.macros.empty(),
+            "granular performance macro was not created");
+    const auto macro_id = macro_snapshot.performance_macros.macros.back().id;
+    context.action("macro.assignment-set.v1",
+                   {{"macro_id", static_cast<std::int64_t>(macro_id)},
+                    {"destination", std::string("device.700.cloud-balance")},
+                    {"minimum", -1.0}, {"maximum", 1.0},
+                    {"curve", std::string("linear")} });
+    context.action("macro.value-set.v1",
+                   {{"id", static_cast<std::int64_t>(macro_id)}, {"value", 0.8}});
+    context.process(256);
+
+    context.action("preset.capture.v1",
+                   {{"library", library.string()},
+                    {"preset_id", std::string("dual-cloud")},
+                    {"name", std::string("Dual Cloud Fixture")},
+                    {"type", std::string("synth")},
+                    {"track_id", std::int64_t{7}}});
+    PresetLibrary presets(library);
+    const auto captured = presets.load("dual-cloud");
+    require(captured.device_type == "synth.granular.v1" &&
+                captured.device_state && captured.device_state->assets.size() == 2 &&
+                captured.device_state->assets[0].value == 1 &&
+                captured.device_state->assets[1].value == 2 &&
+                captured.device_parameters.contains("cloud-balance"),
+            "generic granular preset omitted Cloud A/B identities or parameters");
+
+    context.action("device.parameter-set.v1",
+                   {{"instance_id", std::int64_t{700}},
+                    {"parameter_id", std::string("cloud-balance")},
+                    {"value", -1.0}});
+    context.action("preset.prepare.v1",
+                   {{"library", library.string()},
+                    {"preset_id", std::string("dual-cloud")},
+                    {"mode", std::string("replace")},
+                    {"track_id", std::int64_t{7}}});
+    context.action("preset.apply.v1");
+    context.process(256);
+    require(context.application.snapshot().preset_application.status == "applied",
+            "generic granular preset was not activated");
+    context.action("transport.restart.v1");
+    require(context.process(18000) > 0.1,
+            "granular preset application produced no audio");
+
+    context.rejected("device.asset-assign.v1",
+                     {{"instance_id", std::int64_t{700}},
+                      {"slot_id", std::string("cloud-a.sample")},
+                      {"sample_slot", std::int64_t{99}}});
+    context.action("project.save-as.v1",
+                   {{"path", project.string()}, {"name", std::string("Dual Cloud")} });
+
+    Context restored;
+    restored.open_project(project);
+    restored.samples.wait_idle();
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        restored.process(64);
+        if (restored.samples.status(SampleSlotId{0}).state == SampleSlotLoadState::loaded &&
+            restored.samples.status(SampleSlotId{1}).state == SampleSlotLoadState::loaded)
+            break;
+    }
+    const auto restored_state = restored.application.snapshot();
+    const auto restored_device = std::find_if(
+        restored_state.generic_devices.instances.begin(),
+        restored_state.generic_devices.instances.end(),
+        [](const auto &instance) { return instance.instance.value == 700; });
+    require(restored_device != restored_state.generic_devices.instances.end() &&
+                restored_device->type.value == "synth.granular.v1" &&
+                restored_device->assets.size() == 2 &&
+                restored_device->assets[0].value == 1 &&
+                restored_device->assets[1].value == 2,
+            "project reopen did not restore both granular cloud assets");
+    restored.action("transport.restart.v1");
+    require(restored.process(18000) > 0.1,
+            "reopened dual-cloud granular project produced no audio");
+
+    std::filesystem::remove(cloud_b);
+    Context missing;
+    missing.open_project(project);
+    const auto missing_state = missing.application.snapshot();
+    require(!missing_state.missing_assets.empty() ||
+                missing.samples.status(SampleSlotId{1}).state != SampleSlotLoadState::loaded,
+            "missing granular cloud asset was silently substituted");
 }
 
 void scenario_mixer_recording_external() {
@@ -857,6 +1029,7 @@ int main(int argc, char **argv) {
     const std::array scenarios{
         std::pair{"beat-project", scenario_beat_project},
         std::pair{"synth-modulation", scenario_synth_modulation},
+        std::pair{"granular-dual-cloud", scenario_granular_dual_cloud},
         std::pair{"mixer-recording-external", scenario_mixer_recording_external},
         std::pair{"live-loop-lifecycle", scenario_live_loop_lifecycle},
         std::pair{"midi-performance-gui", scenario_midi_performance_gui},
