@@ -5835,9 +5835,10 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                         mixer_track - mixer_configuration_.tracks.begin());
                     preset.track_gain = mixer_track->gain;
                     preset.track_pan = mixer_track->pan;
-                    if (*type == PresetType::synth_patch ||
-                        (*type == PresetType::track_sound &&
-                         track->instrument_id == subtractive_instrument_id)) {
+                    if ((*type == PresetType::synth_patch ||
+                         (*type == PresetType::track_sound &&
+                          track->instrument_id == subtractive_instrument_id)) &&
+                        track->instrument_id == subtractive_instrument_id) {
                         if (track->instrument_id != subtractive_instrument_id)
                             capture_error = "source track is not a subtractive synth";
                         else {
@@ -5908,6 +5909,50 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                             preset.effects = std::move(captured);
                             preset.metadata.required_capabilities.push_back(
                                 "native-fx");
+                        }
+                    }
+                    if (capture_error.empty() &&
+                        (*type == PresetType::synth_patch ||
+                         *type == PresetType::sample_instrument ||
+                         *type == PresetType::track_sound)) {
+                        const auto generic = std::find_if(
+                            device_parameters_.configuration().instances.begin(),
+                            device_parameters_.configuration().instances.end(),
+                            [&](const auto &candidate) {
+                                return candidate.category == DeviceCategory::instrument &&
+                                       candidate.track == target;
+                            });
+                        if (generic != device_parameters_.configuration().instances.end()) {
+                            preset.device_state = generic->state;
+                            preset.device_type = generic->state.type.value;
+                            preset.device_parameters.clear();
+                            for (const auto &parameter : generic->state.parameter_values)
+                                preset.device_parameters[parameter.id.value] =
+                                    parameter.value;
+                            preset.metadata.required_capabilities.push_back(
+                                "generic-device");
+                        } else if (*type == PresetType::synth_patch &&
+                                   track->instrument_id != subtractive_instrument_id) {
+                            capture_error = "source track has no generic instrument";
+                        }
+                    }
+                    if (capture_error.empty() && *type == PresetType::fx_chain) {
+                        const auto generic = std::find_if(
+                            device_parameters_.configuration().instances.begin(),
+                            device_parameters_.configuration().instances.end(),
+                            [&](const auto &candidate) {
+                                return candidate.category == DeviceCategory::audio_effect &&
+                                       candidate.track == target;
+                            });
+                        if (generic != device_parameters_.configuration().instances.end()) {
+                            preset.device_state = generic->state;
+                            preset.device_type = generic->state.type.value;
+                            preset.device_parameters.clear();
+                            for (const auto &parameter : generic->state.parameter_values)
+                                preset.device_parameters[parameter.id.value] =
+                                    parameter.value;
+                            preset.metadata.required_capabilities.push_back(
+                                "generic-device");
                         }
                     }
                     if (capture_error.empty()) {
@@ -6024,6 +6069,114 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
             if (mixer_track == mixer_configuration_.track_count) {
                 prepare_error = "preset target has no mixer channel";
                 return false;
+            }
+            // Generic device presets are prepared as a complete candidate
+            // graph. The project-local instance identity is retained, while
+            // the stable device identity, parameters, assets and opaque state
+            // come from the preset. No device substitution is permitted.
+            if (!preset.device_type.empty() || preset.device_state) {
+                const bool effect_target = mode == PresetImportMode::insert_fx_chain ||
+                    preset.metadata.type == PresetType::fx_chain;
+                auto generic = device_parameters_.configuration();
+                const auto target_device = std::find_if(
+                    generic.instances.begin(), generic.instances.end(),
+                    [&](const auto &candidate) {
+                        return candidate.track == target &&
+                               candidate.category == (effect_target
+                                   ? DeviceCategory::audio_effect
+                                   : DeviceCategory::instrument);
+                    });
+                if (target_device == generic.instances.end()) {
+                    // v1 presets may carry the optional sidecar while their
+                    // authoritative payload is still the legacy synth/sample
+                    // or effect representation. Preserve that compatibility;
+                    // a generic-only preset must still fail explicitly.
+                    const bool has_legacy_payload = preset.samples || preset.effects ||
+                        !preset.synth_parameters.empty() ||
+                        preset.modulation.modulator_count ||
+                        preset.modulation.route_count;
+                    if (!has_legacy_payload) {
+                        prepare_error = effect_target
+                            ? "preset target has no generic effect"
+                            : "preset target has no generic instrument";
+                        return false;
+                    }
+                } else {
+                    const auto expected_type = preset.device_state
+                        ? preset.device_state->type.value : preset.device_type;
+                    if (expected_type.empty() || target_device->state.type.value != expected_type) {
+                        prepare_error = "preset device identity does not match target";
+                        return false;
+                    }
+                    const auto *descriptor = device_registry_.resolve(expected_type);
+                    if (!descriptor) {
+                        prepare_error = "preset device is unavailable: " + expected_type;
+                        return false;
+                    }
+                    if (descriptor->backend == DeviceBackend::clap_reserved &&
+                        !descriptor->external_trusted) {
+                        prepare_error = "preset CLAP device is not explicitly trusted";
+                        return false;
+                    }
+                    auto destination = target_device->state;
+                    if (preset.device_state) {
+                        destination = *preset.device_state;
+                        destination.instance = target_device->state.instance;
+                    } else {
+                        destination.parameter_values = target_device->state.parameter_values;
+                        for (const auto &[id, value] : preset.device_parameters) {
+                            const auto parameter = std::find_if(
+                                descriptor->parameters.begin(), descriptor->parameters.end(),
+                                [&](const auto &candidate) { return candidate.id.value == id; });
+                            if (parameter == descriptor->parameters.end() ||
+                                parameter->read_only || !parameter->available ||
+                                value < parameter->minimum || value > parameter->maximum ||
+                                !std::isfinite(value)) {
+                                prepare_error = "invalid generic preset parameter: " +
+                                    id;
+                                return false;
+                            }
+                            const auto existing = std::find_if(
+                                destination.parameter_values.begin(),
+                                destination.parameter_values.end(),
+                                [&](const auto &candidate) { return candidate.id == parameter->id; });
+                            if (existing == destination.parameter_values.end())
+                                destination.parameter_values.push_back(
+                                    {parameter->id, static_cast<float>(value)});
+                            else
+                                existing->value = static_cast<float>(value);
+                        }
+                        if (destination.parameter_values.empty() &&
+                            !descriptor->parameters.empty()) {
+                            prepare_error = "generic preset contains no compatible parameters";
+                            return false;
+                        }
+                    }
+                    for (const auto asset : destination.assets) {
+                        if (!asset.value) continue;
+                        const auto raw = asset.value - 1;
+                        const auto status = samples_.status(SampleSlotId{
+                            static_cast<std::uint32_t>(raw)});
+                        if (!status.has_sample ||
+                            status.state != SampleSlotLoadState::loaded ||
+                            !samples_.active_sample(SampleSlotId{
+                                static_cast<std::uint32_t>(raw)})) {
+                            prepare_error = "preset generic device asset is unavailable";
+                            return false;
+                        }
+                    }
+                    destination.type = target_device->state.type;
+                    auto replaced = std::find_if(
+                        generic.instances.begin(), generic.instances.end(),
+                        [&](const auto &candidate) {
+                            return candidate.state.instance == target_device->state.instance;
+                        });
+                    replaced->state = std::move(destination);
+                    DeviceParameterService validator(device_registry_, {});
+                    if (!validator.adopt_configuration(generic, prepare_error)) return false;
+                    pending.generic_devices = validator.configuration();
+                    pending.has_generic_devices = true;
+                }
             }
             if (mode == PresetImportMode::insert_fx_chain && !preset.effects) {
                 prepare_error = "preset has no effect chain to insert";
@@ -6202,6 +6355,8 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
             built.mode = mode;
             built.target_track = target;
             built.target_instrument = track->instrument_instance_id;
+            built.generic_devices = pending.generic_devices;
+            built.has_generic_devices = pending.has_generic_devices;
             built.activation.mixer = next_mixer;
             built.activation.modulation = next_modulation;
             built.activation.release_existing_voices = release_voices;
@@ -6454,6 +6609,35 @@ ApplicationService::execute_locked(const ApplicationCommand &command,
                                       error))
                         return {false, sequence, state_.revision, error};
                     pending = std::move(rebuilt);
+                }
+                if (pending.has_generic_devices) {
+                    if (pending.preset.samples || pending.preset.effects ||
+                        !pending.preset.synth_parameters.empty() ||
+                        pending.preset.modulation.modulator_count ||
+                        pending.preset.modulation.route_count) {
+                        state_.preset_application.status = "failed";
+                        state_.preset_application.error =
+                            "generic preset contains unsupported legacy fields";
+                        ++state_.preset_application.revision;
+                        changed_locked();
+                        return {false, sequence, state_.revision,
+                                state_.preset_application.error};
+                    }
+                    if (!publish_device_graph_locked(pending.generic_devices,
+                                                      error)) {
+                        state_.preset_application.status = "failed";
+                        state_.preset_application.error = error;
+                        ++state_.preset_application.revision;
+                        changed_locked();
+                        return {false, sequence, state_.revision, error};
+                    }
+                    pending.generic_graph_published = true;
+                    pending.published = true;
+                    state_.preset_application.status = "activating";
+                    state_.preset_application.progress = 0.8F;
+                    ++state_.preset_application.revision;
+                    changed_locked();
+                    return {true, sequence, state_.revision, {}};
                 }
                 if (!engine_.publish_preset_activation(
                         pending.activation, pending.activation_sequence,
@@ -13316,6 +13500,12 @@ void ApplicationService::synchronize_device_graph_locked() const {
             }
         }
         pending_device_graph_.reset();
+        if (pending_preset_ && pending_preset_->generic_graph_published) {
+            state_.preset_application.status = "applied";
+            state_.preset_application.progress = 1.0F;
+            ++state_.preset_application.revision;
+            pending_preset_.reset();
+        }
         ++state_.revision;
     } else if (status.state ==
                AudioEngine::PreparedPublicationStatus::State::cancelled) {
@@ -13365,6 +13555,12 @@ void ApplicationService::synchronize_device_graph_locked() const {
         (void)engine_.finalize_prepared_transaction(
             pending_device_graph_->transaction);
         pending_device_graph_.reset();
+        if (pending_preset_ && pending_preset_->generic_graph_published) {
+            state_.preset_application.status = "cancelled";
+            state_.preset_application.progress = 0;
+            ++state_.preset_application.revision;
+            pending_preset_.reset();
+        }
         ++state_.revision;
     }
 }

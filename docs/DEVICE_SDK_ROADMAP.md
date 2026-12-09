@@ -205,6 +205,15 @@ consumers.
   analysis. This is an audit milestone, not a new DSP or SDK architecture
   phase; remaining work is prioritized in
   [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md).
+- 107C: completed the generic preset capture/application bridge. Native
+  instruments, native effects and explicitly trusted CLAP devices can capture
+  stable identity-owned parameter values, bounded opaque state and asset
+  references through `ApplicationService`; application uses prepared graph
+  validation and preserves the previous graph on failure. The versioned
+  `device.ngd` sidecar remains backward compatible, and browser feedback now
+  includes generic device identity. Deterministic native, drone and trusted
+  CLAP tests pass; multi-device authoring, physical hardware and subjective
+  listening remain separate acceptance gates.
 - 106 (historical placeholder): VST3 adapter after CLAP evidence. VST3 remains
   planned only; no implementation was started because the current workflow is
   covered by the native and CLAP paths.

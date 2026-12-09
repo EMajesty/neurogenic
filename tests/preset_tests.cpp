@@ -135,6 +135,27 @@ int main() {
         check(loaded.device_type == source.device_type &&
                   loaded.device_parameters == source.device_parameters,
               "generic device round-trip");
+        auto stateful = source;
+        stateful.metadata.id = "stateful-device";
+        DeviceInstanceState state;
+        state.type = DeviceTypeId{"synth.drone.v1"};
+        state.instance = DeviceInstanceId{91};
+        state.state_format = DeviceStateFormatVersion{2};
+        state.parameter_values = {{DeviceParameterId{"motion"}, 0.62F}};
+        state.assets = {DeviceAssetId{4}};
+        state.opaque = {1, 7, 42, 255};
+        stateful.device_type = state.type.value;
+        stateful.device_parameters = {{"motion", 0.62}};
+        stateful.device_state = state;
+        PresetLibrary state_library(root / "stateful-library");
+        state_library.save(stateful);
+        const auto loaded_stateful = state_library.load("stateful-device");
+        check(loaded_stateful.device_state &&
+                  loaded_stateful.device_state->opaque == state.opaque &&
+                  loaded_stateful.device_state->assets == state.assets &&
+                  loaded_stateful.device_state->parameter_values ==
+                      state.parameter_values,
+              "generic opaque device state round-trip");
         check(loaded.samples && loaded.samples->slices.size() == 1 &&
                   loaded.samples->pads[0] == 7 &&
                   loaded.samples->regions.size() == 1 &&
@@ -594,7 +615,87 @@ int main() {
         try {
             (void)library.load("traversal", false);
             check(false, "path traversal preset loaded");
-        } catch (const std::runtime_error &) {
+    } catch (const std::runtime_error &) {
+        }
+
+        // Generic application capture/application uses the prepared graph and
+        // keeps the project-local instance identity while restoring values.
+        AudioEngine generic_engine(48000, 32);
+        SampleManager generic_samples(generic_engine);
+        TimelineService generic_timeline(
+            [&](const Timeline &value, std::string &message) {
+                return generic_engine.queue_timeline(value, message);
+            });
+        ApplicationService generic_application(generic_engine, generic_timeline,
+                                               generic_samples);
+        accepted(generic_application, "track.create.v1",
+                 {{"track_id", std::int64_t{9}},
+                  {"name", std::string("Generic preset target")},
+                  {"length", std::int64_t{3840}},
+                  {"instrument_id", std::string(subtractive_instrument_id)},
+                  {"instance_id", std::int64_t{9}}});
+        accepted(generic_application, "device.instrument-set.v1",
+                 {{"track_id", std::int64_t{9}},
+                  {"type_id", std::string("synth.drone.v1")},
+                  {"instance_id", std::int64_t{109}}});
+        std::array<float, 32> generic_left{}, generic_right{};
+        generic_engine.process(generic_left, generic_right);
+        accepted(generic_application, "device.parameter-set.v1",
+                 {{"instance_id", std::int64_t{109}},
+                  {"parameter_id", std::string("motion")},
+                  {"value", 0.73}});
+        const auto generic_library = root / "generic-authored";
+        accepted(generic_application, "preset.capture.v1",
+                 {{"library", generic_library.string()},
+                  {"preset_id", std::string("drone-captured")},
+                  {"name", std::string("Drone Captured")},
+                  {"type", std::string("synth")},
+                  {"track_id", std::int64_t{9}}});
+        const auto generic_preset =
+            PresetLibrary(generic_library).load("drone-captured");
+        check(generic_preset.device_type == "synth.drone.v1" &&
+                  generic_preset.device_state &&
+                  generic_preset.device_state->opaque.size() <=
+                      DeviceInstanceState::maximum_opaque_bytes,
+              "generic application capture omitted device state");
+        const auto captured_motion = std::find_if(
+            generic_preset.device_state->parameter_values.begin(),
+            generic_preset.device_state->parameter_values.end(),
+            [](const auto &value) { return value.id.value == "motion"; });
+        check(captured_motion != generic_preset.device_state->parameter_values.end() &&
+                  std::abs(captured_motion->value - 0.73F) < 0.001F,
+              "generic application capture omitted authored parameter");
+        accepted(generic_application, "device.parameter-set.v1",
+                 {{"instance_id", std::int64_t{109}},
+                  {"parameter_id", std::string("motion")},
+                  {"value", 0.12}});
+        accepted(generic_application, "preset.prepare.v1",
+                 {{"library", generic_library.string()},
+                  {"preset_id", std::string("drone-captured")},
+                  {"mode", std::string("replace")},
+                  {"track_id", std::int64_t{9}}});
+        accepted(generic_application, "preset.apply.v1");
+        generic_engine.process(generic_left, generic_right);
+        const auto generic_snapshot = generic_application.snapshot();
+        const auto generic_after = generic_application.device_parameters().configuration();
+        const auto generic_instance = std::find_if(
+            generic_after.instances.begin(), generic_after.instances.end(),
+            [](const auto &entry) { return entry.state.instance.value == 109; });
+        const auto generic_motion = generic_instance == generic_after.instances.end()
+            ? std::vector<DeviceInstanceState::ParameterValue>::const_iterator{}
+            : std::find_if(generic_instance->state.parameter_values.begin(),
+                           generic_instance->state.parameter_values.end(),
+                           [](const auto &value) { return value.id.value == "motion"; });
+        if (generic_instance == generic_after.instances.end() ||
+            generic_motion == generic_instance->state.parameter_values.end() ||
+            std::abs(generic_motion->value - 0.73F) >= 0.001F ||
+            generic_snapshot.preset_application.status != "applied") {
+            throw std::runtime_error(
+                "generic preset application did not restore prepared state: status=" +
+                generic_snapshot.preset_application.status +
+                " value=" + (generic_instance == generic_after.instances.end() ||
+                              generic_motion == generic_instance->state.parameter_values.end()
+                    ? std::string("missing") : std::to_string(generic_motion->value)));
         }
 
         AudioEngine congested;

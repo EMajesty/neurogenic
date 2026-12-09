@@ -3,6 +3,7 @@
 #include "neurogenic/audio/sample_manager.hpp"
 #include "neurogenic/device/clap.hpp"
 #include "neurogenic/project/project.hpp"
+#include "neurogenic/project/preset.hpp"
 #include "neurogenic/timeline/edit.hpp"
 #include <algorithm>
 #include <array>
@@ -163,6 +164,51 @@ int main() {
              {"parameter_id", std::string("clap.param.42")},
              {"value", 1.0}}}).accepted,
                 "CLAP instrument parameter edit rejected");
+
+        const auto preset_library = root / "clap-presets";
+        require(application.execute({"preset.capture.v1",
+            {{"library", preset_library.string()},
+             {"preset_id", std::string("fixture-instrument")},
+             {"name", std::string("Fixture Instrument")},
+             {"type", std::string("synth")},
+             {"track_id", std::int64_t{7}}}}).accepted,
+                "trusted CLAP preset capture rejected");
+        const auto captured = PresetLibrary(preset_library).load(
+            "fixture-instrument");
+        require(captured.device_type == instrument->type.value &&
+                    captured.device_state &&
+                    std::any_of(captured.device_state->parameter_values.begin(),
+                                captured.device_state->parameter_values.end(),
+                                [](const auto &value) {
+                                    return value.id.value == "clap.param.42" &&
+                                           std::fabs(value.value - 1.0F) < 1e-5F;
+                                }),
+                "trusted CLAP preset did not capture generic state");
+        require(application.execute({"device.parameter-set.v1",
+            {{"instance_id", std::int64_t{201}},
+             {"parameter_id", std::string("clap.param.42")},
+             {"value", 0.0}}}).accepted,
+                "CLAP instrument reset rejected");
+        require(application.execute({"preset.prepare.v1",
+            {{"library", preset_library.string()},
+             {"preset_id", std::string("fixture-instrument")},
+             {"mode", std::string("replace")},
+             {"track_id", std::int64_t{7}}}}).accepted,
+                "trusted CLAP preset preparation rejected");
+        require(application.execute({"preset.apply.v1"}).accepted,
+                "trusted CLAP preset application rejected");
+        render(engine, 128);
+        (void)application.snapshot();
+        const auto restored_clap = instance(
+            application.device_parameters().configuration(), 201);
+        require(restored_clap && std::any_of(
+                    restored_clap->state.parameter_values.begin(),
+                    restored_clap->state.parameter_values.end(),
+                    [](const auto &value) {
+                        return value.id.value == "clap.param.42" &&
+                               std::fabs(value.value - 1.0F) < 1e-5F;
+                    }),
+                "trusted CLAP preset application did not restore state");
 
         require(application.execute({"track.select.v1",
             {{"track_id", std::int64_t{7}}}}).accepted,

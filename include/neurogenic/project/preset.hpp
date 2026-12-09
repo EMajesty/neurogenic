@@ -2,6 +2,7 @@
 #include "neurogenic/audio/slicing.hpp"
 #include "neurogenic/dsp/effect_chain.hpp"
 #include "neurogenic/dsp/modulation.hpp"
+#include "neurogenic/device/lifecycle.hpp"
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -43,6 +44,9 @@ struct SoundPreset {
     // identities.  This optional sidecar keeps older preset packages valid.
     std::string device_type;
     std::map<std::string, double> device_parameters;
+    // Full prepared-device state for generic capture. The legacy fields above
+    // remain the v1 sidecar compatibility surface.
+    std::optional<DeviceInstanceState> device_state;
     std::optional<SliceProject> samples;
     std::optional<PresetEffectChain> effects;
     ModulationConfiguration modulation;

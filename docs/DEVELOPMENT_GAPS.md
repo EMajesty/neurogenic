@@ -8,7 +8,7 @@ future work from older roadmaps.
 
 | Priority | Gap | What already exists | What is missing and how to verify it |
 |---|---|---|---|
-| P0 | Generic preset/application bridge | Stable descriptors, graph persistence, `SoundPreset.device_type`, `device_parameters` and the `device.ngd` sidecar. | `ApplicationService`/`PendingPresetApplication` still has legacy device-specific capture/apply branches. Add a transactional generic native/CLAP path; test capture, reopen, missing identity and failed preparation without changing the existing graph. |
+| P0 | Generic preset/application bridge | Stable descriptors, graph persistence, `SoundPreset.device_type`, `device_parameters` and the `device.ngd` sidecar. 107C adds generic native/effect/trusted-CLAP capture and transactional application with identity, asset, opaque-state and rollback validation. | Remaining work is multi-device preset authoring and richer browser content; installed-plugin and physical acceptance remain separate gates. |
 | P0 | Complete sampler production loop | Async WAV loading, immutable samples, slicing, playback modes, sequencing and project asset references. | Recording/resampling, large-file/resource-limit feedback and all save/reopen failures are not one coherent workflow. Verify generated-fixture record → trim/slice → sequence → render → reopen, including missing assets. |
 | P0 | Granular practical integration | Production dual-cloud DSP, descriptor/factory, prepared assets, history and deterministic smoke tests. | App-level authoring/UI, asset failure feedback, preset workflow and full project round trip are less complete than sampler. Add a normal BROWSE/SOUND workflow test and rendered fixture scenario. |
 | P1 | Live recording scope | Audio capture, loop/overdub, arrangement recording and bounded live event recording are real. | Event recording is intentionally one destination/session and does not capture aftertouch or automation/CC; multi-track capture is absent. Decide the supported workflow, expose limits clearly, and test any expansion. |
@@ -37,7 +37,7 @@ future work from older roadmaps.
 |---|---|
 | IMPLEMENTED AND TESTED | Native effect factories, core sequencing, stable graph lifecycle, parameter destinations, deterministic offline rendering, CLAP fixture admission. |
 | IMPLEMENTED BUT PARTIALLY TESTED | Sampler/granular application workflows, arrangement/performance, macros/scenes/XY, Slint presentation, installed CLAP plugins, real backends. |
-| PARTIAL IMPLEMENTATION | Generic preset application, recording/resampling breadth, device browser/library completeness, dedicated presentation for large devices. |
+| PARTIAL IMPLEMENTATION | Recording/resampling breadth, device browser/library completeness for multi-device content, dedicated presentation for large devices. |
 | PLANNED ONLY | VST3 adapter, public loadable SDK ABI, native plugin GUI. |
 | NOT IMPLEMENTED | Multi-track live event capture, aftertouch/automation-CC capture, group feedback routing. |
 | OWNER ACCEPTANCE REQUIRED | Physical controller, physical audio/MIDI, installed third-party plugins and subjective sound quality. |

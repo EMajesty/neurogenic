@@ -402,6 +402,8 @@ class SlintFrontendAdapter::BrowserWorker {
                     std::string detail = std::string(preset_type_name(metadata.type));
                     try {
                         const auto value = library.load(metadata.id, false);
+                        if (!value.device_type.empty())
+                            detail += " — " + value.device_type;
                         const auto validation = validate_preset(value, true);
                         detail += validation.missing_assets.empty()
                             ? " — compatible"

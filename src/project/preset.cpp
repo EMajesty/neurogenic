@@ -176,15 +176,45 @@ std::map<std::string, double> load_parameters(
 }
 std::string serialize_device(const SoundPreset &preset) {
     std::ostringstream out;
-    out << "NEUROGENIC_PRESET_DEVICE 1\n"
+    out << "NEUROGENIC_PRESET_DEVICE 2\n"
         << "type " << std::quoted(preset.device_type) << "\n"
         << "parameters " << preset.device_parameters.size() << '\n'
         << std::setprecision(17);
     for (const auto &[id, value] : preset.device_parameters)
         out << std::quoted(id) << ' ' << value << '\n';
+    if (preset.device_state) {
+        const auto &state = *preset.device_state;
+        out << "state " << state.instance.value << ' '
+            << static_cast<unsigned>(state.implementation_version.major) << ' '
+            << static_cast<unsigned>(state.implementation_version.minor) << ' '
+            << static_cast<unsigned>(state.implementation_version.patch) << ' '
+            << state.state_format.value << ' ' << static_cast<unsigned>(state.audio_inputs)
+            << ' ' << static_cast<unsigned>(state.audio_outputs) << ' '
+            << state.bypass << '\n';
+        out << "assets " << state.assets.size();
+        for (const auto asset : state.assets) out << ' ' << asset.value;
+        out << '\n';
+        out << "opaque " << state.opaque.size();
+        for (const auto byte : state.opaque)
+            out << ' ' << static_cast<unsigned>(byte);
+        out << '\n';
+        out << "state_parameters " << state.parameter_values.size();
+        for (const auto &parameter : state.parameter_values)
+            out << ' ' << std::quoted(parameter.id.value) << ' '
+                << parameter.value;
+        out << '\n';
+    } else {
+        out << "state 0 0 0 0 1 0 2 0\nassets 0\nopaque 0\n"
+            << "state_parameters 0\n";
+    }
     return out.str();
 }
-std::pair<std::string, std::map<std::string, double>> load_device(
+struct LoadedDevice {
+    std::string type;
+    std::map<std::string, double> parameters;
+    std::optional<DeviceInstanceState> state;
+};
+LoadedDevice load_device(
     const std::filesystem::path &path) {
     bounded(path);
     std::ifstream input(path);
@@ -192,7 +222,7 @@ std::pair<std::string, std::map<std::string, double>> load_device(
     unsigned version{};
     std::size_t count{};
     if (!(input >> magic >> version) || magic != "NEUROGENIC_PRESET_DEVICE" ||
-        version != 1 || !(input >> label >> std::quoted(type)) ||
+        (version != 1 && version != 2) || !(input >> label >> std::quoted(type)) ||
         label != "type" || type.empty() || type.size() > 255 ||
         !(input >> label >> count) || label != "parameters" || count > 4096)
         throw std::runtime_error("malformed preset device sidecar");
@@ -204,7 +234,68 @@ std::pair<std::string, std::map<std::string, double>> load_device(
             !values.emplace(id, value).second)
             throw std::runtime_error("malformed preset device parameter");
     }
-    return {std::move(type), std::move(values)};
+    LoadedDevice result{std::move(type), std::move(values), std::nullopt};
+    if (version == 2) {
+        std::uint64_t instance{};
+        unsigned major{}, minor{}, patch{}, inputs{}, outputs{};
+        std::uint32_t state_format{};
+        bool bypass{};
+        if (!(input >> label >> instance >> major >> minor >> patch >> state_format
+              >> inputs >> outputs >> bypass) || label != "state" ||
+            major > 65535 || minor > 65535 || patch > 65535 ||
+            inputs > 255 || outputs > 255)
+            throw std::runtime_error("malformed preset device state");
+        DeviceInstanceState state;
+        state.type = DeviceTypeId{result.type};
+        state.instance = DeviceInstanceId{instance};
+        state.implementation_version = {
+            static_cast<std::uint16_t>(major), static_cast<std::uint16_t>(minor),
+            static_cast<std::uint16_t>(patch)};
+        state.state_format = DeviceStateFormatVersion{state_format};
+        state.audio_inputs = static_cast<std::uint8_t>(inputs);
+        state.audio_outputs = static_cast<std::uint8_t>(outputs);
+        state.bypass = bypass;
+        std::size_t count{};
+        if (!(input >> label >> count) || label != "assets" ||
+            count > DeviceInstanceState::maximum_assets)
+            throw std::runtime_error("malformed preset device assets");
+        state.assets.resize(count);
+        for (auto &asset : state.assets)
+            if (!(input >> asset.value))
+                throw std::runtime_error("malformed preset device asset");
+        if (!(input >> label >> count) || label != "opaque" ||
+            count > DeviceInstanceState::maximum_opaque_bytes)
+            throw std::runtime_error("malformed preset device opaque state");
+        state.opaque.resize(count);
+        for (auto &byte : state.opaque) {
+            unsigned value{};
+            if (!(input >> value) || value > 255)
+                throw std::runtime_error("malformed preset device opaque byte");
+            byte = static_cast<std::uint8_t>(value);
+        }
+        if (!(input >> label >> count) || label != "state_parameters" ||
+            count > DeviceInstanceState::maximum_parameters)
+            throw std::runtime_error("malformed preset device state parameters");
+        state.parameter_values.reserve(count == 0 ? result.parameters.size() : count);
+        if (count == 0) {
+            for (const auto &[id, value] : result.parameters)
+                state.parameter_values.push_back({DeviceParameterId{id},
+                                                   static_cast<float>(value)});
+        } else {
+            std::set<std::string> ids;
+            for (std::size_t index = 0; index < count; ++index) {
+                double value{};
+                if (!(input >> std::quoted(id) >> value) || id.empty() ||
+                    id.size() > 256 || !std::isfinite(value) ||
+                    !ids.insert(id).second)
+                    throw std::runtime_error("malformed preset device state parameter");
+                state.parameter_values.push_back({DeviceParameterId{id},
+                                                   static_cast<float>(value)});
+            }
+        }
+        result.state = std::move(state);
+    }
+    return result;
 }
 } // namespace
 
@@ -261,9 +352,26 @@ PresetValidation validate_preset(const SoundPreset &preset,
     for (const auto &[id, value] : preset.device_parameters)
         if (id.empty() || id.size() > 256 || !std::isfinite(value))
             result.errors.push_back("invalid device parameter");
+    if (preset.device_state) {
+        const auto &state = *preset.device_state;
+        if (state.type.value.empty() || state.type.value.size() > 255)
+            result.errors.push_back("invalid device state type");
+        if (!preset.device_type.empty() && state.type.value != preset.device_type)
+            result.errors.push_back("device state identity does not match sidecar");
+        if (state.parameter_values.size() > DeviceInstanceState::maximum_parameters)
+            result.errors.push_back("too many device state parameters");
+        if (state.assets.size() > DeviceInstanceState::maximum_assets)
+            result.errors.push_back("too many device state assets");
+        if (state.opaque.size() > DeviceInstanceState::maximum_opaque_bytes)
+            result.errors.push_back("device opaque state is oversized");
+        for (const auto &parameter : state.parameter_values)
+            if (parameter.id.value.empty() || parameter.id.value.size() > 256 ||
+                !std::isfinite(parameter.value))
+                result.errors.push_back("invalid device state parameter");
+    }
     static const std::set<std::string_view> capabilities{
         "native-synth", "sample-instrument", "native-fx",
-        "modulation-graph", "voice-modulation"};
+        "generic-device", "modulation-graph", "voice-modulation"};
     for (const auto &capability : preset.metadata.required_capabilities)
         if (!capabilities.contains(capability))
             result.errors.push_back("unsupported capability: " + capability);
@@ -541,8 +649,9 @@ SoundPreset PresetLibrary::load(std::string_view id, bool require_assets) const 
     result.synth_parameters = load_parameters(files / "parameters.ngp");
     if (std::filesystem::exists(files / "device.ngd")) {
         auto device = load_device(files / "device.ngd");
-        result.device_type = std::move(device.first);
-        result.device_parameters = std::move(device.second);
+        result.device_type = std::move(device.type);
+        result.device_parameters = std::move(device.parameters);
+        result.device_state = std::move(device.state);
     }
     if (std::filesystem::exists(files / "samples.ngs")) {
         result.samples = load_slice_project(files / "samples.ngs", false);

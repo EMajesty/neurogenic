@@ -567,6 +567,8 @@ class ApplicationService {
         std::array<std::uint64_t, maximum_preset_samples>
             sample_publications{};
         std::map<std::string, double> synth_parameters;
+        DeviceGraphConfiguration generic_devices;
+        bool has_generic_devices{}, generic_graph_published{};
         std::uint64_t activation_sequence{};
         bool published{};
         std::unique_ptr<AuthoringHistoryState> history_before;

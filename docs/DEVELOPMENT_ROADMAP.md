@@ -5,12 +5,12 @@ existing services and has a deterministic verification target.
 
 ## 1. Musical workflow blockers
 
-1. **Generic preset and device-application bridge (P0).** Existing: stable
-   descriptors, parameter banking, project graph state and the 107A `device.ngd`
-   sidecar. Missing: a generic `SoundPreset` capture/apply path in the
-   application, including transactional graph preparation and normal browser
-   feedback. Verify native and CLAP capture → save → reopen, missing-device
-   preservation and failed-prepare rollback.
+1. **Generic preset and device-application bridge (completed in 107C).**
+   Generic native instrument/effect and trusted-CLAP capture/application now
+   use stable identities, bounded state, descriptor validation and the prepared
+   graph path. Deterministic tests cover native and CLAP capture/apply,
+   persistence, missing identities and failure preservation. Remaining work is
+   multi-device preset authoring and owner acceptance.
 2. **Sampler recording/resampling closure (P0).** Existing: immutable sample
    versions, slicing, playback settings, audio/loop recording and WAV export.
    Missing: one clearly exposed record/resample workflow with complete error and
