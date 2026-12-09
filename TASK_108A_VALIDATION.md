@@ -23,6 +23,51 @@ instrument-preset category.
 
 ## Exact commands and results
 
+### 108A-R1 regression isolation — 2026-12-09
+
+The candidate remained unchanged on `task-108a` at
+`c175cdd870f15a034aabc98e4eb4dee2282772ca`. The established `build/105d-dev`
+tree uses the pinned GCC 15.3.0 compiler, Debug/Ninja, dependency fetching,
+CLAP and GUI enabled, and tests enabled—the same dependency-enabled
+environment used by 107E.
+
+The candidate was rebuilt and tested with:
+
+```sh
+cmake --build build/105d-dev --parallel 4
+ctest --test-dir build/105d-dev --output-on-failure --parallel 1
+```
+
+Both passed. The full serial suite passed **75/75** in 17.90 seconds,
+including all seven tests that failed in the earlier `build/dev` run. The
+focused browser/device set was rerun serially:
+
+```sh
+ctest --test-dir build/105d-dev --output-on-failure --parallel 1 \
+  -R 'neurogenic_(slint_adapter|device_registry|preset|discovery|clap_workflow|device_parameter)'
+```
+
+It passed **7/7**. The browser coverage exercises native instrument/effect
+discovery, category filtering, stable identity and display metadata,
+compatibility, asset listing, preset filtering, and the semantic browser-open
+action in `tests/slint_adapter_tests.cpp`; transactional admission remains
+covered by the existing discovery, registry, lifecycle and preset tests.
+
+The integrated frontend was rebuilt in the prescribed Slint tree:
+
+```sh
+cmake --build build/105e-slint --target neurogenic_slint --parallel 4
+```
+
+It passed with `BUILD_RC=0` and produced `build/105e-slint/neurogenic-slint`
+and `build/105e-slint/neurogenic`.
+
+Conclusion: the earlier 68/75 result was a **stale `build/dev` build-tree
+failure**, not a 108A or 108A-R1 source regression. This matches the 105C-R1
+isolation record: equivalent clean/established dependency-enabled trees passed
+while the stale `build/dev` tree failed. No source correction was necessary,
+and `build/dev` was not used for this acceptance rerun.
+
 Commands were run from the repository root with no more than four build jobs
 and serial CTest execution:
 
@@ -53,8 +98,8 @@ Results on 2026-12-09:
 - CLAP-enabled headless enumeration: PASS; explicit Null audio and ALSA raw
   MIDI were reported, with no physical endpoints.
 - CLAP-disabled/native-off device-registry validation: PASS.
-- Full serial CTest: 68/75 passed. Seven failures are existing workstation or
-  pre-existing host-suite failures, not exercised by the browser changes:
+- Original full serial CTest in stale `build/dev`: 68/75 passed. The seven
+  failures were build-tree artifacts, not candidate regressions:
   `neurogenic_client_independence_tests` (segmentation fault),
   `neurogenic_input_gesture_tests` and `neurogenic_reference_controller_tests`
   (rolling-capture preparation failure),
@@ -62,9 +107,8 @@ Results on 2026-12-09:
   `neurogenic_interaction_navigation_tests` (invalid-pointer abort),
   `neurogenic_virtual_peripheral_tests` (stack-smashing abort), and
   `neurogenic_benchmark_schema` (rolling-capture preparation failure during
-  the benchmark stream). The same controller/rolling-capture failures were
-  recorded in the 105C-R1 regression-isolation history; they are not browser
-  failures. No new failure occurred in the focused browser/preset/device set.
+  the benchmark stream). They all passed in the rebuilt `build/105d-dev` tree
+  above; no candidate failure remains.
 - `nix build` and `nix flake check`: NOT RUN successfully; both were blocked
   immediately because the workstation sandbox cannot connect to
   `/nix/var/nix/daemon-socket/socket`.
@@ -89,7 +133,7 @@ Launch in the development environment:
 
 ```sh
 nix develop path:. --command env -u LD_LIBRARY_PATH \
-  ./build/dev/neurogenic --frontend slint --audio "PipeWire Sound Server" \
+  ./build/105d-dev/neurogenic --frontend slint --audio "PipeWire Sound Server" \
   --no-reopen-last
 ```
 
