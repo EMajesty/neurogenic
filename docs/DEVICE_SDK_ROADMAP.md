@@ -177,4 +177,12 @@ consumers.
   use compact units, standard keyboards expose all eight encoder positions
   without F13-F16, and the headless shutdown test explicitly selects null
   audio so persisted workstation output preferences cannot affect it.
+- 106C: completed the practical native sampler and slicing workflow audit.
+  Deterministic application coverage exercises asynchronous WAV loading,
+  waveform/slice/region editing, looping, reverse and pad playback settings,
+  sequencer rendering, missing-file failure preservation and project restore.
+  Desktop encoder modifiers now provide coarse and fine adjustment in both
+  directions through ordinary keys. Physical layout, realtime ownership and
+  immutable sample-version contracts remain unchanged; physical, interactive
+  desktop and subjective audio acceptance remain separate gates.
 - 106: VST3 adapter after CLAP evidence.

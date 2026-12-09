@@ -6168,6 +6168,51 @@ bool SlintFrontendAdapter::keyboard_action(std::string_view key, bool pressed) {
     return false;
 }
 
+bool SlintFrontendAdapter::keyboard_action_with_modifiers(
+    std::string_view key, bool pressed, bool shift, bool control, bool alt) {
+    std::string name(key);
+    for (auto &character : name)
+        if (character >= 'A' && character <= 'Z')
+            character = static_cast<char>(character - 'A' + 'a');
+
+    // Slint reports the shifted glyph for punctuation. Keep the physical
+    // key's semantic identity stable so ordinary keyboards get the same
+    // encoder map in both modifier states.
+    if (name == "+") { name = "="; shift = true; }
+    else if (name == "_") { name = "-"; shift = true; }
+    else if (name == "?") { name = "/"; shift = true; }
+    else if (name == "|") { name = "\\"; shift = true; }
+
+    auto encoder = [&]() -> std::optional<std::size_t> {
+        if (name.size() >= 2 && name[0] == 'f') {
+            if (name == "f10") return 1;
+            if (name == "f11") return 2;
+            if (name == "f12") return 3;
+            if (name == "f9") return 0;
+        }
+        static constexpr std::array<char, 4> keys{'-', '=', '/', '\\'};
+        if (name.size() == 1)
+            for (std::size_t i = 0; i < keys.size(); ++i)
+                if (name[0] == keys[i]) return i + 4;
+        return std::nullopt;
+    };
+    if ((control || alt) && encoder()) {
+        const auto token = std::string("encoder-") + name;
+        if (!pressed) {
+            keyboard_held_keys_.erase(token);
+            return true;
+        }
+        if (!keyboard_held_keys_.insert(token).second) return true;
+        return turn_encoder(*encoder(), shift ? -0.1 : 0.1, true);
+    }
+
+    // Keep the adapter's modifier state authoritative for the legacy
+    // semantic keyboard entry point and for focus-loss cleanup.
+    if (shift != keyboard_shift_)
+        (void)keyboard_action("shift", shift);
+    return keyboard_action(name, pressed);
+}
+
 void SlintFrontendAdapter::keyboard_focus_lost() noexcept {
     for (const auto &key : keyboard_held_keys_) {
         if (key.size() == 1) {

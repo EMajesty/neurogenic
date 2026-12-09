@@ -78,6 +78,14 @@ struct Context {
         if (!background_pump)
             (void)process(64);
     }
+    void rejected(std::string id,
+                  std::map<std::string, ApplicationValue> arguments = {}) {
+        const auto result = application.execute(
+            {std::move(id), std::move(arguments), "workflow", 0});
+        require(!result.accepted, "invalid sampler action was accepted");
+        if (!background_pump)
+            (void)process(64);
+    }
     double process(std::size_t frames, std::size_t block = 128) {
         double energy{};
         std::vector<float> left(block), right(block);
@@ -169,6 +177,43 @@ void scenario_beat_project() {
     context.action("slice.select.v1",
                    {{"slice_id", static_cast<std::int64_t>(state.slices[0].id)}});
     context.action("slice.pad-assign.v1", {{"pad", std::int64_t{0}}});
+    context.action("region.from-slice.v1");
+    state = context.application.snapshot();
+    require(state.regions.size() == 1 && state.selected_region != 0,
+            "slice did not produce an editable sample region");
+    context.action("region.bounds-set.v1",
+                   {{"start_frame", std::int64_t{256}},
+                    {"end_frame", std::int64_t{3072}}});
+    context.action("region.loop-set.v1",
+                   {{"enabled", true}, {"start_frame", std::int64_t{512}},
+                    {"end_frame", std::int64_t{2048}},
+                    {"crossfade_frames", std::int64_t{16}}});
+    context.action("region.fades-set.v1",
+                   {{"fade_in_frames", std::int64_t{32}},
+                    {"fade_out_frames", std::int64_t{32}},
+                    {"curve", std::string("equal-power")} });
+    context.action("region.direction-set.v1",
+                   {{"direction", std::string("reverse")} });
+    context.action("region.gain-set.v1", {{"gain", 0.8}});
+    context.action("region.pad-assign.v1", {{"pad", std::int64_t{1}}});
+    context.action("pad.select.v1", {{"pad", std::int64_t{0}}});
+    context.action("pad.playback-mode-set.v1",
+                   {{"mode", std::string("gate")} });
+    context.action("pad.pitch-set.v1", {{"semitones", 3.0}});
+    context.action("pad.fine-set.v1", {{"cents", 12.0}});
+    context.action("pad.gain-set.v1", {{"gain", 0.8}});
+    context.action("pad.reverse-set.v1", {{"reverse", true}});
+    context.rejected("slice.bounds-set.v1",
+                     {{"start_frame", std::int64_t{3000}},
+                      {"end_frame", std::int64_t{200}}});
+    context.action("sample.load.v1",
+                   {{"slot_id", std::int64_t{2}},
+                    {"path", (temporary.path / "missing.wav").string()}});
+    context.samples.wait_idle();
+    require(context.samples.status(SampleSlotId{2}).state ==
+                SampleSlotLoadState::error &&
+                context.samples.active_sample(SampleSlotId{0}) != nullptr,
+            "failed sample load damaged an active sampler slot");
     context.action("track.select.v1", {{"track_id", std::int64_t{1}}});
     context.action("step.toggle.v1", {{"step", std::int64_t{0}},
                                        {"velocity", 0.9},
@@ -201,6 +246,10 @@ void scenario_beat_project() {
     const auto restored_state = restored.application.snapshot();
     require(restored_state.tracks.size() == 2 &&
                 restored_state.slice_pad_assignments[0].has_value() &&
+                restored_state.regions.size() == 1 &&
+                restored_state.region_pad_assignments[1].has_value() &&
+                restored_state.pad_settings[0].mode == SamplePlaybackMode::gate &&
+                restored_state.pad_settings[0].reverse &&
                 std::fabs(restored_state.tempo_bpm - 126.0) < 0.01,
             "beat project did not restore its musical state");
     restored.action("transport.restart.v1");

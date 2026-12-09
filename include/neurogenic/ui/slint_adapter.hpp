@@ -802,6 +802,9 @@ class SlintFrontendAdapter {
     [[nodiscard]] bool request_application_exit();
     void dismiss_notification() noexcept;
     [[nodiscard]] bool keyboard_action(std::string_view key, bool pressed);
+    [[nodiscard]] bool keyboard_action_with_modifiers(
+        std::string_view key, bool pressed, bool shift, bool control,
+        bool alt);
     // Called by a desktop host when its window loses keyboard focus. This is
     // intentionally separate from application state so held desktop controls
     // cannot survive a focus transition.

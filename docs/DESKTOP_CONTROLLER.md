@@ -13,9 +13,11 @@ defaults, not a second application authority.
 | `Q W E R T Y U I` | Contextual buttons 1–8 |
 | `1`–`8` | Performance pads 1–8 (held press/release) |
 | `Z X C V B N M ,` | Performance pads 9–16 (held press/release) |
-| `F9`–`F12` | Contextual encoders 1–4, clockwise one step |
-| `-` `=` `/` `\` | Contextual encoders 5–8, clockwise one step |
-| `Shift` + encoder keys | Counter-clockwise fine step |
+| `F9`–`F12` | Contextual encoders 1–4, coarse clockwise |
+| `-` `=` `/` `\` | Contextual encoders 5–8, coarse clockwise |
+| `Shift` + encoder key | Coarse counter-clockwise |
+| `Ctrl` + encoder key | Fine clockwise |
+| `Ctrl` + `Shift` + encoder key | Fine counter-clockwise |
 | `[` / `]` | DATA encoder down/up; `Shift` gives fine adjustment |
 | Arrow keys | Navigation focus previous/next; `Shift` changes page |
 | `PageUp` / `PageDown` | Navigation page previous/next |
@@ -38,16 +40,20 @@ confirmation control. Key repeats are ignored for edge-triggered buttons;
 navigation and encoder repeat events remain safe to send repeatedly.
 
 The first four encoders use F9–F12 because they are widely available; the
-remaining four use the punctuation row so F13–F16 are never required. These
-keys are reserved while the normal groovebox surface is active. Text-entry
+remaining four use the punctuation row so F13–F16 are never required. Shift
+selects coarse reverse and Ctrl selects fine adjustment, so all eight encoder
+positions have both directions without consuming transport, pad, or editing
+shortcuts. These keys are reserved while the normal groovebox surface is active. Text-entry
 overlays continue to receive printable characters instead of controller
 actions.
 
 Printable keys are delivered to the shared text-entry model while a text-entry
 overlay is active. Escape, Enter, arrows and Tab retain modal navigation. A
 desktop host must call `SlintFrontendAdapter::keyboard_focus_lost()` when its
-window loses focus; this releases held pads and Shift. Adapter shutdown also
-clears the desktop-held state.
+window loses focus; this releases held pads and Shift. The current Slint window
+API does not expose a portable window-active/deactivated callback to the
+generated `FocusScope`, so the integrated frontend cannot detect an OS focus
+transition by itself. Adapter shutdown also clears the desktop-held state.
 
 ## Launch
 

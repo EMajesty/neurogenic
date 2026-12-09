@@ -1043,8 +1043,10 @@ int run_slint_frontend(ApplicationService &application,
                 static_cast<std::size_t>(std::max(position, 0)));
             publish(adapter.state(), window);
         });
-        window->on_keyboard_input([&](slint::SharedString key, bool pressed) {
-            (void)adapter.keyboard_action(key.data(), pressed);
+        window->on_keyboard_input([&](slint::SharedString key, bool pressed,
+                                      bool shift, bool control, bool alt) {
+            (void)adapter.keyboard_action_with_modifiers(
+                key.data(), pressed, shift, control, alt);
             publish(adapter.state(), window);
         });
         window->on_page_selected([&](int index) {

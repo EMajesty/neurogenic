@@ -1324,6 +1324,15 @@ int main() {
                     adapter.keyboard_action("f9", false) &&
                     adapter.keyboard_action("shift", false),
                 "context encoder keys support fine counter-clockwise adjustment");
+        require(adapter.keyboard_action_with_modifiers("f9", true, false,
+                                                        true, false) &&
+                    adapter.keyboard_action_with_modifiers("f9", false,
+                                                           false, true, false) &&
+                    adapter.keyboard_action_with_modifiers("f9", true, true,
+                                                           true, false) &&
+                    adapter.keyboard_action_with_modifiers("f9", false, true,
+                                                           true, false),
+                "ordinary keyboard exposes fine adjustment in both directions");
         require(adapter.keyboard_action("down", true) &&
                     adapter.keyboard_action("down", false) &&
                     adapter.keyboard_action("enter", true) &&

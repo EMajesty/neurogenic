@@ -257,7 +257,7 @@ export component PerformanceWindow inherits Window {
     callback encoder-turned(int, int); callback function-invoked(int);
     callback history-action(string);
     callback context-bank-changed(int);
-    callback pad-invoked(int, bool); callback keyboard-input(string, bool);
+    callback pad-invoked(int, bool); callback keyboard-input(string, bool, bool, bool, bool);
     callback pad-assignment(int, int); callback pad-assignment-clear(int);
     callback page-selected(int); callback reference-shift-changed(bool); callback transport-invoked(string);
     callback track-selected(int); callback return-arrangement();
@@ -332,7 +332,7 @@ export component PerformanceWindow inherits Window {
     callback setup-mapping-scope-apply(string, bool, bool, string);
     callback setup-mapping-conflict-action(string);
 
-    FocusScope { key-pressed(event) => { root.keyboard-input(event.text, true); accept } key-released(event) => { root.keyboard-input(event.text, false); accept } }
+    FocusScope { key-pressed(event) => { root.keyboard-input(event.text, true, event.modifiers.shift, event.modifiers.control, event.modifiers.alt); accept } key-released(event) => { root.keyboard-input(event.text, false, event.modifiers.shift, event.modifiers.control, event.modifiers.alt); accept } }
     VerticalLayout {
         padding: 8px; spacing: 6px;
         status-strip := GlobalStatus { height: 48px; project: root.project-name; dirty: root.project-dirty; transport: root.transport-state; tempo: root.tempo; signature: root.time-signature; position: root.position; page-title: root.page-title; }
