@@ -25,6 +25,12 @@ export component BrowserPage inherits Rectangle {
             PageButton { text: "Samples"; selected: root.category == "samples"; clicked => { root.category-selected("samples"); } }
             PageButton { text: "Instrument Presets"; selected: root.category == "instrument-presets"; clicked => { root.category-selected("instrument-presets"); } }
             PageButton { text: "FX Presets"; selected: root.category == "fx-presets"; clicked => { root.category-selected("fx-presets"); } }
+            PageButton { text: "Devices"; selected: root.category == "devices"; clicked => { root.category-selected("devices"); } }
+        }
+        HorizontalLayout { height: 40px; spacing: 4px;
+            PageButton { text: "Instruments"; selected: root.category == "instruments"; clicked => { root.category-selected("instruments"); } }
+            PageButton { text: "Effects"; selected: root.category == "effects"; clicked => { root.category-selected("effects"); } }
+            PageButton { text: "Assets"; selected: root.category == "assets"; clicked => { root.category-selected("assets"); } }
             PageButton { text: "Other"; selected: root.category == "other"; clicked => { root.category-selected("other"); } }
         }
         HorizontalLayout { height: 40px; spacing: 4px;

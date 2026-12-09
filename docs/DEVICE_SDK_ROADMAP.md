@@ -12,6 +12,13 @@ Task 104E drum synthesis remain independent. Task 104E2 adds an optional
 source-level semantic performance-slot descriptor contract; it remains
 provisional and does not freeze a binary ABI or physical controller layout.
 
+Task 108A completes the first user-facing registry browser pass: registered
+native devices and admitted/discovered CLAP identities are presented through
+the existing BROWSE/SETUP and generic Sound/FX authorities with explicit
+backend, trust, availability and destination compatibility feedback. Device
+instantiation remains transactional through the existing graph path; browser
+presentation does not authorize or execute an untrusted plugin.
+
 Task 104A2 establishes strict shared admission and generation-aware ownership.
 Task 104A3 uses the TEST-001–004 harness foundation for full ADSR, deterministic
 authored variation, pitch modes, host-tempo scheduling and resonant tone

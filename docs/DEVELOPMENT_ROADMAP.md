@@ -43,10 +43,13 @@ existing services and has a deterministic verification target.
 
 ## 3. UI and usability
 
-7. **Generic device browser/library pass (P1).** Use existing BROWSE/SETUP,
-   Sound/FX pages and controller actions. Add missing identity/type/trust,
-   asset, unavailable and preparation-failure feedback; verify keyboard/controller
-   navigation at 1920x1200 and a smaller window.
+7. **Generic device browser/library pass (completed in 108A, owner acceptance
+   pending).** BROWSE now exposes registry-backed devices, instruments, effects
+   and loaded assets with display names, descriptions, backend/trust/status and
+   destination compatibility. Existing preset and filesystem pages remain the
+   transactional application path; controller/keyboard selection and semantic
+   browser-open routing are covered by adapter tests. Display-size and physical
+   controller acceptance remain owner gates.
 8. **Dedicated presentation where it earns its cost (P2).** Improve sampler,
    granular and drum context only where generic banking cannot communicate the
    workflow. Do not add top-level pages or a mouse-only plugin GUI.

@@ -402,7 +402,7 @@ struct SlintFxPageState {
 };
 
 enum class SlintBrowserEntryKind : std::uint8_t {
-    directory, project, sample, instrument_preset, fx_preset, other
+    directory, project, sample, instrument_preset, fx_preset, device, asset, other
 };
 
 struct SlintBrowserEntry {

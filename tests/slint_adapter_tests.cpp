@@ -998,6 +998,11 @@ int main() {
                     adapter.state().browser.entries[0].id == "browser-synth" &&
                     adapter.browser_preset_action("validate"),
                 "preset library enumeration and validation use production services");
+        require(adapter.set_browser_filter("synth.drone.v1") &&
+                    await_browser(adapter) && adapter.state().browser.entries.empty(),
+                "preset filtering accepts stable device identities without matching content");
+        require(adapter.set_browser_filter("") && await_browser(adapter),
+                "preset identity filtering can be cleared");
         require(adapter.request_text_entry("preset-capture-sound", "UI Kit") &&
                     adapter.text_entry_action("confirm") &&
                     await_browser(adapter) &&
@@ -1347,6 +1352,42 @@ int main() {
                     adapter.keyboard_action("escape", true) &&
                     !adapter.state().text_entry.visible,
                 "text entry consumes printable keyboard input before shortcuts");
+        require(adapter.select_browser_category("instruments") &&
+                    adapter.state().browser.entries.size() >= 5,
+                "device browser exposes registered native instruments");
+        const auto drone = std::find_if(
+            adapter.state().browser.entries.begin(),
+            adapter.state().browser.entries.end(), [](const auto &entry) {
+                return entry.id == "synth.drone.v1" &&
+                       entry.name == "Drone and Texture Synthesizer" &&
+                       entry.compatible;
+            });
+        require(drone != adapter.state().browser.entries.end() &&
+                    drone->metadata.find("Native") != std::string::npos &&
+                    drone->metadata.find("built-in") != std::string::npos,
+                "device browser presents display name, backend and compatibility");
+        require(adapter.select_browser_entry(static_cast<std::size_t>(
+                        std::distance(adapter.state().browser.entries.begin(), drone))) &&
+                    adapter.invoke_action("device.browser-open.v1") &&
+                    adapter.state().browser.category == "devices",
+                "device browser selection and semantic open action are routed together");
+        require(adapter.select_browser_category("effects") &&
+                    !adapter.state().browser.entries.empty(),
+                "device browser exposes registered native effects");
+        const auto gain = std::find_if(
+            adapter.state().browser.entries.begin(),
+            adapter.state().browser.entries.end(), [](const auto &entry) {
+                return entry.id == "native.gain.v1" && entry.compatible;
+            });
+        require(gain != adapter.state().browser.entries.end(),
+                "effect browser marks the selected FX destination compatible");
+        require(adapter.select_browser_category("assets") &&
+                    std::any_of(adapter.state().browser.entries.begin(),
+                        adapter.state().browser.entries.end(), [](const auto &entry) {
+                            return entry.kind == SlintBrowserEntryKind::asset &&
+                                   entry.compatible;
+                        }),
+                "asset browser exposes loaded sample assets");
         std::filesystem::remove_all(browser_root);
         const auto revision = adapter.state().shell.revision;
         require(!adapter.refresh() || adapter.state().shell.revision >= revision,

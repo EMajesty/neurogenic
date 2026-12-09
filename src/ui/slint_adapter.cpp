@@ -396,9 +396,17 @@ class SlintFrontendAdapter::BrowserWorker {
                         return result;
                     if (request.category == "instrument-presets" &&
                         metadata.type == PresetType::fx_chain) continue;
+                    std::string device_type;
+                    try {
+                        device_type = library.load(metadata.id, false).device_type;
+                    } catch (...) {
+                        // The detailed validation below reports malformed entries;
+                        // keep enumeration resilient while filtering by identity.
+                    }
                     if (!filter.empty() &&
                         lower(metadata.name).find(filter) == std::string::npos &&
-                        lower(metadata.id).find(filter) == std::string::npos) continue;
+                        lower(metadata.id).find(filter) == std::string::npos &&
+                        lower(device_type).find(filter) == std::string::npos) continue;
                     std::string detail = std::string(preset_type_name(metadata.type));
                     try {
                         const auto value = library.load(metadata.id, false);
@@ -2185,7 +2193,8 @@ bool SlintFrontendAdapter::refresh() {
         next.browser.selected_missing = 0;
     if (next.browser.categories.empty())
         next.browser.categories = {"projects", "samples", "instrument-presets",
-                                   "fx-presets", "other"};
+                                   "fx-presets", "devices", "instruments",
+                                   "effects", "assets", "other"};
     next.browser.recent_locations = browser_recent_locations_;
     if (next.browser.category == "samples")
         next.browser.destination = "Sample slot " +
@@ -2195,6 +2204,13 @@ bool SlintFrontendAdapter::refresh() {
     else if (next.browser.category == "fx-presets")
         next.browser.destination = "Track " +
             std::to_string(snapshot.selected_track) + " effect chain";
+    else if (next.browser.category == "devices" ||
+             next.browser.category == "instruments")
+        next.browser.destination = "Track " + std::to_string(snapshot.selected_track);
+    else if (next.browser.category == "effects")
+        next.browser.destination = "Selected FX owner";
+    else if (next.browser.category == "assets")
+        next.browser.destination = "Choose in SOUND/SAMPLE";
     else if (next.browser.category == "projects")
         next.browser.destination = "Current application session";
     next.setup = state_.setup;
@@ -2427,6 +2443,10 @@ bool SlintFrontendAdapter::process_interaction_request(
 }
 
 bool SlintFrontendAdapter::invoke_action(std::string action_id) {
+    if (action_id == "device.browser-open.v1") {
+        if (!select_page(6)) return false;
+        return select_browser_category("devices");
+    }
     return execute({std::move(action_id), {}, {}, 0});
 }
 
@@ -2998,8 +3018,9 @@ bool SlintFrontendAdapter::set_reference_shift(bool effective) {
 }
 
 bool SlintFrontendAdapter::select_browser_category(std::string category) {
-    static constexpr std::array<std::string_view, 5> valid{
-        "projects", "samples", "instrument-presets", "fx-presets", "other"};
+    static constexpr std::array<std::string_view, 9> valid{
+        "projects", "samples", "instrument-presets", "fx-presets", "devices",
+        "instruments", "effects", "assets", "other"};
     if (std::find(valid.begin(), valid.end(), category) == valid.end()) {
         last_error_ = "Unknown browser category";
         state_.browser.error = last_error_;
@@ -3021,6 +3042,100 @@ bool SlintFrontendAdapter::navigate_browser(std::string path) {
     state_.browser.selected = 0;
     state_.browser.page = 0;
     ++state_.browser.request_id;
+    const auto category = state_.browser.category;
+    if (category == "devices" || category == "instruments" ||
+        category == "effects" || category == "assets") {
+        const auto snapshot = application_.snapshot();
+        state_.browser.categories = {"projects", "samples", "instrument-presets",
+            "fx-presets", "devices", "instruments", "effects", "assets", "other"};
+        const auto filter = lower(state_.browser.filter);
+        const auto accepts = [&](std::string_view value) {
+            return filter.empty() || lower(std::string(value)).find(filter) != std::string::npos;
+        };
+        if (category == "assets") {
+            for (const auto &slot : snapshot.sample_slots) {
+                const auto name = slot.source_path.empty()
+                    ? "Sample slot " + std::to_string(slot.id.value)
+                    : slot.source_path.filename().string();
+                if (!accepts(name)) continue;
+                state_.browser.entries.push_back({
+                    "sample-slot:" + std::to_string(slot.id.value), name,
+                    slot.source_path.string(), "Sample asset",
+                    slot.has_sample ? "Loaded / " + std::to_string(slot.frames) + " frames"
+                                    : "Empty slot",
+                    SlintBrowserEntryKind::asset, slot.frames, 0, false,
+                    slot.has_sample, false});
+            }
+            for (std::size_t region = 0;
+                 region < snapshot.live_capture.retained_identity.size(); ++region) {
+                if (!snapshot.live_capture.retained_identity[region]) continue;
+                const auto name = "Retained " +
+                    std::string(1, static_cast<char>('A' + region));
+                if (!accepts(name)) continue;
+                state_.browser.entries.push_back({
+                    "retained:" + std::to_string(region), name, {},
+                    "Retained capture", "Volatile — commit before saving",
+                    SlintBrowserEntryKind::asset,
+                    snapshot.live_capture.retained_frames[region], 0, false, true, false});
+            }
+        } else {
+            const auto wants_instrument = category == "instruments";
+            for (const auto &device : snapshot.generic_devices.devices) {
+                const bool instrument = device.category == DeviceCategory::instrument;
+                if (category != "devices" && instrument != wants_instrument) continue;
+                if (!accepts(device.display_name) && !accepts(device.type.value)) continue;
+                const bool available = device.source_factory != nullptr &&
+                    (category == "devices" ||
+                     (instrument ? snapshot.selected_track != 0 :
+                                   state_.fx.owner_kind == "track"));
+                const auto backend = device.backend == DeviceBackend::clap_reserved
+                    ? "External CLAP" : "Native";
+                const auto trust = device.backend == DeviceBackend::clap_reserved
+                    ? (device.external_trusted ? "trusted" : "authorization required")
+                    : "built-in";
+                state_.browser.entries.push_back({
+                    device.type.value, device.display_name, device.type.value,
+                    instrument ? "Instrument" : "Effect",
+                    backend + std::string(" · ") + device.vendor + " · " + trust +
+                        (device.description.empty() ? "" : " — " + device.description),
+                    SlintBrowserEntryKind::device, device.parameters.size(), 0,
+                    false, available, false});
+            }
+            for (const auto &plugin : snapshot.clap_plugins.plugins) {
+                const auto id = plugin.type_id.empty()
+                    ? "clap." + plugin.descriptor_id : plugin.type_id;
+                if (snapshot.generic_devices.devices.end() != std::find_if(
+                        snapshot.generic_devices.devices.begin(),
+                        snapshot.generic_devices.devices.end(),
+                        [&](const auto &device) { return device.type.value == id; }))
+                    continue;
+                const bool instrument = plugin.instrument;
+                if (category != "devices" && instrument != wants_instrument) continue;
+                if (!accepts(plugin.name) && !accepts(id)) continue;
+                state_.browser.entries.push_back({
+                    id, plugin.name.empty() ? id : plugin.name, id,
+                    instrument ? "Instrument" : "Effect",
+                    "External CLAP · " + plugin.vendor + " · " +
+                        (plugin.trusted ? "trusted" : "authorization required") +
+                        " · " + plugin.status,
+                    SlintBrowserEntryKind::device, 0, 0, false,
+                    plugin.available && plugin.trusted, false});
+            }
+        }
+        std::stable_sort(state_.browser.entries.begin(), state_.browser.entries.end(),
+            [](const auto &a, const auto &b) { return lower(a.name) < lower(b.name); });
+        state_.browser.total_entries = state_.browser.entries.size();
+        state_.browser.page_count = 1;
+        state_.browser.can_previous_page = state_.browser.can_next_page = false;
+        if (!state_.browser.entries.empty()) {
+            state_.browser.entries.front().selected = true;
+            state_.browser.preview = state_.browser.entries.front().name + " — " +
+                                     state_.browser.entries.front().type;
+        } else state_.browser.preview = "No matching content";
+        state_.browser.loading = false;
+        ++local_revision_;
+        return refresh();
+    }
     browser_worker_->submit({state_.browser.request_id,
         state_.browser.category.empty() ? "projects" : state_.browser.category,
         state_.browser.location, state_.browser.filter,
@@ -3082,6 +3197,10 @@ bool SlintFrontendAdapter::change_browser_page(int direction) {
 
 bool SlintFrontendAdapter::refresh_browser() {
     if (!browser_worker_ || state_.browser.location.empty()) return false;
+    if (state_.browser.category == "devices" ||
+        state_.browser.category == "instruments" ||
+        state_.browser.category == "effects" || state_.browser.category == "assets")
+        return navigate_browser(state_.browser.location);
     state_.browser.loading = true;
     state_.browser.error.clear();
     ++state_.browser.request_id;
@@ -3101,6 +3220,33 @@ bool SlintFrontendAdapter::activate_browser_entry() {
         return navigate_browser(entry.path);
     if (entry.kind == SlintBrowserEntryKind::sample) {
         if (!load_sample(entry.path)) return false;
+        return select_page(2);
+    }
+    if (entry.kind == SlintBrowserEntryKind::device) {
+        if (!entry.compatible) {
+            last_error_ = "Device is unavailable, incompatible, or not trusted";
+            state_.browser.error = last_error_;
+            state_.shell.notification = last_error_;
+            return false;
+        }
+        const auto snapshot = application_.snapshot();
+        const auto descriptor = std::find_if(
+            snapshot.generic_devices.devices.begin(),
+            snapshot.generic_devices.devices.end(),
+            [&](const auto &device) { return device.type.value == entry.id; });
+        if (descriptor == snapshot.generic_devices.devices.end()) {
+            last_error_ = "Authorize and rescan this CLAP device before loading it";
+            state_.browser.error = last_error_;
+            return false;
+        }
+        if (descriptor->category == DeviceCategory::instrument)
+            return set_track_instrument(entry.id);
+        return add_effect(entry.id);
+    }
+    if (entry.kind == SlintBrowserEntryKind::asset) {
+        last_error_ = "Select this asset from SAMPLE/SOUND to choose its assignment destination";
+        state_.browser.error = last_error_;
+        state_.shell.notification = last_error_;
         return select_page(2);
     }
     if (entry.kind == SlintBrowserEntryKind::instrument_preset ||
@@ -4549,6 +4695,12 @@ bool SlintFrontendAdapter::set_track_instrument(std::string instrument_id) {
         std::uint64_t instance = 1;
         for (const auto &entry : application_.snapshot().generic_devices.instances)
             instance = std::max(instance, entry.instance.value + 1);
+        const auto snapshot = application_.snapshot();
+        for (std::size_t index = 0;
+             index < snapshot.mixer.configuration.effects.instance_count;
+             ++index)
+            instance = std::max<std::uint64_t>(
+                instance, snapshot.mixer.configuration.effects.instances[index].id + 1ULL);
         return execute({"device.instrument-set.v1",
                         {{"track_id", static_cast<std::int64_t>(state_.sound.track_id)},
                          {"type_id", std::move(instrument_id)},
