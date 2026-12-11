@@ -97,3 +97,15 @@ existing services and has a deterministic verification target.
 
 Completion means a deterministic application workflow plus an honest owner-
 acceptance record, not another service or descriptor.
+
+## Next interaction-design gate: 109B
+
+The 109B inventory in `docs/control-mapping/` records the current physical
+controls, 442 registered application actions, sixteen workspace destinations,
+device-specific operations and verified desktop/Reference Controller routes.
+It intentionally does not choose new assignments. The next gate is an
+owner-led review of those worksheets against the manufactured controller and
+the current `neurogenic-control` revision
+`6f13cb0c07ce023ca4e135d0618a757fb80734a0`. Only after that review should
+provisional shifted actions, pagination ownership, LED policy and
+workspace-specific mappings become normative.
