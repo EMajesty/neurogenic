@@ -18,6 +18,10 @@
 
 ## Workspace responsibilities
 
+The detailed working design for TRACKS is [in the workspace directory](workspaces/TRACKS.md).
+TRACKS uses the full-width layout for its main overview; the parameter matrix
+is optional globally and appears only where it serves a meaningful purpose.
+
 **APPROVED:** TRACKS constructs chains: a normal track has exactly one source
 block followed by effects; groups, aux/FX loops and master are processing
 owners without instrument source slots. DEVICE is a unified instrument/effect,
@@ -69,9 +73,11 @@ authorization, diagnostics and global preferences.
 **APPROVED:** BROWSE is not retained as a general-purpose top-level workspace.
 Context-aware browsers live in SAMPLE, TRACKS, DEVICE and PROJECT.
 
-**PROVISIONAL:** F1–F4 category selection in TRACKS and MIX, remembered last
-parameter page per device, linear/section SONG visualization, DATA cursor and
-contextual block-encoder workflows, and exact device-specific layouts.
+**APPROVED for TRACKS:** F1–F4 category selection as detailed in
+[TRACKS](workspaces/TRACKS.md). **PROVISIONAL for MIX:** corresponding category
+selection and ordering, plus remembered last parameter page per device,
+linear/section SONG visualization, DATA cursor and contextual block-encoder
+workflows, and exact device-specific layouts.
 
 The detailed workspace design sequence begins with TRACKS and continues with
 DEVICE, SAMPLE, SEQ, TRACKER, SONG, MIX, ROUTING, MOD, PERF CONFIG, PERF,

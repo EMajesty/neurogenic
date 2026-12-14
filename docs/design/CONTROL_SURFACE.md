@@ -23,12 +23,15 @@ REC, STOP, PLAY. PAD and MOD supersede the earlier proposed FILL and REPEAT
 dedicated controls. Fill and note repeat remain accessible contextually or
 through performance assignments.
 
-**APPROVED — navigation working mapping:** BACK, ITEM −, ENTER, PAGE −, ITEM +,
-PAGE +. PAGE −/+ replace the earlier directional Left/Right responsibility.
+**APPROVED working navigation inventory:** BACK, UP, ENTER, LEFT, DOWN, RIGHT.
+UP/DOWN are vertical navigation and LEFT/RIGHT horizontal navigation. SHIFT +
+LEFT/RIGHT navigate contextual pages. **PROVISIONAL:** SHIFT + UP/DOWN for
+first/last item, exact legends and context exceptions. This supersedes the
+earlier ITEM −/+, PAGE −/+ working mapping.
 
-**PROVISIONAL:** Exact navigation semantics, shifted functions and printed
-legends. Logical inventories do not establish physical placement, protocol IDs
-or PCB changes.
+The eight physical parameter encoders are located to the right of the display.
+Logical inventories do not establish physical placement, protocol IDs or PCB
+changes. Exact printed legends remain **PROVISIONAL**.
 
 ## Reconciliation
 
@@ -37,3 +40,5 @@ directional names in [CURRENT_ASSIGNMENTS](../control-mapping/CURRENT_ASSIGNMENT
 and [PHYSICAL_CONTROLS](../control-mapping/PHYSICAL_CONTROLS.md). Those are
 preserved implementation/protocol evidence, not silently rewritten by this
 baseline. The owner-approved PAD/MOD inventory is a future design direction.
+
+Pressing a workspace button exits an active control mode and navigates directly.

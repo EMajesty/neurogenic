@@ -13,6 +13,10 @@ The following remain unresolved and are intentionally not decided here:
   semantics.
 - Automation edge cases, recording compatibility and project migration.
 
+For TRACKS, remaining decisions are listed in
+[the detailed workspace design](workspaces/TRACKS.md). The next owner-led
+workspace discussion is DEVICE; this task does not begin that design.
+
 The next owner discussion starts with TRACKS, then DEVICE, SAMPLE, SEQ,
 TRACKER, SONG, MIX, ROUTING, MOD, PERF CONFIG, PERF, PROJECT and SETUP.
 

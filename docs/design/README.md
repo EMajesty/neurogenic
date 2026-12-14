@@ -1,8 +1,10 @@
-# Task 110A design baseline
+# Owner-approved design baseline
 
 This directory records the owner-approved control-surface, interaction,
 workspace, composition, recording and editing direction. It is a design
 baseline, not a claim that the corresponding product behavior is implemented.
+Task 110B adds the detailed [TRACKS workspace design](workspaces/TRACKS.md)
+and the global amendments recorded in the shared documents below.
 
 Status labels are deliberate:
 
@@ -25,6 +27,10 @@ historical validation records.
 - [Recording model](RECORDING_MODEL.md)
 - [Editing model](EDITING_MODEL.md)
 - [Open decisions](OPEN_DECISIONS.md)
+
+Detailed workspace designs live in [`workspaces/`](workspaces/). The first is
+[TRACKS](workspaces/TRACKS.md); subsequent workspace documents should use this
+directory and retain the same status distinctions.
 
 ## Evidence and reconciliation
 

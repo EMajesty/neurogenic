@@ -59,3 +59,5 @@ automation, arrangement automation, parameter lock, then modulation on the
 resolved base. Overrides do not overwrite lower layers. Manual control can
 temporarily override; recording writes to the configured scope. Exact manual
 priority, lock lifetime/polyphony and modulation scaling are **OPEN**.
+
+Manual automation changes have an explicit restore-automation operation.

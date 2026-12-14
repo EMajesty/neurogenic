@@ -2,17 +2,29 @@
 
 ## Shared shell
 
-**APPROVED:** Every workspace uses a persistent eight-position workspace strip,
-an eight-position contextual F-button strip, and a fixed two-column by
-four-row parameter matrix. Slots show names, values, units and relevant
-indicators; unavailable slots and disabled buttons remain in place. Contextual
-pages have names and position indicators. PAGE −/+ navigate contextual pages,
-leaving all eight F-buttons available to the page. SHIFT previews alternate
-workspace destinations, and selecting one leaves it active after release.
-Touch and physical controls operate on the same application state.
+**APPROVED:** Every workspace uses a persistent eight-position workspace strip
+and eight-position contextual F-button strip. Two standard layouts are
+available: full-width content with no matrix when it has no meaningful purpose,
+and parameter layout with the matrix on the right. The parameter matrix is two
+columns by four rows; when present, unavailable slots retain their positions.
+Full-width is suitable for structural editing, browsing, navigation and
+overview; encoders may be inactive. Do not invent assignments to fill them.
+Exact transitions are workspace-specific.
+
+Contextual pages have names and position indicators. SHIFT + LEFT/RIGHT
+navigates contextual pages while preserving all eight F-buttons for page
+actions. SHIFT previews alternate workspace destinations, and selecting one
+leaves it active after release. Touch and physical controls operate on the same
+application state.
 
 **PROVISIONAL:** SHIFT plus encoder adjustment is finer adjustment of the same
 parameter, not an unrelated hidden bank.
+
+**APPROVED working navigation:** UP/DOWN navigate vertically, LEFT/RIGHT
+horizontally, ENTER activates/confirms, BACK returns/cancels, and DATA provides
+contextual scrolling/navigation/value adjustment. SHIFT + UP/DOWN for
+first/last item is **PROVISIONAL**. This supersedes the earlier ITEM/PAGE
+mapping.
 
 ## Modes and dialogs
 
@@ -22,6 +34,16 @@ the same mode or BACK exits, and another mode switches directly. A target pad
 while holding establishes momentary use immediately. Releases must not create
 secondary actions, and the previous context is restored. Modes use
 differentiated full-screen content and retain the destination strip.
+
+Pressing a workspace button exits an active control mode and navigates directly.
+
+## Reusable browser confirmation
+
+**APPROVED where meaningful:** browsers use F6 for Cancel, F7 for the ordinary
+confirmation and F8 for confirmation plus edit, with context labels such as
+Add/Add & Edit or Replace/Replace & Edit. BACK is Cancel and ENTER is the
+ordinary confirmation, never Confirm & Edit. This convention is not forced into
+browsers where the distinction has no meaning.
 
 Modal dialogs dim/desaturate, capture relevant input and restore context;
 global transport and emergency PANIC are not unnecessarily blocked.
@@ -39,6 +61,8 @@ sequencer steps, sample slots and performance assignments have separate
 namespaces and remembered selections. BANK chooses the active context's
 collection; track mode entered from PERF uses track banks. Track, bank, page and
 pad-role selection remain distinct.
+
+Exiting SELECT mode preserves the selected objects.
 
 **APPROVED:** MOD is destination-first modulation assignment without requiring
 the MOD workspace. **PROVISIONAL:** tap inspects the focused parameter; hold
