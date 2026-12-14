@@ -1,5 +1,9 @@
 # Neurogenic implementation inventory
 
+The owner-approved Task 110A design baseline is indexed at
+[`design/README.md`](design/README.md). It must not be used to promote the
+statuses below: this inventory remains the source of implementation evidence.
+
 ## Scope and evidence
 
 This is the 109A update of the 107B audit. It adds the 108A browser, 108B

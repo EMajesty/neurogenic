@@ -1,5 +1,10 @@
 # Physical control inventory
 
+The owner-approved future control-surface direction is recorded in
+[`../design/CONTROL_SURFACE.md`](../design/CONTROL_SURFACE.md). This document
+continues to preserve manufactured and protocol facts and observed current
+identities; it is not rewritten by that design baseline.
+
 ## Evidence and revision
 
 This inventory uses `neurogenic-control` commit

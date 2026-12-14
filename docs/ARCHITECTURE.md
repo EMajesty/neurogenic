@@ -1,5 +1,10 @@
 # Architecture
 
+Task 110A's owner-approved interaction and composition direction is recorded in
+[`docs/design/README.md`](design/README.md). It is a design baseline, not an
+implementation-status source; this document and the implementation inventory
+remain authoritative for service ownership and current evidence.
+
 Task 100's proposed extensible host model and the boundary between current code
 and future work are specified in `DEVICE_ARCHITECTURE.md`. Current application,
 timeline, recording and engine authorities remain normative; no device registry

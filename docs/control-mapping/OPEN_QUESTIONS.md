@@ -1,5 +1,10 @@
 # Open mapping questions
 
+Task 110A records the owner-approved direction and consolidated remaining
+decisions in [`../design/OPEN_DECISIONS.md`](../design/OPEN_DECISIONS.md).
+These historical mapping questions remain useful evidence and are not silently
+resolved by the new baseline.
+
 These questions are intentionally unresolved. They are the agenda for the
 owner-led control-surface mapping gate, not implementation instructions.
 

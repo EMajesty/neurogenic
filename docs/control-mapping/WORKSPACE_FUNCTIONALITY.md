@@ -1,5 +1,10 @@
 # Workspace functionality inventory
 
+The owner-approved future workspace allocation is recorded in
+[`../design/WORKSPACE_ARCHITECTURE.md`](../design/WORKSPACE_ARCHITECTURE.md).
+The inventory below remains observed implementation evidence, including
+historical destinations that the new baseline consolidates or retires.
+
 The sixteen destinations are the two arrays returned by
 `reference_primary_destinations()` and `reference_secondary_destinations()` in
 `src/application/reference_controller.cpp`. A secondary destination reuses the
